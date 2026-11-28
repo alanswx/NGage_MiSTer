@@ -953,11 +953,6 @@ output logic [1:0] o_dbg_fetch
         .i_return_next_valid(return_next_valid),.i_return_next_tag(w.dest[0]),.o_return_match(d_return_match),
         .i_reset(i_reset),
         .i_flush(wb_flush||a_redirect),
-        .i_thumb_fall_repair(a_redirect&&!wb_flush&&a_btb_update&&!a_btb_taken&&a_redirect_thumb),
-        .i_fetch_cached(i_instr_hit),
-        .i_recovery_barrier(!o_mmu_en||!o_icache_en||o_itlb_inv||o_icache_inv||
-            o_icache_clean||cp_request||wb_redirect||wb_flush||o_dbg_wfi||
-            (i_irq&&!cpsr[7])||(i_fiq&&!cpsr[6])),
         .i_serial_continue(a_serial_continue||w_serial_continue),
         .i_mode(cpsr[4:0]),
         .i_wen(wb_valid),

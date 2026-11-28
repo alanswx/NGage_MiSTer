@@ -6,9 +6,9 @@ root=$(cd "$(dirname "$0")/../../.." && pwd)
 build=$root/sim/cpu/build/units-frontend
 mkdir -p "$build"
 sources=("$root"/rtl/cpu/arm925t_{fetch,predict}.sv "$root/rtl/cpu/arm925t_ram_nopipe.sv")
-for bench in predict fetch thumb_recovery; do
+for bench in predict fetch; do
     top=arm925t_$bench
-    [[ $bench != thumb_recovery ]] || top=arm925t_fetch
+    [[ $bench != predict ]] || top=arm925t_predict
     sv2v --top="$top" "${sources[@]}" > "$build/$bench-gen.v"
     for rtl in sv gen; do
         inputs=("${sources[@]}")
