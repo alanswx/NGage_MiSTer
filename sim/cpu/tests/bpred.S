@@ -6,8 +6,8 @@
 @ older instruction for such a MOV and took the MOV as correctly predicted
 @ when that equalled LR, which is what a conditional BL predicted not taken
 @ leaves (BL + 4): the instructions after the MOV ran (found by the boot
-@ bench in the kernel). The predictor has 512 entries indexed by address
-@ bits 9:1, so addresses 1 KB apart share an entry.
+@ bench in the kernel). The predictor has 256 entries with address bits
+@ 8:1 XOR 16:9. Toggling bits 2 and 10 preserves the index.
 	.include "test.inc"
 	.text
 	.arm
@@ -16,7 +16,7 @@ test_main:
 	stmfd	sp!, {r4-r11, lr}
 	mov	r4, #0
 	mov	r0, #0
-	@ train the entry of the MOV PC, LR in callee: a taken B 1 KB lower
+	@ train the entry of the MOV PC, LR in callee with an aliasing taken B
 	mov	r5, #8
 1:	bl	trainer
 	subs	r5, r5, #1
@@ -42,14 +42,14 @@ test_main:
 	ldmfd	sp!, {r4-r11, pc}
 	.ltorg
 
-	.balign	1024
+	.balign	2048
 trainer:
 	b	3f			@ taken, trains the entry of callee_ret
 3:	mov	pc, lr
-	.space	1024 - 12
+	.space	1024 - 8
 callee:
 	add	r0, r0, #1
-callee_ret:				@ trainer + 1 KB
+callee_ret:				@ trainer + 0x404
 	mov	pc, lr
 	mov	r4, #1			@ must not run
 	mov	pc, lr

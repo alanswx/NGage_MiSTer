@@ -58,9 +58,15 @@ module arm925t_predict #(
     (* dont_retime *) logic [31:0] ras_top;   // RAS_TOP_FF: stack[pointer - 1]
     wire [31:0] call_link = (read_pc + (read_thumb ? 32'd2 : 32'd4)) | {31'd0,read_thumb};
     logic [1:0] update_state;
+    // Upper PC bits spread word-aligned ARM branches across the whole table.
+    // The upper bits remain in the tag, so an alias cannot become a false hit.
+    function automatic logic [INDEX_W-1:0] btb_index(input logic [31:0] pc);
+        return pc[INDEX_W:1] ^ pc[2*INDEX_W:INDEX_W+1];
+    endfunction
+
     wire write_enable = i_update && !i_reset && !i_clear;
-    wire [INDEX_W-1:0] rd_index = i_pc[INDEX_W:1];
-    wire [INDEX_W-1:0] wr_index = i_update_pc[INDEX_W:1];
+    wire [INDEX_W-1:0] rd_index = btb_index(i_pc);
+    wire [INDEX_W-1:0] wr_index = btb_index(i_update_pc);
     wire unused = &{1'b0, i_pc[0], i_update_pc[0], i_pc_redirect[31:INDEX_W+1], i_pc_redirect[0],
                     i_pc_sequential[31:INDEX_W+1], i_pc_sequential[0]};
 
@@ -95,12 +101,15 @@ module arm925t_predict #(
     (* dont_retime *) logic read_valid_bit;
     // Read the stored bitmap independently of the late update enable.
     // A same-edge write bypasses the selected bit, after the wide read mux.
-    wire valid_redirect = valid[i_pc_redirect[INDEX_W:1]] ||
-        (write_enable && wr_index == i_pc_redirect[INDEX_W:1]);
-    wire valid_predicted = valid[o_target[INDEX_W:1]] ||
-        (write_enable && wr_index == o_target[INDEX_W:1]);
-    wire valid_sequential = valid[i_pc_sequential[INDEX_W:1]] ||
-        (write_enable && wr_index == i_pc_sequential[INDEX_W:1]);
+    wire [INDEX_W-1:0] redirect_index = btb_index(i_pc_redirect);
+    wire [INDEX_W-1:0] predicted_index = btb_index(o_target);
+    wire [INDEX_W-1:0] sequential_index = btb_index(i_pc_sequential);
+    wire valid_redirect = valid[redirect_index] ||
+        (write_enable && wr_index == redirect_index);
+    wire valid_predicted = valid[predicted_index] ||
+        (write_enable && wr_index == predicted_index);
+    wire valid_sequential = valid[sequential_index] ||
+        (write_enable && wr_index == sequential_index);
     wire valid_launch = i_sel_redirect ? valid_redirect : i_sel_predicted ? valid_predicted : valid_sequential;
     always_ff @(posedge i_clk)
         if (i_reset || i_clear) read_valid_bit <= 1'b0;
