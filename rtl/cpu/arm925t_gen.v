@@ -7660,7 +7660,8 @@ module arm925t_execute (
 		.o_result(alu_result),
 		.o_flags(alu_flags)
 	);
-	wire launch_smull = (((((((((accept && (i_kind == MULL)) && i_instruction[22]) && !i_instruction[21]) && (i_condition == 4'he)) && !i_fault) && !i_thumb) && i_early[1]) && i_early[2]) && !s_wait[1]) && !s_wait[2];
+	wire ready_before_shift = ((i_admit && space) && !i_load_wait) && !(|(s_wait & i_early));
+	wire launch_smull = (((((((((((((i_valid && ready_before_shift) && !i_reg_shift) && !i_flush) && !o_redirect) && (i_kind == MULL)) && i_instruction[22]) && !i_instruction[21]) && (i_condition == 4'he)) && !i_fault) && !i_thumb) && i_early[1]) && i_early[2]) && !s_wait[1]) && !s_wait[2];
 	wire signed_product = (a[263-:4] == MULL) && a[410];
 	wire [31:0] smull_multiplicand = (w_take ? i_w_load_data : shift_input_nw);
 	wire signed [32:0] product_left = (launch_smull ? {smull_multiplicand[31], smull_multiplicand} : {signed_product && a[185], a[185-:32]});
@@ -7688,7 +7689,7 @@ module arm925t_execute (
 	assign space = !a_valid || finish;
 	assign o_shift_wait = ((i_valid && i_reg_shift) && !prepared) && !direct_reg_shift;
 	assign o_multiply_wait = product_phase;
-	assign o_ready_payload = (((i_admit && space) && !i_load_wait) && !(|(s_wait & i_early))) && !o_shift_wait;
+	assign o_ready_payload = ready_before_shift && !o_shift_wait;
 	assign o_ready = (o_ready_payload && !i_flush) && !o_redirect;
 	assign accept = i_valid && o_ready;
 	assign o_valid = (((a_valid && !(|a_wait)) && !product_phase) && !i_flush) && !o_redirect;
