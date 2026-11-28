@@ -129,6 +129,7 @@ logic [31:0]                     tlb_far;
 logic                            tlb_fault;
 logic                            tlb_cacheable;
 logic                            tlb_busy;
+logic                            tlb_hit_ok;
 logic [CACHE_LINE*8-1:0]         tr_cache_line;
 logic [WAYS-1:0][31:0]           tr_cache_words;   // ARM925T
 logic                            tr_cache_word_sel; // ARM925T
@@ -145,6 +146,7 @@ logic [CACHE_LINE*8-1:0] raw_cache_line;
 logic [WAYS-1:0][31:0] raw_cache_words;
 logic raw_cache_word_sel, raw_cache_tag_valid, raw_cache_hit, raw_cache_tag_dirty;
 logic [`ARM925T_CACHE_TAG_WDT-1:0] raw_cache_tag;
+logic [WAYS-1:0][`ARM925T_CACHE_TAG_WDT-1:0] raw_way_tags;
 logic [(WAYS > 1 ? $clog2(WAYS) : 1)-1:0] raw_cache_way;
 logic                            cf_cache_clean_req, cf_cache_inv_req;
 logic                            tr_cache_inv_done, tr_cache_clean_done;
@@ -155,6 +157,15 @@ logic                            hold;
 logic                            idle;
 logic [2:0]                      wb_err;
 logic                            unused;
+localparam integer LINE_OFFSET_WIDTH = $clog2(CACHE_LINE);
+logic [31:0] checked_address;
+logic [31-LINE_OFFSET_WIDTH:0] checked_physical_tag;
+wire resident_fill_ok = tr_cache_hit && tlb_hit_ok && !tlb_busy && !i_tlb_inv &&
+        checked_address == i_address &&
+        checked_physical_tag == tlb_phy_addr[31:LINE_OFFSET_WIDTH];
+logic accepted_fill_hit, keep_fill_lru;
+wire replay_fill_hit = cf_cache_tag_wr_en && keep_fill_lru;
+wire normal_hit_update = i_rd_check && idle && raw_cache_hit && !hold && !i_stall;
 assign o_dbg_icache[2] = o_dbg_icache[1] && state_ff == SELECT_CCH;
 assign o_dbg_icache[3] = state_ff == SELECT_TLB && o_wb_cyc && o_wb_stb && (i_wb_ack || i_wb_err);
 
@@ -169,6 +180,7 @@ assign unused = |{wb_err[1]};
 arm925t_icache_fsm #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE_LINE(CACHE_LINE), .WAYS(WAYS)) u_cache_fsm (
         .i_clk                  (i_clk),
         .i_reset                (i_reset),
+        .i_small                (i_small),
         .i_address              (i_address),
         .i_address_check        (i_address_check),
         .i_stall                (i_stall),
@@ -211,6 +223,9 @@ arm925t_icache_fsm #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE_LI
         .i_fault                (tlb_fault),
         .i_cacheable            (tlb_cacheable),
         .i_busy                 (tlb_busy),
+        .i_resident_fill_ok     (resident_fill_ok),
+        .o_accepted_fill_hit    (accepted_fill_hit),
+        .o_keep_fill_lru        (keep_fill_lru),
         .o_err2                 (o_err2),
         .o_fill_pending         (o_fill_pending),
         .o_fill_done            (o_fill_done),
@@ -245,11 +260,13 @@ arm925t_icache_fsm #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE_LI
 
 // Cache Tag RAM - As a manager - this performs cache clean - manager 1.
 // ARM925T: the cache and the TLB are read together, then registers compare/selection.
-arm925t_cache_tag_ram #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE_LINE(CACHE_LINE), .WAYS(WAYS), .TRACK_DIRTY(1'b0)) u_cache_tag_ram     (
+arm925t_cache_tag_ram #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE),
+        .CACHE_LINE(CACHE_LINE), .WAYS(WAYS), .ACCEPTED_HIT_UPDATE(1'b1),
+        .TRACK_DIRTY(1'b0)) u_cache_tag_ram (
         .i_clk                  (i_clk),
-        .i_accepted_hit         (1'b0),
-        .i_accepted_address     (32'd0),
-        .i_accepted_way         ('0),
+        .i_accepted_hit         (normal_hit_update || accepted_fill_hit || replay_fill_hit),
+        .i_accepted_address     (replay_fill_hit ? cache_address : accepted_fill_hit ? i_address : i_address_check),
+        .i_accepted_way         (replay_fill_hit ? ~cf_cache_way : accepted_fill_hit ? tr_cache_way : raw_cache_word_sel),
         .i_reset                (i_reset),
         .i_small                (i_small),
         .i_address_nxt          (i_address_nxt),
@@ -264,9 +281,9 @@ arm925t_cache_tag_ram #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE
         /* verilator lint_off PINCONNECTEMPTY */
         .o_cache_hit_dirty      (),                     // never dirty
         .o_cache_way_line       (),                     // the D-cache's
-        .o_cache_way_tag        (),
         .o_cache_victim         (),
         /* verilator lint_on PINCONNECTEMPTY */
+        .o_cache_way_tag        (raw_way_tags),
         .o_cache_way            (raw_cache_way),
         .i_cache_way            (cf_cache_way),
         .i_hold                 (hold || i_stall),
@@ -333,6 +350,10 @@ generate if (1) begin : g_short_response
             tr_cache_hit <= raw_cache_hit;
             tr_cache_way <= raw_cache_way;
             tr_cache_tag_dirty <= raw_cache_tag_dirty;
+            checked_address <= i_address_check;
+            checked_physical_tag <= raw_cache_word_sel ?
+                raw_way_tags[(WAYS > 1) ? 1 : 0][`ARM925T_CACHE_TAG__PA] :
+                raw_way_tags[0][`ARM925T_CACHE_TAG__PA];
         end
     end
 end : g_short_response
@@ -373,9 +394,9 @@ u_tlb (
         /* verilator lint_off PINCONNECTEMPTY */
         .o_wt           (),
 .o_bufferable   (),
-        .o_hit_ok       (),             // ARM925T: D-side only
         .o_hit_ok_short (),
         /* verilator lint_on PINCONNECTEMPTY */
+        .o_hit_ok       (tlb_hit_ok),
         .o_cacheable    (tlb_cacheable),
         .o_busy         (tlb_busy),
         .o_hit_ready    (),

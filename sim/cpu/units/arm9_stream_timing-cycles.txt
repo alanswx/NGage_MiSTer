@@ -4,10 +4,12 @@
 # 2026-11-09, with posted stores and S_AGU = 0: a store miss no longer
 # allocates its line, so the warmed visits of the store windows still miss
 # and drain through the four-entry store queue.
-stores_same 12 12 20 12
-stores_sets 12 12
+# Fetch can now overlap a certified fill. Some windows enter with a
+# previous store queued or contend with another I-side burst.
+stores_same 12 12 13 12
+stores_sets 20 12 25 12
 loads_same 9 9
 loads_sets 9 9
-stores_index 9 9
-loads_index 9 9
+stores_index 12 9 9 9
+loads_index 9 9 12 9
 mixed 9 9

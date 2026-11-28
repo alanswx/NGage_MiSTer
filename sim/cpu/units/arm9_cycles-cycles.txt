@@ -26,7 +26,7 @@ ldm1 2 2
 stm1 2 2
 ldm3 4 4
 stm3 4 4
-ldm_pc 13 13 19 13
+ldm_pc 13 13 13 13
 swp 17 17
 swpb 18 18
 b 2 6
@@ -35,7 +35,7 @@ bx 2 9
 mrs 2 2
 msr_flags 2 2
 msr_control 5 5
-mcr 26 19 19 19
+mcr 20 19 19 19
 mrc 6 6
 mrc_use 11 11
 mrc_pc 11 11

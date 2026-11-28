@@ -43,6 +43,7 @@ module arm925t_icache_fsm   #(
 // Clock and reset
 input   logic                      i_clk,
 input   logic                      i_reset,
+input   logic                      i_small,
 
 // From/to processor
 input   logic    [31:0]            i_address,
@@ -112,6 +113,9 @@ input   logic    [31:0]            i_far,
 input   logic                      i_fault,
 input   logic                      i_cacheable,
 input   logic                      i_busy,
+input   logic                      i_resident_fill_ok,
+output  logic                      o_accepted_fill_hit,
+output  logic                      o_keep_fill_lru,
 output  logic                      o_hold,
 
 // Cache state
@@ -374,9 +378,35 @@ end
 
 // Output data port (ARM925T: the word of the way that hits, selected in
 // the tag RAM by the address before the hit; only the hit chooses here).
-assign o_dat = (state_ff == UNC_DONE || state_ff == FETCH_SINGLE || state_ff == FILL_COMPLETE) ?
-               response_dat_ff :
-               i_cache_word_sel ? i_cache_words[(WAYS > 1) ? 1 : 0] : i_cache_words[0];
+localparam integer LINE_OFFSET_WIDTH = $clog2(CACHE_LINE);
+localparam integer SMALL_SET_END = $clog2(SMALL_SIZE / WAYS) - 1;
+localparam integer LARGE_SET_END = $clog2(CACHE_SIZE / WAYS) - 1;
+wire same_fill_set = i_small ?
+        i_address[SMALL_SET_END:LINE_OFFSET_WIDTH] == address[SMALL_SET_END:LINE_OFFSET_WIDTH] :
+        i_address[LARGE_SET_END:LINE_OFFSET_WIDTH] == address[LARGE_SET_END:LINE_OFFSET_WIDTH];
+wire fill_accepts_hits = state_ff == FETCH_SINGLE && fill_no_late_error_ff &&
+        !fill_fault_ff && i_cache_en && !i_cache_inv && !i_cache_clean;
+// The fill owns its victim until installation. Keep any hit to that way and
+// set on the serial path. The ordinary translation authorizes other hits.
+wire resident_fill_hit = fill_accepts_hits && i_rd && !i_wr && !wr &&
+        i_resident_fill_ok && !(same_fill_set && i_cache_way == way) &&
+        i_address[31:LINE_OFFSET_WIDTH] != address[31:LINE_OFFSET_WIDTH];
+assign o_accepted_fill_hit = resident_fill_hit && !i_stall;
+// A hit to the other way is younger than the demand that began the fill.
+// Repeat that LRU update at install so the refill cannot displace it.
+logic fill_hit_other_way;
+always_ff @(posedge i_clk)
+        if (i_reset || state_ff == IDLE)
+                fill_hit_other_way <= 1'b0;
+        else if (o_accepted_fill_hit && same_fill_set)
+                fill_hit_other_way <= 1'b1;
+assign o_keep_fill_lru = state_ff == FILL_COMPLETE && fill_hit_other_way;
+// Let fetch discard a canceled lookup on redirect while the refill continues.
+wire discard_fetch = fill_accepts_hits && !i_rd && !i_wr;
+wire [31:0] resident_word = i_cache_word_sel ? i_cache_words[(WAYS > 1) ? 1 : 0] : i_cache_words[0];
+assign o_dat = !resident_fill_hit &&
+        (state_ff == UNC_DONE || state_ff == FETCH_SINGLE || state_ff == FILL_COMPLETE) ?
+        response_dat_ff : resident_word;
 
 // ==========================================================
 // STATE MACHINE (Next State Logic)
@@ -417,9 +447,10 @@ begin : ack_comb
                 o_ack = 1'd1;
 
         FETCH_SINGLE:
-                o_ack = i_rd && !i_wr && !wr && fill_ready_ff && !fill_fault_ff &&
+                o_ack = resident_fill_hit || discard_fetch ||
+                        (i_rd && !i_wr && !wr && fill_ready_ff && !fill_fault_ff &&
                         !i_busy && !i_fault && i_cache_en && i_cacheable &&
-                        !i_cache_inv && !i_cache_clean;
+                        !i_cache_inv && !i_cache_clean);
 
         default:
                 o_ack = 'x;

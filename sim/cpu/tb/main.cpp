@@ -71,6 +71,9 @@
 //      +44 W  select I-fill VA line and clear its early-retirement word mask
 //      +48 R  watched-line words retired strictly before the terminal beat
 //      +4C R  watched-line words retired after beat one and before beat two
+//      +60 W  select a different I-fill line and clear its retirement mask
+//      +60 R  watched-line words retired while that other fill was active
+//      +64 R  instruction fills can carry the no-late-error guarantee
 //   anything else          bus error (external abort)
 // Bus protocol checks: a request must stay unchanged until acked, and a
 // burst beat must be followed by the next word of the same line.
@@ -358,6 +361,7 @@ int main(int argc, char **argv) {
 	uint64_t tlb_walks[4] = {};
 	uint32_t store_fill_retired = 0;
 	uint32_t ic_watch = ~15u, ic_early_mask = 0, ic_first_mask = 0;
+	uint32_t ic_other_fill = ~15u, ic_other_mask = 0;
 	uint64_t dirty_fill_first = 0, dirty_write_first = 0;
 	bool dirty_first_pending = false;
 	int64_t irq_timer = -1, fiq_timer = -1;
@@ -391,6 +395,8 @@ int main(int argc, char **argv) {
 		case 0x54: return (uint32_t)tlb_walks[1];   // ... of another section than the miss
 		case 0x58: return (uint32_t)tlb_walks[2];   // I-side walks
 		case 0x5C: return (uint32_t)tlb_walks[3];
+		case 0x60: return ic_other_mask;
+		case 0x64: return !icache_quarantine;
 		case 0x4C: return ic_first_mask;
 		default: return 0;
 		}
@@ -398,6 +404,7 @@ int main(int argc, char **argv) {
 	auto mmio_write = [&](uint32_t off, uint32_t v, uint8_t be) {
 		switch (off) {
 		case 0x44: ic_watch = v & ~15u; ic_early_mask = 0; ic_first_mask = 0; break;
+		case 0x60: ic_other_fill = v & ~15u; ic_other_mask = 0; break;
 		case 0x00:
 			if (be & 1) {
 				char c = (char)(v & 0xFF);
@@ -544,6 +551,10 @@ int main(int argc, char **argv) {
 			if (!t->p_ic_fill_terminal) ic_early_mask |= 1u << ((pc >> 2) & 3);
 			if (t->p_ic_fill_first_window) ic_first_mask |= 1u << ((pc >> 2) & 3);
 		}
+		if (ev == 'R' && t->p_ic_fill_active && !t->p_ic_fill_terminal &&
+		    (pc & ~15u) == ic_watch && ic_watch != ic_other_fill &&
+		    (t->p_ic_fill_addr & ~15u) == ic_other_fill)
+			ic_other_mask |= 1u << ((pc >> 2) & 3);
 
 		// bus: protocol checks and the responder
 		bool req = t->bus_req;
