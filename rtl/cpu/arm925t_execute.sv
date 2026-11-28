@@ -229,6 +229,8 @@ module arm925t_execute  (
     arm925t_forward u_forward(.i_value(holding?held:i_value),.i_grant(i_forward_grant),
         .i_producer_value(i_mw_value),.o_value(forwarded));
     logic [3:0] tag_pc,tag_psr;
+    wire direct_reg_shift=i_reg_shift&&i_kind==DP&&!i_thumb&&!prepared&&
+        i_early[2]&&!s_wait[2]&&!tag_pc[2]&&!tag_psr[2];
     always_comb for(int s=0;s<4;s++)begin
         tag_pc[s]=i_tag_class[s][0];
         tag_psr[s]=i_tag_class[s][1];
@@ -248,6 +250,10 @@ module arm925t_execute  (
         shift_type=i_shift_pre[15:14];shift_register=i_shift_pre[0];
         shift_amount=prepared&&i_reg_shift?held_amount:i_shift_pre[13:6];
         shift_rot=prepared&&i_reg_shift?held_rot:i_shift_pre[5:1];
+        if(direct_reg_shift)begin
+            shift_amount=operand[2][7:0];
+            shift_rot=shift_type==0?5'(-operand[2][4:0]):operand[2][4:0];
+        end
     end
     // W_ROTATE: route the load word directly to its rotator, before the
     // W load/ALU selection. W's ALU result joins the ordinary operand
@@ -337,7 +343,7 @@ module arm925t_execute  (
     wire mul_z64=a.ins[21]?zero_sum64(product,{left_a,store_a}):product==0;
     assign product_phase=a_valid&&(a.kind==MUL||a.kind==MULL)&&!multiply_product_ready;
     assign space=!a_valid||finish;
-    assign o_shift_wait=i_valid&&i_reg_shift&&!prepared;
+    assign o_shift_wait=i_valid&&i_reg_shift&&!prepared&&!direct_reg_shift;
     assign o_multiply_wait=product_phase;
     assign o_ready_payload=i_admit&&space&&!i_load_wait&&!(|(s_wait&i_early))&&!o_shift_wait;
     assign o_ready=o_ready_payload&&!i_flush&&!o_redirect;

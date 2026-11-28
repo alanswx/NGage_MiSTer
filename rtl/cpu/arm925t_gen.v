@@ -7425,6 +7425,7 @@ module arm925t_execute (
 	);
 	reg [3:0] tag_pc;
 	reg [3:0] tag_psr;
+	wire direct_reg_shift = ((((((i_reg_shift && (i_kind == DP)) && !i_thumb) && !prepared) && i_early[2]) && !s_wait[2]) && !tag_pc[2]) && !tag_psr[2];
 	always @(*) begin : sv2v_autoblock_7
 		reg signed [31:0] s;
 		if (_sv2v_0)
@@ -7458,6 +7459,10 @@ module arm925t_execute (
 		shift_register = i_shift_pre[0];
 		shift_amount = (prepared && i_reg_shift ? held_amount : i_shift_pre[13:6]);
 		shift_rot = (prepared && i_reg_shift ? held_rot : i_shift_pre[5:1]);
+		if (direct_reg_shift) begin
+			shift_amount = operand[71-:8];
+			shift_rot = (shift_type == 0 ? -operand[68-:5] : operand[68-:5]);
+		end
 	end
 	reg [31:0] operand1_nw;
 	reg [31:0] shift_input_nw;
@@ -7585,7 +7590,7 @@ module arm925t_execute (
 	wire mul_z64 = (a[409] ? zero_sum64(product, {left_a, store_a}) : product == 0);
 	assign product_phase = (a_valid && ((a[263-:4] == MUL) || (a[263-:4] == MULL))) && !multiply_product_ready;
 	assign space = !a_valid || finish;
-	assign o_shift_wait = (i_valid && i_reg_shift) && !prepared;
+	assign o_shift_wait = ((i_valid && i_reg_shift) && !prepared) && !direct_reg_shift;
 	assign o_multiply_wait = product_phase;
 	assign o_ready_payload = (((i_admit && space) && !i_load_wait) && !(|(s_wait & i_early))) && !o_shift_wait;
 	assign o_ready = (o_ready_payload && !i_flush) && !o_redirect;

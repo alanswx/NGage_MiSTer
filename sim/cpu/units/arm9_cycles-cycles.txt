@@ -4,15 +4,15 @@
 dp 9 9
 dp_dependency 5 5
 dp_flags 5 5
-dp_regshift 3 3
-failed_regshift 3 3
+dp_regshift 2 2
+failed_regshift 2 2
 dp_pc 2 11
-dp_regshift_pc 3 12
+dp_regshift_pc 2 11
 ldr_independent 3 3
 ldr_alu 4 4
 # 2026-11-09, S_AGU = 0: the load takes its base without the early-address clock.
 ldr_base 4 4
-ldr_shift_amount 6 6
+ldr_shift_amount 5 5
 ldr_shift_value 5 5
 ldr_store 4 4
 ldrb 4 4
