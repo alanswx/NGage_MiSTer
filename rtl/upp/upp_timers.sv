@@ -38,7 +38,8 @@
 // Accesses are 32-bit (upp_periph drops others, as the model's region does).
 module upp_timers #(
 	parameter int TIMER_DIV = 3,
-	parameter int NEM4_TIMER_DIV = 4
+	parameter int NEM4_TIMER_DIV = 4,
+	parameter bit PREDECODE_WRITES = 1'b0
 ) (
 	input  logic        clk,
 	input  logic        reset,
@@ -79,8 +80,22 @@ module upp_timers #(
 	genvar t;
 	generate
 		for (t = 0; t < 6; t++) begin : g_timer
-			wire hit  = wr && n == 3'(t);
+			wire select_timer = n == 3'(t);
+			wire hit = wr && select_timer;
 			wire tick = running[t] && pre[t] == last_phase;
+			wire count_access = select_timer && r == 5'h10;
+			wire stop_access = select_timer && r == 5'h04 && wdata[1:0] == 2'd0;
+			logic count_access_q, stop_access_q;
+
+			// The peripheral bus presents the held request before its write
+			// completes. Keep the address and stop decode off the count mux.
+			always_ff @(posedge clk) begin
+				count_access_q <= acc && count_access;
+				stop_access_q <= acc && stop_access;
+			end
+			wire count_write = wr && (PREDECODE_WRITES ? count_access_q : count_access);
+			wire stopping = wr && (PREDECODE_WRITES ? stop_access_q : stop_access);
+			wire count_tick = tick && !count_write;
 
 			always_ff @(posedge clk) begin
 				logic [31:0]   c;
@@ -98,12 +113,12 @@ module upp_timers #(
 					if (c == 32'd1) begin
 						irq_n = 1'b1;
 						if (ctrl[t][1]) begin
-							c = reload[t];
+							if (count_tick) c = reload[t];
 						end else begin
-							c   = 32'd0;
+							if (count_tick) c = 32'd0;
 							run = 1'b0;
 						end
-					end else begin
+					end else if (count_tick) begin
 						c = c - 32'd1;
 					end
 				end
@@ -116,21 +131,21 @@ module upp_timers #(
 								// a start, from the count at +0x10
 								run = 1'b1;
 								p   = '0;
-							end else if (wdata[1:0] == 2'd0) begin
-								run = 1'b0;
 							end
 						end
 						5'h08: irq_n = 1'b0;
-						5'h10: begin
-							c = (t == 1 && ctrl[t] == 2'd1 && wdata == 32'd0) ? 32'd1 : wdata;
-							if (run || ctrl[t] != 2'd0) begin
-								run = 1'b1;
-								p   = '0;
-							end
-						end
 						5'h18: reload[t] <= wdata;
 						default: ;
 					endcase
+				end
+
+				if (stopping) run = 1'b0;
+				if (count_write) begin
+					c = (t == 1 && ctrl[t] == 2'd1 && wdata == 32'd0) ? 32'd1 : wdata;
+					if (run || ctrl[t] != 2'd0) begin
+						run = 1'b1;
+						p   = '0;
+					end
 				end
 
 				cnt[t]     <= c;

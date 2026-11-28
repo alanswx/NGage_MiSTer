@@ -348,7 +348,8 @@ module upp_periph #(
 	);
 	assign dbg_src0 = src[31:0];
 
-	upp_timers #(.TIMER_DIV(TIMER_DIV), .NEM4_TIMER_DIV(CLK_HZ / 26_000_000)) timers (
+	upp_timers #(.TIMER_DIV(TIMER_DIV), .NEM4_TIMER_DIV(CLK_HZ / 26_000_000),
+	             .PREDECODE_WRITES(1'b1)) timers (
 		.clk(clk),
 		.reset(reset),
 		.nem4(nem4),
