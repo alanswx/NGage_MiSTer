@@ -7516,7 +7516,11 @@ module arm925t_execute (
 	);
 	reg [3:0] tag_pc;
 	reg [3:0] tag_psr;
-	wire direct_reg_shift = ((((((i_reg_shift && (i_kind == DP)) && !i_thumb) && !prepared) && i_early[2]) && !s_wait[2]) && !tag_pc[2]) && !tag_psr[2];
+	wire [4:0] rs_grant = i_forward_grant[10+:5];
+	wire late_w_aux_rs = rs_grant[2] && !(|i_forward_match[8+:2]);
+	wire [7:0] fast_rs = (((i_mw_value[39-:8] & {8 {rs_grant[0]}}) | (i_mw_value[7-:8] & {8 {rs_grant[1]}})) | (i_mw_value[71-:8] & {8 {rs_grant[3]}})) | ((holding ? held[71-:8] : i_value[71-:8]) & {8 {rs_grant[4]}});
+	wire direct_reg_eligible = ((((((i_reg_shift && (i_kind == DP)) && !i_thumb) && !prepared) && i_early[2]) && !tag_pc[2]) && !tag_psr[2]) && !late_w_aux_rs;
+	wire direct_reg_shift = direct_reg_eligible && !s_wait[2];
 	always @(*) begin : sv2v_autoblock_7
 		reg signed [31:0] s;
 		if (_sv2v_0)
@@ -7551,8 +7555,8 @@ module arm925t_execute (
 		shift_amount = (prepared && i_reg_shift ? held_amount : i_shift_pre[13:6]);
 		shift_rot = (prepared && i_reg_shift ? held_rot : i_shift_pre[5:1]);
 		if (direct_reg_shift) begin
-			shift_amount = operand[71-:8];
-			shift_rot = (shift_type == 0 ? -operand[68-:5] : operand[68-:5]);
+			shift_amount = fast_rs;
+			shift_rot = (shift_type == 0 ? -fast_rs[4:0] : fast_rs[4:0]);
 		end
 	end
 	reg [31:0] operand1_nw;

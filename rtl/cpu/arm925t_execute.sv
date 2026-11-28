@@ -229,8 +229,17 @@ module arm925t_execute  (
     arm925t_forward u_forward(.i_value(holding?held:i_value),.i_grant(i_forward_grant),
         .i_producer_value(i_mw_value),.o_value(forwarded));
     logic [3:0] tag_pc,tag_psr;
-    wire direct_reg_shift=i_reg_shift&&i_kind==DP&&!i_thumb&&!prepared&&
-        i_early[2]&&!s_wait[2]&&!tag_pc[2]&&!tag_psr[2];
+    // W's auxiliary lane can be the result of base writeback or a multiply.
+    // Prepare that count through the held path and keep it off the fast shifter.
+    wire [4:0] rs_grant=i_forward_grant[2];
+    wire late_w_aux_rs=rs_grant[2]&&!(|i_forward_match[2][0]);
+    wire [7:0] fast_rs=(i_mw_value[0][1][7:0]&{8{rs_grant[0]}})|
+        (i_mw_value[0][0][7:0]&{8{rs_grant[1]}})|
+        (i_mw_value[1][0][7:0]&{8{rs_grant[3]}})|
+        ((holding?held[2][7:0]:i_value[2][7:0])&{8{rs_grant[4]}});
+    wire direct_reg_eligible=i_reg_shift&&i_kind==DP&&!i_thumb&&!prepared&&
+        i_early[2]&&!tag_pc[2]&&!tag_psr[2]&&!late_w_aux_rs;
+    wire direct_reg_shift=direct_reg_eligible&&!s_wait[2];
     always_comb for(int s=0;s<4;s++)begin
         tag_pc[s]=i_tag_class[s][0];
         tag_psr[s]=i_tag_class[s][1];
@@ -251,8 +260,8 @@ module arm925t_execute  (
         shift_amount=prepared&&i_reg_shift?held_amount:i_shift_pre[13:6];
         shift_rot=prepared&&i_reg_shift?held_rot:i_shift_pre[5:1];
         if(direct_reg_shift)begin
-            shift_amount=operand[2][7:0];
-            shift_rot=shift_type==0?5'(-operand[2][4:0]):operand[2][4:0];
+            shift_amount=fast_rs;
+            shift_rot=shift_type==0?5'(-fast_rs[4:0]):fast_rs[4:0];
         end
     end
     // W_ROTATE: route the load word directly to its rotator, before the
