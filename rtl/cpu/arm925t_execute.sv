@@ -345,15 +345,20 @@ module arm925t_execute  (
     wire ready_before_shift=i_load_hit?ready_if_hit:ready_if_nohit;
     // An eligible direct shift already checks Rs in the early-operand mask.
     wire s_shift_ready=!(i_valid&&i_reg_shift&&!prepared&&!direct_reg_eligible);
-    // Only data-processing instructions use the register-shift interlock.
-    wire launch_smull=i_valid&&ready_before_shift&&!i_reg_shift&&!i_flush&&!o_redirect&&
-        i_kind==MULL&&i_instruction[22]&&!i_instruction[21]&&
-        i_condition==4'he&&!i_fault&&!i_thumb&&i_early[1]&&i_early[2]&&!s_wait[1]&&!s_wait[2];
+    wire early_smull_candidate=i_valid&&!i_reg_shift&&i_kind==MULL&&
+        i_instruction[22]&&!i_instruction[21]&&i_condition==4'he&&
+        !i_fault&&!i_thumb&&i_early[1]&&i_early[2];
+    wire launch_smull=early_smull_candidate&&ready_before_shift&&
+        !i_flush&&!o_redirect&&!s_wait[1]&&!s_wait[2];
+    // A's private product phase has priority. Select the speculative S
+    // operands before the live cache response. Admission still qualifies
+    // the DSP write, so a stall cannot overwrite an in-flight A product.
+    (* keep *) wire select_smull_inputs=early_smull_candidate&&!product_phase;
     wire signed_product=a.kind==MULL&&a.ins[22];
     wire [31:0] smull_multiplicand=w_take?i_w_load_data:shift_input_nw;
-    wire signed [32:0] product_left=launch_smull?{smull_multiplicand[31],smull_multiplicand}:
+    wire signed [32:0] product_left=select_smull_inputs?{smull_multiplicand[31],smull_multiplicand}:
         {signed_product&&a.right[31],a.right};
-    wire signed [32:0] product_right=launch_smull?{operand[2][31],operand[2]}:
+    wire signed [32:0] product_right=select_smull_inputs?{operand[2][31],operand[2]}:
         {signed_product&&a.special[31],a.special};
     // Quartus maps the complete product into the DSPs and their output flops.
     /* verilator lint_off UNUSEDSIGNAL */

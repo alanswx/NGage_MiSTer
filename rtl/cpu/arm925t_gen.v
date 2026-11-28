@@ -7691,11 +7691,13 @@ module arm925t_execute (
 	(* keep *) wire ready_if_nohit = ((s_admit_common && (!a_valid || a_finish_nohit)) && !s_needs_w) && !i_load_wait_nohit;
 	wire ready_before_shift = (i_load_hit ? ready_if_hit : ready_if_nohit);
 	wire s_shift_ready = !(((i_valid && i_reg_shift) && !prepared) && !direct_reg_eligible);
-	wire launch_smull = (((((((((((((i_valid && ready_before_shift) && !i_reg_shift) && !i_flush) && !o_redirect) && (i_kind == MULL)) && i_instruction[22]) && !i_instruction[21]) && (i_condition == 4'he)) && !i_fault) && !i_thumb) && i_early[1]) && i_early[2]) && !s_wait[1]) && !s_wait[2];
+	wire early_smull_candidate = ((((((((i_valid && !i_reg_shift) && (i_kind == MULL)) && i_instruction[22]) && !i_instruction[21]) && (i_condition == 4'he)) && !i_fault) && !i_thumb) && i_early[1]) && i_early[2];
+	wire launch_smull = ((((early_smull_candidate && ready_before_shift) && !i_flush) && !o_redirect) && !s_wait[1]) && !s_wait[2];
+	(* keep *) wire select_smull_inputs = early_smull_candidate && !product_phase;
 	wire signed_product = (a[263-:4] == MULL) && a[410];
 	wire [31:0] smull_multiplicand = (w_take ? i_w_load_data : shift_input_nw);
-	wire signed [32:0] product_left = (launch_smull ? {smull_multiplicand[31], smull_multiplicand} : {signed_product && a[185], a[185-:32]});
-	wire signed [32:0] product_right = (launch_smull ? {operand[95], operand[64+:32]} : {signed_product && a[121], a[121-:32]});
+	wire signed [32:0] product_left = (select_smull_inputs ? {smull_multiplicand[31], smull_multiplicand} : {signed_product && a[185], a[185-:32]});
+	wire signed [32:0] product_right = (select_smull_inputs ? {operand[95], operand[64+:32]} : {signed_product && a[121], a[121-:32]});
 	(* multstyle = "dsp" *) reg signed [65:0] full_product;
 	always @(posedge i_clk)
 		if (product_phase || launch_smull)
