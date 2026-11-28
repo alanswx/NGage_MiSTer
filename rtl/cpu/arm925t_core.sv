@@ -929,7 +929,21 @@ output logic [1:0] o_dbg_fetch
         ((d_instruction[20]&&(d_kind==DP||d_kind==MUL||d_kind==MULL))||
          d_kind==MSR||d_kind==CP);
     wire predicate_stable=!s_may_write_flags&&!(a_a_valid&&a_write_flags)&&!w_serial_continue;
+    // Let an independent younger load occupy S while the same-destination
+    // scalar load is in M. Keep its execution behind the older writer.
+    logic d_advanced_load_writer;
+    wire m_simple_load=m.valid&&m.ld&&m.kind==MEM&&!m.store;
+    wire [5:0] s_writer_tag=d_dest[0];
+    wire m_same_writer=m.valid&&m.ld&&m.dest[0]==s_writer_tag;
+    wire w_same_writer=w.valid&&w.ld&&w.dest[0]==s_writer_tag;
+    wire skid_same_writer=skid.valid&&skid.ld&&skid.dest[0]==s_writer_tag;
+    wire w_finishes_load=w_load_hit&&wb_valid&&request_done&&!retry&&!resp_err;
+    wire s_wait_older_writer=d_valid&&d_advanced_load_writer&&
+        (m_same_writer||skid_same_writer||locked[s_writer_tag]||
+         (w_same_writer&&!w_finishes_load));
     arm925t_front_decode #(.RESET_VECTOR(RESET_VECTOR)) u_front_decode (
+        .i_m_simple_load(m_simple_load),
+        .o_advanced_load_writer(d_advanced_load_writer),
         .i_predicate_stable(predicate_stable),
         .i_predicate_flags(a_flags),
         .i_w_load_hit(w_load_hit),.o_self_dep(d_self_dep),.o_pending(d_pending),.o_writes(d_writes),.o_early(d_early),.i_forward_tag(mw_tag),.i_advance_tag(advance_tag),.i_forward_advance(forward_advance),
@@ -1025,7 +1039,7 @@ output logic [1:0] o_dbg_fetch
         .o_stall(o_code_stall),.o_dbg_fetch(o_dbg_fetch)
     );
     arm925t_execute u_execute (
-        .i_pending(d_pending),.i_admit(backend_ready),.i_load_wait(d_load_wait),
+        .i_pending(d_pending),.i_admit(backend_ready),.i_load_wait(d_load_wait||s_wait_older_writer),
         .i_load_owner({w.load_writer,m.load_writer}),.i_next_load_owner(forward_load),
         .i_load_hit(w_hit_candidate&&i_data_short_hit),.i_load_trust(i_data_short_trust),.i_self_dep(d_self_dep),
         .i_return_select(i_dc_reg_idx),.i_return_data(operand_return_data),

@@ -63,6 +63,8 @@ module arm925t_decode  (
     input logic [5:0][5:0] i_load_tag,
     input logic [5:0] i_load_valid,i_load_speculate,
     input logic i_w_load_hit,
+    input logic i_m_simple_load,
+    output logic o_advanced_load_writer,
     output logic [3:0] o_pending,
     input logic i_return_next_valid,
     input logic [5:0] i_return_next_tag,
@@ -618,9 +620,20 @@ module arm925t_decode  (
     // pending read protects it from the older fill. Share that decision
     // per producer instead of nesting it separately under each write port.
     logic [5:0] producer_hazard;
+    logic advance_load_writer;
+    wire [5:0] m_load_tag=i_load_tag[3];
+    wire scalar_load_writer=d2.kind==K_MEM&&d2.p.ins[20]&&!d2.p.fault&&
+        d2.writes==2'b01&&d2.dest[0]==m_load_tag&&m_load_tag!=6'd15;
+    always_ff @(posedge i_clk) begin
+        if (i_reset||i_flush)
+            o_advanced_load_writer<=0;
+        else if (step)
+            o_advanced_load_writer<=advance_load_writer;
+    end
     always_comb begin
         logic [3:0] reads;
         logic [1:0] writes;
+        advance_load_writer=0;
         for(int pending=0;pending<6;pending++)begin
             for(int src=0;src<4;src++)
                 reads[src]=d2.used[src] && d2.tag[src]==i_load_tag[pending];
@@ -631,6 +644,11 @@ module arm925t_decode  (
                     ((|reads)||(|writes)) :
                     ((pending==1 && |(reads & d2.early)) ||
                      ((|writes) && !(|reads) && !(pending==4 && i_w_load_hit))));
+            if (pending==3 && i_m_simple_load && i_load_valid[3] &&
+                scalar_load_writer && !(|reads)) begin
+                advance_load_writer=1;
+                producer_hazard[pending]=0;
+            end
         end
         load_hazard=(|producer_hazard) ||
             (d2.writes[0] && i_locked[d2.dest[0]]) ||

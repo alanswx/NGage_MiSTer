@@ -2563,7 +2563,17 @@ module arm925t_core (
 	wire w_load_hit = (w_hit_candidate && i_data_short_hit) && i_data_short_trust;
 	wire s_may_write_flags = (d_valid && !d_fault) && (((d_instruction[20] && (((d_kind == DP) || (d_kind == MUL)) || (d_kind == MULL))) || (d_kind == MSR)) || (d_kind == CP));
 	wire predicate_stable = (!s_may_write_flags && !(a_a_valid && a_write_flags)) && !w_serial_continue;
+	wire d_advanced_load_writer;
+	wire m_simple_load = ((m[541] && m[1]) && (m[8-:4] == MEM)) && !m[534];
+	wire [5:0] s_writer_tag = d_dest[0+:6];
+	wire m_same_writer = (m[541] && m[1]) && (m[92+:6] == s_writer_tag);
+	wire w_same_writer = (w[541] && w[1]) && (w[92+:6] == s_writer_tag);
+	wire skid_same_writer = (skid[541] && skid[1]) && (skid[92+:6] == s_writer_tag);
+	wire w_finishes_load = (((w_load_hit && wb_valid) && request_done) && !retry) && !resp_err;
+	wire s_wait_older_writer = (d_valid && d_advanced_load_writer) && (((m_same_writer || skid_same_writer) || locked[s_writer_tag]) || (w_same_writer && !w_finishes_load));
 	arm925t_front_decode #(.RESET_VECTOR(RESET_VECTOR)) u_front_decode(
+		.i_m_simple_load(m_simple_load),
+		.o_advanced_load_writer(d_advanced_load_writer),
 		.i_predicate_stable(predicate_stable),
 		.i_predicate_flags(a_flags),
 		.i_w_load_hit(w_load_hit),
@@ -2687,7 +2697,7 @@ module arm925t_core (
 	arm925t_execute u_execute(
 		.i_pending(d_pending),
 		.i_admit(backend_ready),
-		.i_load_wait(d_load_wait),
+		.i_load_wait(d_load_wait || s_wait_older_writer),
 		.i_load_owner({w[527], m[527]}),
 		.i_next_load_owner(forward_load),
 		.i_load_hit(w_hit_candidate && i_data_short_hit),
@@ -5974,6 +5984,8 @@ module arm925t_decode (
 	i_load_valid,
 	i_load_speculate,
 	i_w_load_hit,
+	i_m_simple_load,
+	o_advanced_load_writer,
 	o_pending,
 	i_return_next_valid,
 	i_return_next_tag,
@@ -6076,6 +6088,8 @@ module arm925t_decode (
 	input wire [5:0] i_load_valid;
 	input wire [5:0] i_load_speculate;
 	input wire i_w_load_hit;
+	input wire i_m_simple_load;
+	output reg o_advanced_load_writer;
 	output reg [3:0] o_pending;
 	input wire i_return_next_valid;
 	input wire [5:0] i_return_next_tag;
@@ -6796,11 +6810,20 @@ module arm925t_decode (
 		end
 	end
 	reg [5:0] producer_hazard;
+	reg advance_load_writer;
+	wire [5:0] m_load_tag = i_load_tag[18+:6];
+	wire scalar_load_writer = (((((d2[131-:4] == K_MEM) && d2[329]) && !d2[149]) && (d2[79-:2] == 2'b01)) && (d2[80+:6] == m_load_tag)) && (m_load_tag != 6'd15);
+	always @(posedge i_clk)
+		if (i_reset || i_flush)
+			o_advanced_load_writer <= 0;
+		else if (step)
+			o_advanced_load_writer <= advance_load_writer;
 	always @(*) begin : sv2v_autoblock_21
 		reg [3:0] reads;
 		reg [1:0] writes;
 		if (_sv2v_0)
 			;
+		advance_load_writer = 0;
 		begin : sv2v_autoblock_22
 			reg signed [31:0] pending;
 			for (pending = 0; pending < 6; pending = pending + 1)
@@ -6816,6 +6839,10 @@ module arm925t_decode (
 							writes[dst] = d2[78 + dst] && (d2[80 + (dst * 6)+:6] == i_load_tag[pending * 6+:6]);
 					end
 					producer_hazard[pending] = i_load_valid[pending] && (!i_load_speculate[pending] || (pending == 0) ? |reads || |writes : ((pending == 1) && |(reads & d2[95-:4])) || ((|writes && !(|reads)) && !((pending == 4) && i_w_load_hit)));
+					if (((((pending == 3) && i_m_simple_load) && i_load_valid[3]) && scalar_load_writer) && !(|reads)) begin
+						advance_load_writer = 1;
+						producer_hazard[pending] = 0;
+					end
 				end
 		end
 		load_hazard = (|producer_hazard || (d2[78] && i_locked[d2[80+:6]])) || (d2[79] && i_locked[d2[86+:6]]);
@@ -8524,6 +8551,8 @@ module arm925t_front_decode (
 	i_load_valid,
 	i_load_speculate,
 	i_w_load_hit,
+	i_m_simple_load,
+	o_advanced_load_writer,
 	o_pending,
 	i_return_next_valid,
 	i_return_next_tag,
@@ -8645,6 +8674,8 @@ module arm925t_front_decode (
 	input wire [5:0] i_load_valid;
 	input wire [5:0] i_load_speculate;
 	input wire i_w_load_hit;
+	input wire i_m_simple_load;
+	output wire o_advanced_load_writer;
 	output wire [3:0] o_pending;
 	input wire i_return_next_valid;
 	input wire [5:0] i_return_next_tag;
@@ -8838,6 +8869,8 @@ module arm925t_front_decode (
 		.i_load_valid(i_load_valid),
 		.i_load_speculate(i_load_speculate),
 		.i_w_load_hit(i_w_load_hit),
+		.i_m_simple_load(i_m_simple_load),
+		.o_advanced_load_writer(o_advanced_load_writer),
 		.o_pending(o_pending),
 		.i_return_next_valid(i_return_next_valid),
 		.i_return_next_tag(i_return_next_tag),

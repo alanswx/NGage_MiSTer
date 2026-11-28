@@ -22,6 +22,8 @@ module arm925t_front_decode #(
     input logic [5:0][5:0] i_load_tag,
     input logic [5:0] i_load_valid,i_load_speculate,
     input logic i_w_load_hit,
+    input logic i_m_simple_load,
+    output logic o_advanced_load_writer,
     output logic [3:0] o_pending,
     input logic i_return_next_valid,
     input logic [5:0] i_return_next_tag,
