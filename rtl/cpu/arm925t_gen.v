@@ -2546,6 +2546,9 @@ module arm925t_core (
 	assign o_dbg_wb_irq = wb_irq;
 	assign o_dbg_wb_swi = wb_swi;
 	assign o_dbg_wb_und = wb_und;
+	always @(posedge i_clk)
+		if ((((((!i_reset && a_valid) && (a_kind == BLOCK)) && a_first) && a_last) && !a_thumb) && |(a_instruction[15:0] & (a_instruction[15:0] - 16'd1)))
+			;
 	assign o_dbg_wb_pc = w[526-:32] + (w[539] ? 32'd4 : 32'd8);
 	assign o_dbg_wb_cpsr_nxt = cpsr_next;
 	assign o_dbg_stall = {wb_flush, a_redirect, w[541] && (w[8-:4] == CP), a_multiply_wait || a_shift_wait, d_hazard || !a_execute_ready, !d_valid, o_code_stall, memory_state != 4'd0};
@@ -2558,7 +2561,11 @@ module arm925t_core (
 	wire [31:0] load_value = load_data;
 	wire unused = &{2'b01, BP_ENTRIES, FIFO_DEPTH, RAS_DEPTH, CP, UND, SWI, MRS, BR, PREFIX, MUL, MULL, i_instr_data_early, i_instr_hit, cp_seen, d_ready, d_raw, d_mode, d_reg_count, d_transfer_reg, d_pred_kind, a_flags, a_write_flags, a_store, a_btb_kind, a_predicted, a_psr_source, a_saved_psr, a_spsr_tag, d_early, data_pc8, pc, ins, ex_result, load_capture, load_commit, load_value, i_dc_lock[63:40]};
 	wire w_load_hit = (w_hit_candidate && i_data_short_hit) && i_data_short_trust;
+	wire s_may_write_flags = (d_valid && !d_fault) && (((d_instruction[20] && (((d_kind == DP) || (d_kind == MUL)) || (d_kind == MULL))) || (d_kind == MSR)) || (d_kind == CP));
+	wire predicate_stable = (!s_may_write_flags && !(a_a_valid && a_write_flags)) && !w_serial_continue;
 	arm925t_front_decode #(.RESET_VECTOR(RESET_VECTOR)) u_front_decode(
+		.i_predicate_stable(predicate_stable),
+		.i_predicate_flags(a_flags),
 		.i_w_load_hit(w_load_hit),
 		.o_self_dep(d_self_dep),
 		.o_pending(d_pending),
@@ -5931,6 +5938,8 @@ module arm925t_decode (
 	i_reset,
 	i_flush,
 	i_serial_continue,
+	i_predicate_stable,
+	i_predicate_flags,
 	i_valid,
 	o_ready,
 	i_pc,
@@ -6031,6 +6040,8 @@ module arm925t_decode (
 	input wire i_reset;
 	input wire i_flush;
 	input wire i_serial_continue;
+	input wire i_predicate_stable;
+	input wire [3:0] i_predicate_flags;
 	input wire i_valid;
 	output wire o_ready;
 	input wire [31:0] i_pc;
@@ -6736,10 +6747,30 @@ module arm925t_decode (
 	assign o_ready = (count < 2) && !kill_younger;
 	assign accept = i_valid && o_ready;
 	assign fast_select = ((count == 0) && !i_fault) && (i_thumb ? i_word[15:11] == 5'b11100 : i_word[31:25] == 7'b1110101);
-	assign shortcut = (accept && fast_select) && (!d2_valid || (step && d2[42]));
+	function automatic predicate_pass;
+		input reg [3:0] condition;
+		input reg [3:0] nzcv;
+		reg positive;
+		begin
+			case (condition[3:1])
+				3'd0: positive = nzcv[2];
+				3'd1: positive = nzcv[1];
+				3'd2: positive = nzcv[3];
+				3'd3: positive = nzcv[0];
+				3'd4: positive = nzcv[1] && !nzcv[2];
+				3'd5: positive = nzcv[3] == nzcv[0];
+				3'd6: positive = !nzcv[2] && (nzcv[3] == nzcv[0]);
+				default: positive = 1'b1;
+			endcase
+			predicate_pass = positive ^ condition[0];
+		end
+	endfunction
+	wire collapse_failed_list = ((((((i_predicate_stable && (d2[131-:4] == K_BLOCK)) && d2[43]) && !d2[42]) && !d2[150]) && !d2[149]) && (d2[127-:4] < 4'he)) && !predicate_pass(d2[127-:4], i_predicate_flags);
+	wire list_last = d2[42] || collapse_failed_list;
+	assign shortcut = (accept && fast_select) && (!d2_valid || (step && list_last));
 	assign push = accept && !shortcut;
 	wire step_raw = ((d2_valid && (!out_valid || i_ready_payload)) && !o_hazard) && (!redirect_ff[74] || redirect_in_d2);
-	wire d2_load = ((count != 0) || ((i_valid && (count < 2)) && fast_select)) && (!d2_valid || (step_raw && d2[42]));
+	wire d2_load = ((count != 0) || ((i_valid && (count < 2)) && fast_select)) && (!d2_valid || (step_raw && list_last));
 	wire payload_en = !out_valid || i_ready_payload;
 	wire d1_load = count < 2;
 	assign new_d2 = pop || shortcut;
@@ -6788,7 +6819,7 @@ module arm925t_decode (
 	end
 	assign o_hazard = d2_valid && ((((((load_hazard || fenced) || (d2[96] && i_locked[d2[100+:6]])) || (d2[97] && i_locked[d2[106+:6]])) || (d2[98] && i_locked[d2[112+:6]])) || (d2[99] && i_locked[d2[118+:6]])) || |early_hazard);
 	assign step = (((d2_valid && (!out_valid || i_ready)) && !o_hazard) && !i_flush) && (!redirect_ff[74] || redirect_in_d2);
-	assign pop = ((count != 0) && (!d2_valid || (step && d2[42]))) && !kill_younger;
+	assign pop = ((count != 0) && (!d2_valid || (step && list_last))) && !kill_younger;
 	assign o_rf_tag = d2[123-:24];
 	assign raw_values = i_rf_value;
 	function automatic [15:0] shift_controls;
@@ -6875,6 +6906,7 @@ module arm925t_decode (
 				d2_q <= admitted;
 			if (payload_en) begin
 				issued <= d2;
+				issued[42] <= list_last;
 				values <= raw_values;
 				self_dep <= d2_self_dep;
 				begin : sv2v_autoblock_27
@@ -6926,6 +6958,7 @@ module arm925t_decode (
 			endcase
 			if (payload_en) begin
 				issued <= d2;
+				issued[42] <= list_last;
 				values <= raw_values;
 				self_dep <= d2_self_dep;
 				begin : sv2v_autoblock_29
@@ -6949,14 +6982,14 @@ module arm925t_decode (
 				end
 			end
 			if (step) begin
-				if (((((((((d2[131-:4] == K_CP) && ((!d2[329] || (d2[328:325] == 7)) || (d2[324:321] == 15))) || ((d2[131-:4] == K_MSR) && (d2[331] || d2[325]))) || (d2[131-:4] == K_SWP)) || (d2[131-:4] == K_SWI)) || (d2[131-:4] == K_UND)) || d2[149]) || (((d2[131-:4] == K_DP) && d2[329]) && (d2[80+:6] == 15))) || (((((d2[131-:4] == K_BLOCK) && d2[331]) && d2[329]) && d2[196]) && d2[42]))
+				if (((((((((d2[131-:4] == K_CP) && ((!d2[329] || (d2[328:325] == 7)) || (d2[324:321] == 15))) || ((d2[131-:4] == K_MSR) && (d2[331] || d2[325]))) || (d2[131-:4] == K_SWP)) || (d2[131-:4] == K_SWI)) || (d2[131-:4] == K_UND)) || d2[149]) || (((d2[131-:4] == K_DP) && d2[329]) && (d2[80+:6] == 15))) || (((((d2[131-:4] == K_BLOCK) && d2[331]) && d2[329]) && d2[196]) && list_last))
 					fenced <= 1;
 				out_valid <= 1;
 				if (d2[131-:4] == K_BL_PREFIX)
 					prefix_valid <= !d2[149];
 				else
 					prefix_valid <= 0;
-				if (d2[42])
+				if (list_last)
 					d2_valid <= 0;
 				else begin
 					d2_q[43] <= 0;
@@ -8434,6 +8467,8 @@ module arm925t_front_decode (
 	i_reset,
 	i_flush,
 	i_serial_continue,
+	i_predicate_stable,
+	i_predicate_flags,
 	o_ready,
 	i_mode,
 	i_wen,
@@ -8550,6 +8585,8 @@ module arm925t_front_decode (
 	input wire i_reset;
 	input wire i_flush;
 	input wire i_serial_continue;
+	input wire i_predicate_stable;
+	input wire [3:0] i_predicate_flags;
 	output wire o_ready;
 	input wire [4:0] i_mode;
 	input wire i_wen;
@@ -8735,6 +8772,8 @@ module arm925t_front_decode (
 		.i_reset(i_reset),
 		.i_flush(i_flush),
 		.i_serial_continue(i_serial_continue),
+		.i_predicate_stable(i_predicate_stable),
+		.i_predicate_flags(i_predicate_flags),
 		.o_ready(o_ready),
 		.i_mode(i_mode),
 		.i_wen(i_wen),

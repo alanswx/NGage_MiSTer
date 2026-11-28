@@ -885,6 +885,13 @@ output logic [1:0] o_dbg_fetch
     assign o_dbg_wb_uop_last=wb_last;assign o_dbg_wb_dabt={1'b0,wb_dabt};
     assign o_dbg_wb_pabt=wb_pabt;assign o_dbg_wb_fiq=wb_fiq;assign o_dbg_wb_irq=wb_irq;
     assign o_dbg_wb_swi=wb_swi;assign o_dbg_wb_und=wb_und;
+    // synthesis translate_off
+    always @(posedge i_clk)
+        if (!i_reset && a_valid && a_kind==BLOCK && a_first && a_last &&
+            !a_thumb && |(a_instruction[15:0] & (a_instruction[15:0]-16'd1)))
+            assert (!a_condition_pass && !a_memory && a_write==0)
+                else $fatal(1, "collapsed ARM register list changed architectural state");
+    // synthesis translate_on
     assign o_dbg_wb_pc=w.pc+(w.thumb?32'd4:32'd8);assign o_dbg_wb_cpsr_nxt=cpsr_next;
     assign o_dbg_stall={wb_flush,a_redirect,w.valid&&w.kind==CP,a_multiply_wait||a_shift_wait,
         d_hazard||!a_execute_ready,!d_valid,o_code_stall,memory_state!=RUN};
@@ -916,7 +923,15 @@ output logic [1:0] o_dbg_fetch
     //   applies i_load_trust only to such writers (d_self_dep); other
     //   readers may take the word, the departing line's current data.
     wire w_load_hit=w_hit_candidate&&i_data_short_hit&&i_data_short_trust;
+    // Execute owns the speculative NZCV. A younger list can use it only
+    // when neither older issue slot can change it before the list executes.
+    wire s_may_write_flags=d_valid&&!d_fault&&
+        ((d_instruction[20]&&(d_kind==DP||d_kind==MUL||d_kind==MULL))||
+         d_kind==MSR||d_kind==CP);
+    wire predicate_stable=!s_may_write_flags&&!(a_a_valid&&a_write_flags)&&!w_serial_continue;
     arm925t_front_decode #(.RESET_VECTOR(RESET_VECTOR)) u_front_decode (
+        .i_predicate_stable(predicate_stable),
+        .i_predicate_flags(a_flags),
         .i_w_load_hit(w_load_hit),.o_self_dep(d_self_dep),.o_pending(d_pending),.o_writes(d_writes),.o_early(d_early),.i_forward_tag(mw_tag),.i_advance_tag(advance_tag),.i_forward_advance(forward_advance),
         .i_forward_load(forward_load),.o_forward_grant(d_forward_grant),.i_forward_write(forward_write),.o_forward_match(d_forward_match),.i_clk(i_clk),
         .i_return_next_valid(return_next_valid),.i_return_next_tag(w.dest[0]),.o_return_match(d_return_match),

@@ -36,6 +36,8 @@
 module arm925t_decode  (
     input logic i_clk, i_reset, i_flush,
     input logic i_serial_continue,
+    input logic i_predicate_stable,
+    input logic [3:0] i_predicate_flags,
     input logic i_valid,
     output logic o_ready,
     input logic [31:0] i_pc, i_word,
@@ -572,11 +574,31 @@ module arm925t_decode  (
     assign accept=i_valid&&o_ready;
     assign fast_select=count==0&&!i_fault&&
         (i_thumb?i_word[15:11]==5'b11100:i_word[31:25]==7'b1110101);
-    assign shortcut=accept&&fast_select&&(!d2_valid||(step&&d2.last));
+    function automatic logic predicate_pass(input logic [3:0] condition, nzcv);
+        logic positive;
+        case (condition[3:1])
+            3'd0: positive=nzcv[2];
+            3'd1: positive=nzcv[1];
+            3'd2: positive=nzcv[3];
+            3'd3: positive=nzcv[0];
+            3'd4: positive=nzcv[1]&&!nzcv[2];
+            3'd5: positive=nzcv[3]==nzcv[0];
+            3'd6: positive=!nzcv[2]&&(nzcv[3]==nzcv[0]);
+            default: positive=1'b1;
+        endcase
+        return positive^condition[0];
+    endfunction
+
+    // Keep one retiring operation for a skipped architectural instruction.
+    wire collapse_failed_list=i_predicate_stable&&d2.kind==K_BLOCK&&
+        d2.first&&!d2.last&&!d2.p.thumb&&!d2.p.fault&&d2.condition<4'he&&
+        !predicate_pass(d2.condition,i_predicate_flags);
+    wire list_last=d2.last||collapse_failed_list;
+    assign shortcut=accept&&fast_select&&(!d2_valid||(step&&list_last));
     assign push=accept&&!shortcut;
     // PAYLOAD_FREE: the same terms without kill_younger (or step's i_flush).
     wire step_raw=d2_valid&&(!out_valid||i_ready_payload)&&!o_hazard&&(!redirect_ff.valid||redirect_in_d2);
-    wire d2_load=(count!=0||(i_valid&&count<2&&fast_select))&&(!d2_valid||(step_raw&&d2.last));
+    wire d2_load=(count!=0||(i_valid&&count<2&&fast_select))&&(!d2_valid||(step_raw&&list_last));
     wire payload_en=!out_valid||i_ready_payload;
     wire d1_load=count<2;
     assign new_d2=pop||shortcut;
@@ -618,7 +640,7 @@ module arm925t_decode  (
         (d2.used[1]&&i_locked[d2.tag[1]]) || (d2.used[2]&&i_locked[d2.tag[2]]) || (d2.used[3]&&i_locked[d2.tag[3]]) ||
         (|early_hazard));
     assign step=d2_valid&&(!out_valid||i_ready)&&!o_hazard&&!i_flush&&(!redirect_ff.valid||redirect_in_d2);
-    assign pop=count!=0&&(!d2_valid||(step&&d2.last))&&!kill_younger;
+    assign pop=count!=0&&(!d2_valid||(step&&list_last))&&!kill_younger;
     assign o_rf_tag=d2.tag;
     // The register file is the core's (arm925t_writeback); decode reads it
     // through o_rf_tag/i_rf_value.
@@ -664,7 +686,7 @@ module arm925t_decode  (
     end
     // The S-entry payload loaded on payload_en (PAYLOAD_NORESET: in reset too).
 `define S_ENTRY_PAYLOAD \
-                issued<=d2;values<=raw_values;self_dep<=d2_self_dep; \
+                issued<=d2;issued.last<=list_last;values<=raw_values;self_dep<=d2_self_dep; \
                 for(int n=0;n<4;n++)tag_class_ff[n]<={d2.tag[n]==17,d2.tag[n]==15}; \
                 shift_pre_ff<={op1_class(d2),shift_controls(d2)}; \
                 write_through_data<={i_wr_data_c,i_wr_data_b,i_wr_data_a}; \
@@ -712,11 +734,11 @@ module arm925t_decode  (
                     (d2.kind==K_MSR&&(d2.p.ins[22]||d2.p.ins[16]))||d2.kind==K_SWP||
                     d2.kind==K_SWI||d2.kind==K_UND||d2.p.fault||
                     (d2.kind==K_DP&&d2.p.ins[20]&&d2.dest[0]==15)||
-                    (d2.kind==K_BLOCK&&d2.p.ins[22]&&d2.p.ins[20]&&d2.p.list[15]&&d2.last)))fenced<=1;
+                    (d2.kind==K_BLOCK&&d2.p.ins[22]&&d2.p.ins[20]&&d2.p.list[15]&&list_last)))fenced<=1;
                 out_valid<=1;
                 if(d2.kind==K_BL_PREFIX)prefix_valid<=!d2.p.fault;
                 else prefix_valid<=0;
-                if(d2.last)d2_valid<=0;
+                if(list_last)d2_valid<=0;
                 else begin
                     d2_q.first<=0;d2_q.left<=d2.left-1'b1;d2_q.last<=d2.left==2;
                     d2_q.writes[1]<=d2.left==2&&d2.p.ins[21]&&

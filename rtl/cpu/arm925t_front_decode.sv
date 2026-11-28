@@ -6,6 +6,8 @@ module arm925t_front_decode #(
 ) (
     input logic i_clk, i_reset, i_flush,
     input logic i_serial_continue,
+    input logic i_predicate_stable,
+    input logic [3:0] i_predicate_flags,
     output logic o_ready,
     input logic [4:0] i_mode,
     input logic i_wen,
