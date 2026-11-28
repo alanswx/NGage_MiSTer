@@ -39,6 +39,7 @@
 // which they are used, so A's finish is not among their inputs.
 module arm925t_execute  (
     input logic i_clk,i_reset,i_flush,i_admit,i_load_wait,
+    input logic i_load_wait_hit,i_load_wait_nohit,
     input logic i_flags_refresh,
     output logic o_serial_continue,
     input logic [3:0] i_pending,
@@ -190,29 +191,32 @@ module arm925t_execute  (
         a_return_match[src]={i_return_select[{26'd0,a.tag[src]}],i_return_ready&&return_a_match[src]};
     end
 
-    // Matches are already registered at D2/S and S/A. A short hit is itself
-    // a registered permission-qualified response. No ACK drives admission.
-    always_comb begin
-        s_wait=holding?s_pending:i_pending;a_wait=a.pending;
-        // Resolve readiness in exactly the data network's age order. A
-        // newer ready ALU writer cancels an older load's pending token;
-        // a newer unresolved load shadows an older hit/return.
-        for(int src=0;src<4;src++)for(int prod=1;prod>=0;prod--)begin
-            if(|i_forward_match[src][prod])
-                s_wait[src]=i_forward_match[src][prod][0]&&
-                    i_load_owner[prod]&&(prod==0||!s_load_hit);
-            if(|a.late[src][prod])
-                a_wait[src]=a.late[src][prod][0]&&
-                    i_load_owner[prod]&&(prod==0||!a_load_hit);
+    // M is younger than W. Resolve the live producer first, then admit
+    // against the two possible outcomes of W's short response.
+    function automatic logic [7:0] wait_sources(
+        input logic [3:0] pending,
+        input logic [3:0][1:0][1:0] match_bits,
+        input logic [1:0] load_owner
+    );
+        logic [3:0] always_wait, wait_for_w;
+        always_wait=pending;
+        wait_for_w=0;
+        for (int src=0;src<4;src++) begin
+            if (|match_bits[src][0])
+                always_wait[src]=match_bits[src][0][0]&&load_owner[0];
+            else if (|match_bits[src][1]) begin
+                always_wait[src]=0;
+                wait_for_w[src]=match_bits[src][1][0]&&load_owner[1];
+            end
         end
-    end
-    // A's waits with W's short hit taken as absent (o_a_can_finish_nohit).
-    logic [3:0] a_wait_nohit;
-    always_comb begin
-        a_wait_nohit=a.pending;
-        for(int src=0;src<4;src++)for(int prod=1;prod>=0;prod--)
-            if(|a.late[src][prod])a_wait_nohit[src]=a.late[src][prod][0]&&i_load_owner[prod];
-    end
+        return {always_wait,wait_for_w};
+    endfunction
+    wire [3:0] s_wait_always,s_wait_for_w,a_wait_always,a_wait_for_w;
+    assign {s_wait_always,s_wait_for_w}=wait_sources(holding?s_pending:i_pending,i_forward_match,i_load_owner);
+    assign {a_wait_always,a_wait_for_w}=wait_sources(a.pending,a.late,i_load_owner);
+    assign s_wait=s_wait_always|(s_wait_for_w&{4{!s_load_hit}});
+    assign a_wait=a_wait_always|(a_wait_for_w&{4{!a_load_hit}});
+    wire [3:0] a_wait_nohit=a_wait_always|a_wait_for_w;
     logic [31:0] shifted;
     logic [7:0] shift_amount;
     logic [1:0] shift_type;
@@ -220,7 +224,7 @@ module arm925t_execute  (
     logic shift_register,shift_carry,carry_preserve,rrx;
     logic [31:0] left_a,right_a,store_a,special_a,alu_result;
     logic [3:0] alu_flags,next_flags;
-    logic condition_pass,finish,accept,space,product_phase,will_write_flags;
+    logic condition_pass,finish,accept,product_phase,will_write_flags;
     logic [1:0] planned_writes;
     logic [63:0] product,mac_result,mult_result;
     logic [31:0] actual_target;
@@ -327,7 +331,20 @@ module arm925t_execute  (
     // Ready, unconditional SMULL can use the S/A edge. Its operands are
     // unshifted, so keep the writeback selection and bypass the barrel shifter.
     // Other multiplies still start from A's registered operands.
-    wire ready_before_shift=i_admit&&space&&!i_load_wait&&!(|(s_wait&i_early));
+    wire s_needs_w=|(s_wait_for_w&i_early);
+    wire a_valid_common=a_valid&&!product_phase&&!i_flush&&!o_redirect;
+    wire a_ready_hit=!(|a_wait_always)&&(!(|a_wait_for_w)||!a.self_dep||i_load_trust);
+    wire a_ready_nohit=!(|a_wait_nohit);
+    wire a_finish_hit=a_valid_common&&a_ready_hit&&i_ready;
+    wire a_finish_nohit=a_valid_common&&a_ready_nohit&&i_ready;
+    wire s_admit_common=i_admit&&!i_load_wait&&!(|(s_wait_always&i_early));
+    (* keep *) wire ready_if_hit=s_admit_common&&(!a_valid||a_finish_hit)&&
+        (!s_needs_w||!i_self_dep||i_load_trust)&&!i_load_wait_hit;
+    (* keep *) wire ready_if_nohit=s_admit_common&&(!a_valid||a_finish_nohit)&&
+        !s_needs_w&&!i_load_wait_nohit;
+    wire ready_before_shift=i_load_hit?ready_if_hit:ready_if_nohit;
+    // An eligible direct shift already checks Rs in the early-operand mask.
+    wire s_shift_ready=!(i_valid&&i_reg_shift&&!prepared&&!direct_reg_eligible);
     // Only data-processing instructions use the register-shift interlock.
     wire launch_smull=i_valid&&ready_before_shift&&!i_reg_shift&&!i_flush&&!o_redirect&&
         i_kind==MULL&&i_instruction[22]&&!i_instruction[21]&&
@@ -358,17 +375,16 @@ module arm925t_execute  (
     wire mul_z32=a.ins[21]?zero_sum32(product[31:0],store_a):product[31:0]==0;
     wire mul_z64=a.ins[21]?zero_sum64(product,{left_a,store_a}):product==0;
     assign product_phase=a_valid&&(a.kind==MUL||a.kind==MULL)&&!multiply_product_ready;
-    assign space=!a_valid||finish;
     assign o_shift_wait=i_valid&&i_reg_shift&&!prepared&&!direct_reg_shift;
     assign o_multiply_wait=product_phase;
-    assign o_ready_payload=ready_before_shift&&!o_shift_wait;
+    assign o_ready_payload=ready_before_shift&&s_shift_ready;
     assign o_ready=o_ready_payload&&!i_flush&&!o_redirect;
     assign accept=i_valid&&o_ready;
-    assign o_valid=a_valid&&!(|a_wait)&&!product_phase&&!i_flush&&!o_redirect;
+    assign o_valid=a_valid_common&&(i_load_hit?a_ready_hit:a_ready_nohit);
     assign finish=o_valid&&i_ready;
     assign o_a_valid=a_valid;
     assign o_a_can_finish=finish;
-    assign o_a_can_finish_nohit=a_valid&&!(|a_wait_nohit)&&!product_phase&&!i_flush&&!o_redirect&&i_ready;
+    assign o_a_can_finish_nohit=a_finish_nohit;
     wire [1:0] writes_lanes={i_kind==MULL||i_kind==MEM||i_kind==BLOCK,
         i_kind==DP||i_kind==MRS||i_kind==MUL||i_kind==MULL||i_kind==BR||i_kind==PREFIX||i_kind==SUFFIX};
     assign planned_writes=i_writes&writes_lanes;
@@ -505,7 +521,7 @@ module arm925t_execute  (
                 for(int src=0;src<4;src++)for(int port=0;port<2;port++)
                     if(s_wait[src]&&!(|i_forward_match[src])&&s_return_match[src][port])s_pending[src]<=0;
             end
-            if(i_valid&&i_admit&&space&&!i_load_wait&&!(|(s_wait&i_early))&&i_reg_shift&&!prepared)
+            if(i_valid&&ready_before_shift&&i_reg_shift&&!prepared)
                 prepared<=1;
             if(i_valid&&!prepared)begin
                 if(i_reg_shift)begin held_amount<=operand[2][7:0];held_rot<=shift_type==0?5'(-operand[2][4:0]):operand[2][4:0];end

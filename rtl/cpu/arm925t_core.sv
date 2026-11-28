@@ -937,10 +937,12 @@ output logic [1:0] o_dbg_fetch
     wire m_same_writer=m.valid&&m.ld&&m.dest[0]==s_writer_tag;
     wire w_same_writer=w.valid&&w.ld&&w.dest[0]==s_writer_tag;
     wire skid_same_writer=skid.valid&&skid.ld&&skid.dest[0]==s_writer_tag;
-    wire w_finishes_load=w_load_hit&&wb_valid&&request_done&&!retry&&!resp_err;
-    wire s_wait_older_writer=d_valid&&d_advanced_load_writer&&
-        (m_same_writer||skid_same_writer||locked[s_writer_tag]||
-         (w_same_writer&&!w_finishes_load));
+    wire s_load_order=d_valid&&d_advanced_load_writer;
+    wire s_wait_older_writer=s_load_order&&
+        (m_same_writer||skid_same_writer||locked[s_writer_tag]);
+    wire s_wait_w_nohit=s_load_order&&w_same_writer;
+    wire s_wait_w_hit=s_wait_w_nohit&&
+        !(i_data_short_trust&&wb_valid&&request_done&&!retry&&!resp_err);
     arm925t_front_decode #(.RESET_VECTOR(RESET_VECTOR)) u_front_decode (
         .i_m_simple_load(m_simple_load),
         .o_advanced_load_writer(d_advanced_load_writer),
@@ -1040,6 +1042,7 @@ output logic [1:0] o_dbg_fetch
     );
     arm925t_execute u_execute (
         .i_pending(d_pending),.i_admit(backend_ready),.i_load_wait(d_load_wait||s_wait_older_writer),
+        .i_load_wait_hit(s_wait_w_hit),.i_load_wait_nohit(s_wait_w_nohit),
         .i_load_owner({w.load_writer,m.load_writer}),.i_next_load_owner(forward_load),
         .i_load_hit(w_hit_candidate&&i_data_short_hit),.i_load_trust(i_data_short_trust),.i_self_dep(d_self_dep),
         .i_return_select(i_dc_reg_idx),.i_return_data(operand_return_data),
