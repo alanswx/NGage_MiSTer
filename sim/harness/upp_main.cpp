@@ -132,6 +132,8 @@ struct Bench {
 		ddr.prof.gap_pct = 5;
 		t->clk = 0; t->reset = 1; t->sdram_init = 1; t->flash_rst_n = 1;
 		t->wb_cyc = 0; t->wb_stb = 0; t->wb_we = 0; t->wb_adr = 0; t->wb_dat_i = 0; t->wb_sel = 0; t->wb_cti = 0; t->wb_bte = 0;
+		t->wb_victim_valid = 0;
+		for (unsigned i = 0; i < 4; i++) t->wb_victim_data[i] = 0;
 		t->p_rdata = 0; t->p_wait = 0;
 		t->dma_cyc = 0; t->dma_stb = 0; t->dma_we = 0; t->dma_adr = 0; t->dma_dat_i = 0; t->dma_sel = 0;
 		t->mdi_req = 0; t->mdi_we = 0; t->mdi_word = 0; t->mdi_wdata = 0; t->mdi_be = 0;
@@ -941,6 +943,62 @@ void flash_line_bursts(Bench &b) {
 		CHECK(wrap_warm_clks[off] <= 12, "warm wrap-4 flash line fill exceeded 12 clocks");
 }
 
+void direct_victim_writes(Bench &b) {
+	constexpr uint32_t base = 0x0A021010u;
+	const uint32_t words[] = {0x013579BDu, 0x2468ACE0u, 0x89ABCDEFu, 0xFEDCBA98u};
+	constexpr uint32_t dma_word = 0x55AA6699u;
+	unsigned refreshes = 0;
+	for (unsigned trial = 0; trial < 64; trial++) {
+		for (int i = 0; i < 23; i++) b.tick();
+		const auto refresh_before = b.refreshes_seen;
+		b.run(b.burst(false, base - 16, 4, 1, "fill before victim's read-ahead line"));
+		for (unsigned i = 0; i < 4; i++) b.t->wb_victim_data[i] = words[i] ^ trial;
+		b.t->wb_victim_valid = 1;
+
+		Txn x = b.single(true, base, 0xF, words[0] ^ trial, "direct victim write");
+		x.beats[0].cti = 7;
+		if (trial & 1) {
+			// Hold DMA's scalar store throughout the CPU write. It must get
+			// one word after the CPU posts the complete line.
+			b.t->dma_cyc = 1;
+			b.t->dma_stb = 1;
+			b.t->dma_we = 1;
+			b.t->dma_adr = base + 8;
+			b.t->dma_dat_i = dma_word;
+			b.t->dma_sel = 0xF;
+		}
+		b.run(x);
+		b.t->wb_victim_valid = 0;
+		for (unsigned i = 1; i < 4; i++) b.apply_write(base + 4 * i, 0xF, words[i] ^ trial);
+		if (trial & 1) {
+			bool done = false;
+			for (unsigned clock = 0; !done && clock < 20000; clock++) {
+				b.drive_master();
+				b.t->eval();
+				done = b.t->dma_ack;
+				CHECK(!b.t->dma_err, "DMA overlapping direct victim received ERR");
+				b.tick();
+			}
+			CHECK(done, "DMA overlapping direct victim timed out");
+			b.t->dma_cyc = 0;
+			b.t->dma_stb = 0;
+			b.t->dma_we = 0;
+			b.apply_write(base + 8, 0xF, dma_word);
+		} else {
+			// Reset the UPP immediately after ACK while its write can be
+			// waiting for the second half of the read-ahead pair.
+			b.t->reset = 1;
+			for (unsigned clock = 0; clock < 6; clock++) b.tick();
+			b.t->reset = 0;
+			b.ra_live = false;
+		}
+		b.run(b.burst(false, base | 0x01000000u, 4, 1, "read back direct victim through mirror"));
+		if (b.refreshes_seen != refresh_before) refreshes++;
+	}
+	CHECK(refreshes > 0, "direct victim stress did not overlap a refresh");
+	printf("direct victims: 64 ordered readbacks with alternating DMA and logical reset, %u refresh overlaps\n", refreshes);
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -1007,6 +1065,7 @@ int main(int argc, char **argv) {
 	b.lat_prefix = "";
 
 	read_ahead(b);
+	direct_victim_writes(b);
 	b.fills = b.fills_ahead = 0;
 	for (int i = 0; i < txns && sim::failures() < 20; i++) b.random_txn();
 	read_ahead(b);

@@ -43,6 +43,8 @@ module ngage_mem #(
 	output logic         wb_err,
 	output logic         wb_no_late_error, // meaningful only with this master's ACK
 	output logic [31:0]  wb_dat_o,
+	input  logic         wb_victim_valid,
+	input  logic [127:0] wb_victim_data,
 	output logic         dbg_dma_owner,
 
 	// the DMA controller: Wishbone B3 classic single beats
@@ -215,6 +217,8 @@ module ngage_mem #(
 		.wb_cyc(b_cyc), .wb_stb(b_stb), .wb_we(b_we), .wb_adr(b_adr), .wb_dat_i(b_dat_w),
 		.wb_sel(b_sel), .wb_cti(b_cti), .wb_bte(b_bte), .wb_ack(b_ack), .wb_err(b_err), .wb_dat_o(b_dat_r),
 		.wb_no_late_error(wb_no_late_error),
+		.wb_victim_valid(wb_victim_valid && !dbg_dma_owner),
+		.wb_victim_data(wb_victim_data),
         .decode_cpu_adr(wb_adr), .decode_dma_adr(dev_adr),
         .decode_dma_owner(dbg_dma_owner),
 		.fl0_req(fl0_req), .fl0_we(fl0_we), .fl0_addr(fl0_addr), .fl0_wdata(fl0_wdata), .fl0_rdata(fl0_rdata), .fl0_ack(fl0_ack),

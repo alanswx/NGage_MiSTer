@@ -47,7 +47,8 @@ module arm925t #(
 	// under the phone's builds that cache alone: real_caches then does
 	// nothing to it.
 	parameter int ICACHE_SIZE = 32768,
-	parameter int DCACHE_SIZE = 32768
+	parameter int DCACHE_SIZE = 32768,
+	parameter bit DIRECT_VICTIM_WRITE = 1'b0
 ) (
 	input  logic        clk,
 	input  logic        reset,
@@ -57,6 +58,8 @@ module arm925t #(
 	input  logic        irq,
 	input  logic        fiq,
 
+	output logic        bus_victim_valid,
+	output logic [127:0] bus_victim_data,
 	output logic        bus_req,
 	output logic        bus_we,
 	output logic [31:0] bus_addr,
@@ -160,8 +163,11 @@ module arm925t #(
 		.DATA_FPAGE_TLB_ENTRIES   (32'(TLB_FPAGE_ENTRIES)),
 		.CODE_SECTION_TLB_ENTRIES (32'(TLB_SECTION_ENTRIES)),
 		.CODE_LPAGE_TLB_ENTRIES   (32'(TLB_LPAGE_ENTRIES)),
-		.CODE_FPAGE_TLB_ENTRIES   (32'(TLB_FPAGE_ENTRIES))
+		.CODE_FPAGE_TLB_ENTRIES   (32'(TLB_FPAGE_ENTRIES)),
+		.DIRECT_VICTIM_WRITE (DIRECT_VICTIM_WRITE)
 	) u_top (
+		.o_victim_valid (bus_victim_valid),
+		.o_victim_data (bus_victim_data),
 		.i_clk    (clk),
 		.i_reset  (reset),
 		.i_small_caches (real_caches),

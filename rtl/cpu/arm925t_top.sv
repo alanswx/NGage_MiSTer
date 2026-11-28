@@ -68,6 +68,7 @@ parameter logic [31:0] DATA_SPAGE_TLB_WAYS      =  32'd2,     // ARM925T: small 
 parameter logic [31:0] DATA_FPAGE_TLB_ENTRIES   =  32'd64,   // Tiny page TLB entries.
 parameter logic [31:0] DATA_CACHE_SIZE          =  32'd8192, // Cache size in bytes.
 parameter logic [31:0] DATA_CACHE_SMALL         =  DATA_CACHE_SIZE, // ARM925T: the cache it is while i_small_caches.
+parameter bit          DIRECT_VICTIM_WRITE     =  1'b0,
 parameter logic [31:0] DATA_CACHE_LINE          =  32'd16,   // Cache line size in bytes.
 parameter logic [31:0] DATA_CACHE_WAYS          =  32'd2,    // ARM925T: 1 or 2.
 
@@ -94,6 +95,9 @@ parameter logic [31:0] CP15_CTYPE   = 32'h05109149  // c0 cache type (0: made fr
         // --------------------------------------
         // Clock and reset
         // --------------------------------------
+
+        output  logic            o_victim_valid,
+        output  logic [DATA_CACHE_LINE*8-1:0] o_victim_data,
 
         // ARM925T: committed PC, for the core's debug overlay.
         output  logic  [31:0]    o_dbg_pc,
@@ -203,6 +207,8 @@ logic [3:0]      cpu_dc_sel;
 logic [1:0]     dbg_fetch;
 logic [3:0]     dbg_icache;
 logic           dbg_data_owner, dbg_dtlb;
+logic           d_victim_valid;
+assign o_victim_valid = dbg_data_owner && d_victim_valid;
 // Raw taps: FIFO full, fetch without ACK, demand fill completions,
 // fetch wait without FIFO backpressure, fill waiting behind DATA,
 // fill selected through the merger (qualify with the external grant),
@@ -477,9 +483,12 @@ arm925t_dcache #(
         .FPAGE_TLB_ENTRIES(DATA_FPAGE_TLB_ENTRIES),
         .CACHE_LINE(DATA_CACHE_LINE), // ARM925T: upstream passed CODE_CACHE_LINE.
         .WAYS(DATA_CACHE_WAYS),
+        .DIRECT_VICTIM_WRITE(DIRECT_VICTIM_WRITE),
         .EXT_ABORT_FS(4'b1000)   // TI925T's external abort status
 )
 u_data_cache (
+.o_victim_valid         (d_victim_valid),
+.o_victim_data          (o_victim_data),
 .o_dbg_dcache           (o_dbg_dcache),
 .o_dbg_tlb              (dbg_dtlb),
 .i_clk                  (i_clk),

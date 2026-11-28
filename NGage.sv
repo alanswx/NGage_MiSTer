@@ -329,6 +329,8 @@ wire  [3:0] wb_sel /* verilator public_flat_rd */;
 wire  [2:0] wb_cti;
 wire  [1:0] wb_bte;
 wire        wb_no_late_error;
+wire        wb_victim_valid;
+wire [127:0] wb_victim_data;
 
 // the peripheral register bus
 wire        p_sel, p_we, p_wait;
@@ -374,6 +376,8 @@ ngage_mem ngage_mem
 	.wb_dat_i(wb_dat_w),
 	.wb_sel(wb_sel),
 	.wb_cti(wb_cti),
+	.wb_victim_valid(wb_victim_valid),
+	.wb_victim_data(wb_victim_data),
 	.wb_bte(wb_bte),
 	.wb_ack(wb_ack),
 	.wb_err(wb_err),
@@ -745,7 +749,7 @@ wire  [3:0] tr_d_sel;
 reg real_caches /* verilator public_flat_rd */ = 1'b1;
 always @(posedge clk_sys) if (cpu_reset) real_caches <= ~status[16];
 
-arm925t #(.ICACHE_SIZE(ICACHE_SIZE), .DCACHE_SIZE(DCACHE_SIZE)) arm925t
+arm925t #(.ICACHE_SIZE(ICACHE_SIZE), .DCACHE_SIZE(DCACHE_SIZE), .DIRECT_VICTIM_WRITE(1'b1)) arm925t
 (
 	.clk(clk_sys),
 	.reset(cpu_reset),
@@ -753,6 +757,8 @@ arm925t #(.ICACHE_SIZE(ICACHE_SIZE), .DCACHE_SIZE(DCACHE_SIZE)) arm925t
 	.irq(cpu_irq),
 	.fiq(cpu_fiq),
 	.bus_req(cpu_req),
+	.bus_victim_valid(wb_victim_valid),
+	.bus_victim_data(wb_victim_data),
 	.bus_we(cpu_we),
 	.bus_addr(cpu_addr),
 	.bus_be(cpu_be),

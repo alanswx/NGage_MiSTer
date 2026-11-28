@@ -34,6 +34,7 @@ parameter logic [31:0] LPAGE_TLB_ENTRIES      = 32'd32,
 parameter logic [31:0] SECTION_TLB_ENTRIES    = 32'd64,
 parameter logic [31:0] FPAGE_TLB_ENTRIES      = 32'd64,
 parameter logic [31:0] CACHE_LINE             = 32'd16,
+parameter bit          DIRECT_VICTIM_WRITE    = 1'b0,
 parameter logic [3:0]  EXT_ABORT_FS           = 4'b1000, // ARM925T: see arm925t_dcache_fsm.
 parameter logic [31:0] WAYS                   = 32'd2,   // ARM925T: 1 or 2 (arm925t_cache_tag_ram).
 parameter logic [31:0] CPSR_MODE              = 32'd4
@@ -124,6 +125,9 @@ input   logic [1:0]            i_sr,
 input   logic [31:0]           i_baddr,
 input   logic [31:0]           i_dac_reg,
 input  logic                   i_tlb_inv,
+
+output logic                    o_victim_valid,
+output logic [CACHE_LINE*8-1:0] o_victim_data,
 
 // Wishbone. Signals from all 4 modules are ORed.
 output logic              o_wb_stb, o_wb_stb_nxt,
@@ -234,9 +238,15 @@ assign wb_cti[2] = CTI_EOB;
 // wb_err[1] is unused.
 assign unused = |{wb_err[1]};
 
+logic victim_valid;
+assign o_victim_valid = state_ff == SELECT_CCH && victim_valid;
+
 // Basic cache FSM - serves as manager 0.
 arm925t_dcache_fsm #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE_LINE(CACHE_LINE), 
-                 .EXT_ABORT_FS(EXT_ABORT_FS), .WAYS(WAYS) ) u_cache_fsm (
+                 .EXT_ABORT_FS(EXT_ABORT_FS), .WAYS(WAYS),
+                 .DIRECT_VICTIM_WRITE(DIRECT_VICTIM_WRITE) ) u_cache_fsm (
+        .o_victim_valid         (victim_valid),
+        .o_victim_data          (o_victim_data),
         .i_clk                  (i_clk),
         .i_reset                (i_reset),
         .i_address              (i_address),

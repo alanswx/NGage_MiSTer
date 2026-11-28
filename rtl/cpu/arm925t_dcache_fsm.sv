@@ -31,6 +31,7 @@ module arm925t_dcache_fsm   #(
 parameter logic [31:0] CACHE_SIZE    = 32'd8192,  // Bytes.
         parameter logic [31:0] SMALL_SIZE    = CACHE_SIZE, // ARM925T: the tags' geometry (arm925t_defines.svh).
         parameter logic [31:0] CACHE_LINE    = 32'd16,
+        parameter bit          DIRECT_VICTIM_WRITE = 1'b0,
         // ARM925T: FSR status for an external abort on an uncached access:
         // upstream's "terminal exception" 0b0010, or the ARM925T's 0b1000
         // (external abort on a non-cacheable access, section).
@@ -165,6 +166,10 @@ output  logic                      o_hold,
 // ARM925T: the saved dirty victim has not yet reached memory. CP15 drain
 // observes this register; normal ACK/lookup logic does not consume it.
 (* dont_retime *) output logic      o_writeback_busy,
+
+// With the aligned end-of-burst write, offer the entire saved victim.
+output  logic             o_victim_valid,
+output  logic [CACHE_LINE*8-1:0] o_victim_data,
 
 // Bus access ports, both NXT and FF.
 output  logic             o_wb_cyc_ff, o_wb_cyc_nxt,
@@ -702,12 +707,21 @@ end
 // ARM925T: only these states can own a bus strobe. All other states
 // enter with STB low, an invariant of the FSM. Decode requests in parallel
 // so maintenance/relookup state bits do not reach the merger's next owner.
+// The UPP can post a whole SDRAM line once the fill has retired.
+wire [31:0] victim_base = {cache_tag[`ARM925T_CACHE_TAG__PA], {$clog2(CACHE_LINE){1'b0}}};
+wire direct_victim = DIRECT_VICTIM_WRITE && CACHE_LINE == 16 &&
+                     defer_writeback && victim_base[31:25] == 7'h05;
+assign o_victim_valid = state_ff[CLEAN_SINGLE] && direct_victim;
+assign o_victim_data = cache_line;
+wire victim_done = o_victim_valid && take;
+
 assign o_wb_stb_nxt =
         (state_ff[IDLE] && (i_rd || i_wr) && !i_align_fault && !i_fault && !i_busy && !i_cache_en && !(i_wr && post_stream)) ||
         state_ff[UNCACHEABLE_PREPARE] ||
         (state_ff[UNLOCK_REG] && o_writeback_busy) ||
         (state_ff[UNCACHEABLE] && o_wb_stb_ff && !(i_wb_ack || i_wb_err)) ||
-        ((state_ff[CLEAN_SINGLE] || state_ff[FETCH_SINGLE]) && (take ? beat_inc_ok : beat_cur_ok));
+        ((state_ff[CLEAN_SINGLE] || state_ff[FETCH_SINGLE]) && !victim_done &&
+         (take ? beat_inc_ok : beat_cur_ok));
 assign o_wb_cyc_nxt = o_wb_stb_nxt;
 
 // Payload clearing is independent of the parallel request control above.
@@ -1008,13 +1022,13 @@ begin:next_state_logic
                 // Generate address
                 adr_ctr_nxt = take ? adr_ctr_inc : adr_ctr_ff;
 
-                if ( take ? beat_inc_ok : beat_cur_ok )
+                if (!victim_done && (take ? beat_inc_ok : beat_cur_ok))
                 begin
                         // Sync up with memory. Use PA in cache tag itself.
                         o_wb_wen_nxt = 1'd1;
                         o_wb_dat_nxt = take ? clean_single_d(cache_line, adr_ctr_inc) : clean_single_d(cache_line, adr_ctr_ff);
                         o_wb_adr_nxt = take ? wb_adr_inc : wb_adr_cur;
-                       o_wb_cti_nxt = take ? cti_inc : cti_cur;
+                        o_wb_cti_nxt = direct_victim ? CTI_EOB : (take ? cti_inc : cti_cur);
                        o_wb_sel_nxt =  4'b1111;
                 end
                 else
@@ -1084,9 +1098,9 @@ begin:next_state_logic
                         // there is no RAM port collision or extra bus bubble.
                         o_wb_wen_nxt = 1'b1;
                         o_wb_dat_nxt = cache_line[31:0];
-                        o_wb_adr_nxt = {cache_tag[`ARM925T_CACHE_TAG__PA], {$clog2(CACHE_LINE){1'b0}}};
+                        o_wb_adr_nxt = victim_base;
                         o_wb_sel_nxt = 4'b1111;
-                        o_wb_cti_nxt = CTI_BURST;
+                         o_wb_cti_nxt = direct_victim ? CTI_EOB : CTI_BURST;
                 end else begin
                         state_nxt[UNLOCK_WR]  = !wr;
                         state_nxt[RELOOKUP0]  = wr && (i_rd || i_wr);

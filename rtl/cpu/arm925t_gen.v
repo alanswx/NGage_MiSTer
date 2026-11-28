@@ -22,6 +22,8 @@ module arm925t (
 	real_caches,
 	irq,
 	fiq,
+	bus_victim_valid,
+	bus_victim_data,
 	bus_req,
 	bus_we,
 	bus_addr,
@@ -59,11 +61,14 @@ module arm925t (
 );
 	parameter signed [31:0] ICACHE_SIZE = 32768;
 	parameter signed [31:0] DCACHE_SIZE = 32768;
+	parameter [0:0] DIRECT_VICTIM_WRITE = 1'b0;
 	input wire clk;
 	input wire reset;
 	input wire real_caches;
 	input wire irq;
 	input wire fiq;
+	output wire bus_victim_valid;
+	output wire [127:0] bus_victim_data;
 	output wire bus_req;
 	output wire bus_we;
 	output wire [31:0] bus_addr;
@@ -135,8 +140,11 @@ module arm925t (
 		.DATA_FPAGE_TLB_ENTRIES(TLB_FPAGE_ENTRIES),
 		.CODE_SECTION_TLB_ENTRIES(TLB_SECTION_ENTRIES),
 		.CODE_LPAGE_TLB_ENTRIES(TLB_LPAGE_ENTRIES),
-		.CODE_FPAGE_TLB_ENTRIES(TLB_FPAGE_ENTRIES)
+		.CODE_FPAGE_TLB_ENTRIES(TLB_FPAGE_ENTRIES),
+		.DIRECT_VICTIM_WRITE(DIRECT_VICTIM_WRITE)
 	) u_top(
+		.o_victim_valid(bus_victim_valid),
+		.o_victim_data(bus_victim_data),
 		.i_clk(clk),
 		.i_reset(reset),
 		.i_small_caches(real_caches),
@@ -3881,6 +3889,8 @@ module arm925t_dcache_fsm (
 	o_fill_busy,
 	o_live_trust,
 	o_writeback_busy,
+	o_victim_valid,
+	o_victim_data,
 	o_wb_cyc_ff,
 	o_wb_cyc_nxt,
 	o_wb_stb_ff,
@@ -3904,6 +3914,7 @@ module arm925t_dcache_fsm (
 	parameter [31:0] CACHE_SIZE = 32'd8192;
 	parameter [31:0] SMALL_SIZE = CACHE_SIZE;
 	parameter [31:0] CACHE_LINE = 32'd16;
+	parameter [0:0] DIRECT_VICTIM_WRITE = 1'b0;
 	parameter [3:0] EXT_ABORT_FS = 4'b1000;
 	parameter [31:0] WAYS = 32'd2;
 	input wire i_clk;
@@ -3989,6 +4000,8 @@ module arm925t_dcache_fsm (
 	(* dont_retime *) output reg o_fill_busy;
 	(* dont_retime *) output reg o_live_trust;
 	(* dont_retime *) output reg o_writeback_busy;
+	output wire o_victim_valid;
+	output wire [(CACHE_LINE * 8) - 1:0] o_victim_data;
 	output reg o_wb_cyc_ff;
 	output wire o_wb_cyc_nxt;
 	output reg o_wb_stb_ff;
@@ -4709,7 +4722,12 @@ module arm925t_dcache_fsm (
 	endfunction
 	assign o_cache_line_ben = ((ben_comp(i_address[$clog2(CACHE_LINE) - 1:2], i_ben) & {CACHE_LINE {live_write}}) | (ben_comp(address[$clog2(CACHE_LINE) - 1:2], ben) & {CACHE_LINE {saved_write}})) | {CACHE_LINE {fill_write}};
 	always @(posedge i_clk) o_idle <= state_nxt[IDLE];
-	assign o_wb_stb_nxt = (((((((((state_ff[IDLE] && (i_rd || i_wr)) && !i_align_fault) && !i_fault) && !i_busy) && !i_cache_en) && !(i_wr && post_stream)) || state_ff[UNCACHEABLE_PREPARE]) || (state_ff[UNLOCK_REG] && o_writeback_busy)) || ((state_ff[UNCACHEABLE] && o_wb_stb_ff) && !(i_wb_ack || i_wb_err))) || ((state_ff[CLEAN_SINGLE] || state_ff[FETCH_SINGLE]) && (take ? beat_inc_ok : beat_cur_ok));
+	wire [31:0] victim_base = {cache_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1], {$clog2(CACHE_LINE) {1'b0}}};
+	wire direct_victim = ((DIRECT_VICTIM_WRITE && (CACHE_LINE == 16)) && defer_writeback) && (victim_base[31:25] == 7'h05);
+	assign o_victim_valid = state_ff[CLEAN_SINGLE] && direct_victim;
+	assign o_victim_data = cache_line;
+	wire victim_done = o_victim_valid && take;
+	assign o_wb_stb_nxt = (((((((((state_ff[IDLE] && (i_rd || i_wr)) && !i_align_fault) && !i_fault) && !i_busy) && !i_cache_en) && !(i_wr && post_stream)) || state_ff[UNCACHEABLE_PREPARE]) || (state_ff[UNLOCK_REG] && o_writeback_busy)) || ((state_ff[UNCACHEABLE] && o_wb_stb_ff) && !(i_wb_ack || i_wb_err))) || (((state_ff[CLEAN_SINGLE] || state_ff[FETCH_SINGLE]) && !victim_done) && (take ? beat_inc_ok : beat_cur_ok));
 	assign o_wb_cyc_nxt = o_wb_stb_nxt;
 	task automatic kill_bus_payload;
 		begin
@@ -4873,11 +4891,11 @@ module arm925t_dcache_fsm (
 			end
 			state_ff[CLEAN_SINGLE]: begin
 				adr_ctr_nxt = (take ? adr_ctr_inc : adr_ctr_ff);
-				if ((take ? beat_inc_ok : beat_cur_ok)) begin
+				if (!victim_done && (take ? beat_inc_ok : beat_cur_ok)) begin
 					o_wb_wen_nxt = 1'd1;
 					o_wb_dat_nxt = (take ? clean_single_d(cache_line, adr_ctr_inc) : clean_single_d(cache_line, adr_ctr_ff));
 					o_wb_adr_nxt = (take ? wb_adr_inc : wb_adr_cur);
-					o_wb_cti_nxt = (take ? cti_inc : cti_cur);
+					o_wb_cti_nxt = (direct_victim ? CTI_EOB : (take ? cti_inc : cti_cur));
 					o_wb_sel_nxt = 4'b1111;
 				end
 				else begin
@@ -4915,9 +4933,9 @@ module arm925t_dcache_fsm (
 					state_nxt[CLEAN_SINGLE] = 1'b1;
 					o_wb_wen_nxt = 1'b1;
 					o_wb_dat_nxt = cache_line[31:0];
-					o_wb_adr_nxt = {cache_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1], {$clog2(CACHE_LINE) {1'b0}}};
+					o_wb_adr_nxt = victim_base;
 					o_wb_sel_nxt = 4'b1111;
-					o_wb_cti_nxt = CTI_BURST;
+					o_wb_cti_nxt = (direct_victim ? CTI_EOB : CTI_BURST);
 				end
 				else begin
 					state_nxt[UNLOCK_WR] = !wr;
@@ -5063,6 +5081,8 @@ module arm925t_dcache (
 	i_baddr,
 	i_dac_reg,
 	i_tlb_inv,
+	o_victim_valid,
+	o_victim_data,
 	o_wb_stb,
 	o_wb_stb_nxt,
 	o_wb_cyc,
@@ -5092,6 +5112,7 @@ module arm925t_dcache (
 	parameter [31:0] SECTION_TLB_ENTRIES = 32'd64;
 	parameter [31:0] FPAGE_TLB_ENTRIES = 32'd64;
 	parameter [31:0] CACHE_LINE = 32'd16;
+	parameter [0:0] DIRECT_VICTIM_WRITE = 1'b0;
 	parameter [3:0] EXT_ABORT_FS = 4'b1000;
 	parameter [31:0] WAYS = 32'd2;
 	parameter [31:0] CPSR_MODE = 32'd4;
@@ -5160,6 +5181,8 @@ module arm925t_dcache (
 	input wire [31:0] i_baddr;
 	input wire [31:0] i_dac_reg;
 	input wire i_tlb_inv;
+	output wire o_victim_valid;
+	output wire [(CACHE_LINE * 8) - 1:0] o_victim_data;
 	output reg o_wb_stb;
 	output wire o_wb_stb_nxt;
 	output reg o_wb_cyc;
@@ -5452,6 +5475,8 @@ module arm925t_dcache (
 	wire unused;
 	assign wb_cti[2] = CTI_EOB;
 	assign unused = |{wb_err[1]};
+	wire victim_valid;
+	assign o_victim_valid = (state_ff == SELECT_CCH) && victim_valid;
 	wire post_full;
 	wire post_push;
 	wire victim_writeback_busy;
@@ -5460,8 +5485,11 @@ module arm925t_dcache (
 		.SMALL_SIZE(SMALL_SIZE),
 		.CACHE_LINE(CACHE_LINE),
 		.EXT_ABORT_FS(EXT_ABORT_FS),
-		.WAYS(WAYS)
+		.WAYS(WAYS),
+		.DIRECT_VICTIM_WRITE(DIRECT_VICTIM_WRITE)
 	) u_cache_fsm(
+		.o_victim_valid(victim_valid),
+		.o_victim_data(o_victim_data),
 		.i_clk(i_clk),
 		.i_reset(i_reset),
 		.i_address(i_address),
@@ -13244,6 +13272,8 @@ module arm925t_tlb (
 	assign o_busy = fsm_busy || ((check_stale && walk) && i_mmu_en);
 endmodule
 module arm925t_top (
+	o_victim_valid,
+	o_victim_data,
 	o_dbg_pc,
 	o_dbg_wb_valid,
 	o_dbg_wfi,
@@ -13297,6 +13327,7 @@ module arm925t_top (
 	parameter [31:0] DATA_FPAGE_TLB_ENTRIES = 32'd64;
 	parameter [31:0] DATA_CACHE_SIZE = 32'd8192;
 	parameter [31:0] DATA_CACHE_SMALL = DATA_CACHE_SIZE;
+	parameter [0:0] DIRECT_VICTIM_WRITE = 1'b0;
 	parameter [31:0] DATA_CACHE_LINE = 32'd16;
 	parameter [31:0] DATA_CACHE_WAYS = 32'd2;
 	parameter [31:0] CODE_SECTION_TLB_ENTRIES = 32'd64;
@@ -13310,6 +13341,8 @@ module arm925t_top (
 	parameter [31:0] CODE_CACHE_WAYS = 32'd2;
 	parameter [31:0] CP15_ID = 32'h54029252;
 	parameter [31:0] CP15_CTYPE = 32'h05109149;
+	output wire o_victim_valid;
+	output wire [(DATA_CACHE_LINE * 8) - 1:0] o_victim_data;
 	output wire [31:0] o_dbg_pc;
 	output wire o_dbg_wb_valid;
 	output wire o_dbg_wfi;
@@ -13738,6 +13771,8 @@ module arm925t_top (
 	wire [3:0] dbg_icache;
 	wire dbg_data_owner;
 	wire dbg_dtlb;
+	wire d_victim_valid;
+	assign o_victim_valid = dbg_data_owner && d_victim_valid;
 	assign o_dbg_icache = {dbg_dtlb, dbg_icache[3], dbg_icache[2] && !dbg_data_owner, dbg_icache[1] && dbg_data_owner, dbg_fetch[1] && !dbg_fetch[0], dbg_icache[0], dbg_fetch};
 	wire c_wb_stb;
 	wire c_wb_cyc;
@@ -13977,8 +14012,11 @@ module arm925t_top (
 		.FPAGE_TLB_ENTRIES(DATA_FPAGE_TLB_ENTRIES),
 		.CACHE_LINE(DATA_CACHE_LINE),
 		.WAYS(DATA_CACHE_WAYS),
+		.DIRECT_VICTIM_WRITE(DIRECT_VICTIM_WRITE),
 		.EXT_ABORT_FS(4'b1000)
 	) u_data_cache(
+		.o_victim_valid(d_victim_valid),
+		.o_victim_data(o_victim_data),
 		.o_dbg_dcache(o_dbg_dcache),
 		.o_dbg_tlb(dbg_dtlb),
 		.i_clk(i_clk),
