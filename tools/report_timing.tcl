@@ -7,6 +7,10 @@ file mkdir build
 report_timing -setup -npaths 30 -nworst 1 -detail full_path -file build/critical-paths.rpt
 report_timing -hold -npaths 10 -detail full_path -file build/hold-paths.rpt
 report_ucp -file build/unconstrained-paths.rpt
+set setup_limit 1000
+set setup_dir build/setup-paths
+file mkdir $setup_dir
+set worst_setup_paths [dict create]
 set summary [open build/timing-corners.tsv w]
 puts $summary "corner\tcheck\tworst_slack_ns"
 set failed 0
@@ -49,8 +53,43 @@ foreach_in_collection corner [get_available_operating_conditions] {
             if {$slack < ($check eq "setup" ? $setup_floor : 0)} { set failed 1 }
         }
     }
+
+    set report_name [string map {" " "-"} [string tolower $name]].rpt
+    report_timing -setup -npaths $setup_limit -nworst 1 -detail full_path \
+        -file [file join $setup_dir $report_name]
+    foreach_in_collection path [get_timing_paths -setup -npaths $setup_limit -nworst 1] {
+        set slack [get_path_info -slack $path]
+        set endpoint_id [get_path_info -to $path]
+        if {$endpoint_id eq ""} { continue }
+        set endpoint [get_node_info -name $endpoint_id]
+        set latch_id [get_path_info -to_clock $path]
+        set latch [expr {$latch_id eq "" ? "" : [get_clock_info -name $latch_id]}]
+        set key [list $endpoint $latch]
+        if {[dict exists $worst_setup_paths $key] &&
+            [lindex [dict get $worst_setup_paths $key] 0] <= $slack} {
+            continue
+        }
+        set source_id [get_path_info -from $path]
+        set source [expr {$source_id eq "" ? "" : [get_node_info -name $source_id]}]
+        set launch_id [get_path_info -from_clock $path]
+        set launch [expr {$launch_id eq "" ? "" : [get_clock_info -name $launch_id]}]
+        dict set worst_setup_paths $key [list $slack $name $source $endpoint $launch $latch \
+            [get_path_info -data_delay $path] [get_path_info -clock_skew $path] \
+            [get_path_info -num_logic_levels $path] $report_name]
+    }
 }
 close $summary
+
+# Each corner contributes its worst 1000 endpoints. Keep the lowest slack
+# for each endpoint and latch clock, then rank the design across corners.
+set paths [open build/setup-worst-1000.tsv w]
+puts $paths "rank\tslack_ns\tcorner\tfrom_node\tto_node\tlaunch_clock\tlatch_clock\tdata_delay_ns\tclock_skew_ns\tlogic_levels\tdetail_report"
+set rank 0
+set ranked [lsort -real -index 0 [lsort -dictionary -index 3 [dict values $worst_setup_paths]]]
+foreach path [lrange $ranked 0 [expr {$setup_limit - 1}]] {
+    puts $paths [join [linsert $path 0 [incr rank]] "\t"]
+}
+close $paths
 delete_timing_netlist
 project_close
 if {$failed} {

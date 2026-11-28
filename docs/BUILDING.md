@@ -67,6 +67,12 @@ part of the core, see below).
   Negative setup, hold, recovery or removal slack at any analyzed corner
   fails the job. The RBF and available Quartus outputs and reports are
   uploaded even when the timing check fails.
+- Each fitted build run through `build.sh` or CI ranks the 1,000 worst
+  setup endpoints across all operating corners in
+  `build/setup-worst-1000.tsv`. The matching TimeQuest reports in
+  `build/setup-paths/` show the full clock and data routes for the 1,000
+  worst endpoints at each corner. After compiling directly in Quartus,
+  run `quartus_sta -t tools/report_timing.tcl` to generate the same files.
 - `./deploy.sh [host]` copies `output_files/NGage.rbf` to a MiSTer (default
   `root@mister`) and loads it.
 

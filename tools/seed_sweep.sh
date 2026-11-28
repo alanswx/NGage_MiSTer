@@ -20,6 +20,7 @@ for seed in "$@"; do
   out=$root/build/sweeps/$tag-s$seed; mkdir -p "$out"
   ( cd $d && BUILD_DIR=dev/mister/NGage_MiSTer-$tag-s$seed ./build.sh remote compile > "$out/build.log" 2>&1; rc=$?
     cp build/critical-paths.rpt build/timing-corners.tsv "$out/" 2>/dev/null
+    if [ -f build/setup-worst-1000.tsv ]; then cp build/setup-worst-1000.tsv "$out/"; fi
     cp output_files/NGage.rbf "$root/build/hardware/NGage-$tag-s$seed.rbf" 2>/dev/null
     printf "%s seed %s: exit %s  slack %s  %s\n" "$tag" "$seed" "$rc" "$(sed -n 2p build/timing-corners.tsv | cut -f3)" "$(grep -i 'ALMs' output_files/NGage.fit.summary | tr -s ' ')" ) &
 done

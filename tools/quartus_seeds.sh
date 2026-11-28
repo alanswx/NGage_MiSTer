@@ -32,6 +32,9 @@ if [[ $2 == fetch ]]; then
 	mkdir -p output_files build
 	rsync -a "$host:$d/output_files/NGage.rbf" "$host:$d/output_files/NGage.fit.summary" "$host:$d/output_files/NGage.sta.summary" output_files/
 	rsync -a "$host:$d/build/timing-corners.tsv" "$host:$d/build/critical-paths.rpt" "$host:$d/build/hold-paths.rpt" build/
+	if ssh "$host" "test -s $d/build/setup-worst-1000.tsv"; then
+		rsync -a "$host:$d/build/setup-worst-1000.tsv" "$host:$d/build/setup-paths" build/
+	fi
 	exit 0
 fi
 seeds=($2)

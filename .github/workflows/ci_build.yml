@@ -146,6 +146,8 @@ jobs:
             build/hold-paths.rpt
             build/unconstrained-paths.rpt
             build/timing-corners.tsv
+            build/setup-worst-1000.tsv
+            build/setup-paths/*.rpt
           if-no-files-found: warn
           retention-days: 14
 
