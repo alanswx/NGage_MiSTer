@@ -22,6 +22,7 @@ module arm925t_fetch #(
     input logic [1:0] i_redirect_action,
     input logic [31:0] i_redirect_link,
     input logic i_predictor_clear, i_update,
+    input logic i_thumb_fall_repair, i_fetch_cached, i_recovery_barrier,
     input logic [31:0] i_update_pc, i_update_target,
     input logic i_update_thumb, i_update_taken, i_update_hit,
     input logic [1:0] i_update_state, i_update_kind,
@@ -80,6 +81,37 @@ module arm925t_fetch #(
                                               (prediction.target[0] ? 32'd2 : 32'd4);
     (* keep *) wire [31:0] sequential_next = sequential_pc +
                                               (sequential_thumb ? 32'd2 : 32'd4);
+    logic saved_fall_valid;
+    logic [29:0] saved_fall_word;
+    logic [15:0] saved_fall_half;
+    wire [15:0] upper_thumb=i_data[31:16];
+    // The synthetic head has no branch prediction. Restrict it to the
+    // ordinary ALU and memory instructions which can use that metadata.
+    wire simple_upper=upper_thumb[15:13]==3'b000||upper_thumb[15:13]==3'b001||
+        upper_thumb[15:10]==6'b010000||upper_thumb[15:11]==5'b01001||
+        upper_thumb[15:12]==4'b0101||upper_thumb[15:13]==3'b011||
+        upper_thumb[15:12]==4'h8||upper_thumb[15:12]==4'h9||
+        upper_thumb[15:12]==4'ha||upper_thumb[15:12]==4'hc||
+        upper_thumb[15:9]==7'b1011010||upper_thumb[15:8]==8'hbc;
+    wire recovery_blocked=i_recovery_barrier||i_predictor_clear||
+        i_fill_pending||i_fill_done||(f2.valid&&!i_ack);
+    wire [31:0] redirect_pc={i_redirect_target[31:1],1'b0};
+    wire reuse_fall_half=i_redirect&&i_thumb_fall_repair&&i_redirect_thumb&&
+        i_redirect_action==0&&advance&&!killed&&!i_reset&&!recovery_blocked&&
+        saved_fall_valid&&i_redirect_target[1]&&i_redirect_target[31:2]==saved_fall_word;
+    wire [31:0] repair_fetch_pc=reuse_fall_half?redirect_next:redirect_pc;
+    wire [31:0] after_reused_thumb=redirect_pc+32'd4;
+
+    always_ff @(posedge i_clk) begin
+        if (i_reset||i_redirect||retry||recovery_blocked)
+            saved_fall_valid<=0;
+        else if (push&&i_fetch_cached&&f2.thumb&&!f2.pc[1]&&
+            f2_prediction.predicted&&!i_error&&i_data[15:12]==4'hd&&i_data[11:8]<4'he) begin
+            saved_fall_valid<=simple_upper;
+            saved_fall_word<=f2.pc[31:2];
+            saved_fall_half<=upper_thumb;
+        end
+    end
     logic unused;
     assign unused = &{1'b0, i_redirect_target[0], i_redirect_pointer, i_redirect_count,
         i_redirect_action, i_redirect_link, i_predictor_clear, i_update, i_update_pc,
@@ -88,7 +120,7 @@ module arm925t_fetch #(
 
     assign predicted = prediction.predicted && f1.valid &&
                        f1.epoch == epoch && !killed;
-    assign launch_pc = i_redirect ? {i_redirect_target[31:1],1'b0} : predicted ? {prediction.target[31:1],1'b0} : sequential_pc;
+    assign launch_pc = i_redirect ? repair_fetch_pc : predicted ? {prediction.target[31:1],1'b0} : sequential_pc;
     assign launch_thumb = i_redirect ? i_redirect_thumb : predicted ? prediction.target[0] : sequential_thumb;
     assign o_address_nxt = launch_pc;
     assign o_address_check = f1.pc;
@@ -128,7 +160,15 @@ module arm925t_fetch #(
     // HEAD_FF: the entry at the head after this edge, with this edge's writes.
     always_comb begin
         head_next = i_redirect ? queue[0] : pop ? next_packet : head_ff;
-        if (!i_redirect && push && (pop ? next_select[tail] : head_select[tail])) head_next = pushed;
+        if (reuse_fall_half) begin
+            head_next=packet_t'(0);
+            head_next.word={16'd0,saved_fall_half};
+            head_next.pc=redirect_pc;
+            head_next.thumb=1;
+            head_next.epoch=epoch+2'd1;
+            head_next.prediction.pointer=i_redirect_pointer;
+            head_next.prediction.count=i_redirect_count;
+        end else if (!i_redirect && push && (pop ? next_select[tail] : head_select[tail])) head_next = pushed;
         else if (i_fill_done) begin
             if (head_next.pending) head_next.fault = head_next.fault || i_fill_fault;
             head_next.pending = 0;
@@ -152,7 +192,7 @@ module arm925t_fetch #(
     arm925t_predict u_predict (
             .i_clk(i_clk), .i_reset(i_reset), .i_clear(i_predictor_clear),
             .i_lookup(advance), .i_pc(launch_pc), .i_thumb(launch_thumb),
-            .i_pc_redirect(i_redirect_target), .i_pc_sequential(sequential_pc),
+            .i_pc_redirect(repair_fetch_pc), .i_pc_sequential(sequential_pc),
             .i_sel_redirect(i_redirect), .i_sel_predicted(predicted),
             .i_accept(advance && f1.valid && !i_redirect && !retry && !killed),
             .i_update(i_update), .i_update_pc(i_update_pc), .i_update_target(i_update_target),
@@ -210,15 +250,17 @@ module arm925t_fetch #(
                                         retry ? f2.thumb : restart_thumb;
                 end
                 if (i_redirect) begin
-                    f1 <= {1'b1,i_redirect_thumb,epoch+2'd1,{i_redirect_target[31:1],1'b0}};
+                    f1 <= {1'b1,i_redirect_thumb,epoch+2'd1,repair_fetch_pc};
                     f2.valid <= 0;
-                    sequential_pc <= redirect_next;
+                    sequential_pc <= reuse_fall_half ? after_reused_thumb : redirect_next;
                     sequential_thumb <= i_redirect_thumb;
                 end
             end
             if (i_redirect) begin
                 epoch <= epoch + 1'b1;
-                head_select <= 8'b1; tail <= 0; count <= 0;
+                head_select <= 8'b1;
+                tail <= reuse_fall_half ? 3'd1 : 3'd0;
+                count <= reuse_fall_half ? 4'd1 : 4'd0;
                 killed <= o_stall;
                 restart_pc <= {i_redirect_target[31:1],1'b0};
                 restart_thumb <= i_redirect_thumb;

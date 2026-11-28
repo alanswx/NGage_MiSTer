@@ -20,7 +20,7 @@ module fetch_tb;
     wire [2:0] o_ras_pointer;
     wire [3:0] o_ras_count;
     wire unused = &{1'b0,o_dbg_fetch,o_address_nxt,o_address_check,o_pred_hit,o_pred_state,o_pred_kind,o_ras_pointer,o_ras_count};
-    arm925t_fetch dut (.*);
+    arm925t_fetch dut (.i_thumb_fall_repair(1'b0),.i_fetch_cached(1'b0),.i_recovery_barrier(1'b0),.*);
     int checks=0,cycle=0;
     task automatic tick;
         #1; i_clk=1; #1; i_clk=0; #1; cycle++;

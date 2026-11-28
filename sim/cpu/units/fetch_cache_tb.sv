@@ -16,7 +16,7 @@ module fetch_cache_tb;
     logic [31:0] bus_data=0;
     int cycles=0,checks=0,beats=0;
     arm925t_fetch frontend (
-        .i_clk(clk),.i_reset(reset),.i_redirect(redirect),.i_redirect_thumb(1'b0),
+        .i_clk(clk),.i_reset(reset),.i_redirect(redirect),.i_redirect_thumb(1'b0),.i_thumb_fall_repair(1'b0),.i_fetch_cached(1'b0),.i_recovery_barrier(1'b0),
         .i_redirect_target(target),.i_redirect_pointer(3'd0),.i_redirect_count(4'd0),
         .i_redirect_action(2'd3),.i_redirect_link(32'd0),.i_predictor_clear(1'b0),
         .i_update(update),.i_update_pc(update_pc),.i_update_target(update_target),
