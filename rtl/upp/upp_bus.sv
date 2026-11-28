@@ -263,6 +263,7 @@ module upp_bus #(
 	state_t      state = S_IDLE;
 	logic        ack_q = 1'b0, err_q = 1'b0;
 	logic [31:0] dat_q;
+	logic gather_posted = 1'b0;
 
 	assign wb_ack   = ack_q;
 	assign wb_err   = err_q;
@@ -716,7 +717,8 @@ module upp_bus #(
 					// the bus shows the beat just taken
 					ack_q <= 1'b0;
 					if (!wb_cyc || !burst) begin
-						sdr_req <= 1'b1;
+						if (!gather_posted) sdr_req <= 1'b1;
+						gather_posted <= 1'b0;
 						state   <= S_IDLE;
 					end else if (adr_n[31:4] != blk) begin
 						sdr_req <= 1'b1;            // this block is done; the next follows
@@ -735,6 +737,12 @@ module upp_bus #(
 					end
 					for (int i = 0; i < 4; i++)
 						if (wb_sel[i] || wb_adr[31:4] != blk) sdr_wdata[32 * wb_adr[3:2] + 8 * i +: 8] <= wb_dat_i[8 * i +: 8];
+					// From the next clock, the posted slot owns the complete block.
+					if (!reset && sdr_ready && wb_cti == 3'b111 && wb_adr[31:4] == blk &&
+					    wb_adr[3:2] == 2'd3 && (&sdr_wbe[11:0]) && (&wb_sel)) begin
+						sdr_req <= 1'b1;
+						gather_posted <= 1'b1;
+					end
 					ack_q <= 1'b1;
 				end
 			end
@@ -787,6 +795,7 @@ module upp_bus #(
 
 		if (reset) begin
 			pb_live  <= 1'b0;
+			gather_posted <= 1'b0;
 			state    <= S_IDLE;
 			ack_q    <= 1'b0;
 			err_q    <= 1'b0;
