@@ -7569,10 +7569,15 @@ module arm925t_execute (
 		.o_result(alu_result),
 		.o_flags(alu_flags)
 	);
+	wire launch_smull = (((((((((accept && (i_kind == MULL)) && i_instruction[22]) && !i_instruction[21]) && (i_condition == 4'he)) && !i_fault) && !i_thumb) && i_early[1]) && i_early[2]) && !s_wait[1]) && !s_wait[2];
+	wire signed_product = (a[263-:4] == MULL) && a[410];
+	wire [31:0] smull_multiplicand = (w_take ? i_w_load_data : shift_input_nw);
+	wire signed [32:0] product_left = (launch_smull ? {smull_multiplicand[31], smull_multiplicand} : {signed_product && a[185], a[185-:32]});
+	wire signed [32:0] product_right = (launch_smull ? {operand[95], operand[64+:32]} : {signed_product && a[121], a[121-:32]});
 	(* multstyle = "dsp" *) reg signed [65:0] full_product;
 	always @(posedge i_clk)
-		if (product_phase)
-			full_product <= $signed({((a[263-:4] == MULL) && a[410]) && a[185], a[185-:32]}) * $signed({((a[263-:4] == MULL) && a[410]) && a[121], a[121-:32]});
+		if (product_phase || launch_smull)
+			full_product <= product_left * product_right;
 	assign product = full_product[63:0];
 	assign mac_result = product + (a[263-:4] == MULL ? {left_a, store_a} : {32'd0, store_a});
 	assign mult_result = (a[409] ? mac_result : product);
@@ -7941,7 +7946,7 @@ module arm925t_execute (
 				holding <= 0;
 				prepared <= 0;
 				s_pending <= 0;
-				multiply_product_ready <= 0;
+				multiply_product_ready <= launch_smull;
 				a[451-:32] <= i_pc;
 				a[419-:32] <= i_instruction;
 				a[387-:32] <= i_next_pc;

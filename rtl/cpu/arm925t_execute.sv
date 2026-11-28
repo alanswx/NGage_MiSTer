@@ -315,19 +315,23 @@ module arm925t_execute  (
     end
     arm925t_alu u_alu(.i_a(left_a),.i_b(right_a),.i_op(a.op),.i_flags(flags),
         .i_shift_carry(a.carry_preserve?flags[1]:a.shift_carry),.o_result(alu_result),.o_flags(alu_flags));
-    // S/A captures multiplier operands. A private first clock registers four
-    // half-products from those registers; forwarding never precedes a DSP.
-    // Two carry-save layers and one final sum finish on the next clock.
-    // The full product takes the same edge as the four original partial
-    // products. Let Quartus map the complete multiply, including its sum,
-    // instead of forcing the combining adders after four DSP output flops.
-    // (Two sign bits above the 64 the instructions use.)
+    // Ready, unconditional SMULL can use the S/A edge. Its operands are
+    // unshifted, so keep the writeback selection and bypass the barrel shifter.
+    // Other multiplies still start from A's registered operands.
+    wire launch_smull=accept&&i_kind==MULL&&i_instruction[22]&&!i_instruction[21]&&
+        i_condition==4'he&&!i_fault&&!i_thumb&&i_early[1]&&i_early[2]&&!s_wait[1]&&!s_wait[2];
+    wire signed_product=a.kind==MULL&&a.ins[22];
+    wire [31:0] smull_multiplicand=w_take?i_w_load_data:shift_input_nw;
+    wire signed [32:0] product_left=launch_smull?{smull_multiplicand[31],smull_multiplicand}:
+        {signed_product&&a.right[31],a.right};
+    wire signed [32:0] product_right=launch_smull?{operand[2][31],operand[2]}:
+        {signed_product&&a.special[31],a.special};
+    // Quartus maps the complete product into the DSPs and their output flops.
     /* verilator lint_off UNUSEDSIGNAL */
     (* multstyle="dsp" *) logic signed [65:0] full_product;
     /* verilator lint_on UNUSEDSIGNAL */
-    always_ff @(posedge i_clk) if(product_phase)
-        full_product <= $signed({a.kind==MULL&&a.ins[22]&&a.right[31],a.right}) *
-                        $signed({a.kind==MULL&&a.ins[22]&&a.special[31],a.special});
+    always_ff @(posedge i_clk) if(product_phase||launch_smull)
+        full_product <= product_left * product_right;
     assign product=full_product[63:0];
     // The DSP result holds while A waits for an addend or for M to accept it.
     assign mac_result=product+(a.kind==MULL?{left_a,store_a}:{32'd0,store_a});
@@ -530,7 +534,7 @@ module arm925t_execute  (
                     condition_pass&&a.kind==BX&&a.ins[3:0]==14?2'd2:2'd0;
             end
             if(accept)begin
-                a_valid<=1;holding<=0;prepared<=0;s_pending<=0;multiply_product_ready<=0;
+                a_valid<=1;holding<=0;prepared<=0;s_pending<=0;multiply_product_ready<=launch_smull;
                 a.pc<=i_pc;a.ins<=i_instruction;a.next_pc<=i_next_pc;a.target<=i_branch_target;
                 a.pred_target<=i_pred_target;a.cpsr_low<={i_cpsr[27:8],interrupt_mask,i_cpsr[5:0]};a.kind<=i_kind;a.condition<=i_condition;
                 a.thumb<=i_thumb;a.fault<=i_fault;a.first<=i_first;a.last<=i_last;

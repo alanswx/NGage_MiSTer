@@ -52,10 +52,10 @@ mla_m1 3 3
 mla_m2 3 3
 mla_m3 3 3
 mla_m4 3 3
-smull_m1 3 3
-smull_m2 3 3
-smull_m3 3 3
-smull_m4 3 3
+smull_m1 2 2
+smull_m2 2 2
+smull_m3 2 2
+smull_m4 2 2
 umull_m1 3 3
 umull_m2 3 3
 umull_m3 3 3

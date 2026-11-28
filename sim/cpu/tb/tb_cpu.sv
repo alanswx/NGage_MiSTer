@@ -178,6 +178,21 @@ module tb_cpu #(
     assign cp_drain_done = dut.u_top.u_core.u_cp15.o_cp_done &&
         (dut.u_top.u_core.u_cp15.i_cp_word[27:0] & 28'hfff0fff) == 28'he070f9a;
 	`define A9 dut.u_top.u_core
+	`define EXE `A9.u_execute
+	logic early_smull;
+	wire signed [63:0] smull_reference = $signed(`EXE.right_a) * $signed(`EXE.special_a);
+	always_ff @(posedge clk) begin
+		if (reset || `EXE.i_flush) early_smull <= 1'b0;
+		else if (`EXE.accept) early_smull <= `EXE.launch_smull;
+		else if (`EXE.finish) early_smull <= 1'b0;
+		if (!reset && `EXE.launch_smull)
+			assert (`EXE.smull_multiplicand == `EXE.shifted)
+				else $fatal(1, "Early SMULL bypass changed its operand");
+		if (!reset && early_smull && `EXE.finish)
+			assert (`EXE.product == smull_reference)
+				else $fatal(1, "Early SMULL product differs from the registered operands");
+	end
+	`undef EXE
     assign p_dwalk_ctx = {`A9.request, 4'(`A9.memory_state)};
 
     // Snapshot before retirement changes the backend owners. These counters
