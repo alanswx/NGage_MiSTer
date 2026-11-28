@@ -775,7 +775,6 @@ begin
                 o_wb_stb_ff             <= 0;
                 o_wb_wen_ff             <= 'x;
                 o_wb_sel_ff             <= 'x;
-                o_wb_dat_ff             <= 'x;
                 o_wb_cti_ff             <= CTI_EOB;
                 o_wb_adr_ff             <= 'x;
                 adr_ctr_ff              <= 0;
@@ -795,7 +794,6 @@ begin
                 o_wb_stb_ff             <= o_wb_stb_nxt;
                 o_wb_wen_ff             <= o_wb_wen_nxt;
                 o_wb_sel_ff             <= o_wb_sel_nxt;
-                o_wb_dat_ff             <= o_wb_dat_nxt;
                 o_wb_cti_ff             <= o_wb_cti_nxt;
                 o_wb_adr_ff             <= o_wb_adr_nxt;
                 adr_ctr_ff              <= adr_ctr_nxt;
@@ -833,6 +831,17 @@ assign wb_adr_cur  = {walk_tag[`ARM925T_CACHE_TAG__PA], {$clog2(CACHE_LINE){1'd0
 assign wb_adr_inc  = {walk_tag[`ARM925T_CACHE_TAG__PA], {$clog2(CACHE_LINE){1'd0}}} + ({{(ADR_CTR_PAD-2){1'd0}}, adr_ctr_inc, 2'd0});
 assign wb_word_cur = walk_line[32 * adr_ctr_ff[$clog2(CACHE_LINE/4)-1:0]  +: 32];
 assign wb_word_inc = walk_line[32 * adr_ctr_inc[$clog2(CACHE_LINE/4)-1:0] +: 32];
+
+// Sample the two candidates in parallel with bus advance. The registered
+// choice stays aligned with the registered address of the maintenance beat.
+(* dont_retime *) logic [31:0] clean_current_ff, clean_successor_ff;
+(* dont_retime *) logic clean_take_ff;
+always_ff @(posedge i_clk) begin
+    clean_current_ff <= wb_word_cur;
+    clean_successor_ff <= wb_word_inc;
+    clean_take_ff <= !i_reset && take;
+end
+assign o_wb_dat_ff = clean_take_ff ? clean_successor_ff : clean_current_ff;
 
 always_comb
 begin:blk1

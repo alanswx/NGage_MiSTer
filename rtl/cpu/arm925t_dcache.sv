@@ -135,6 +135,7 @@ output logic              o_wb_cyc, o_wb_cyc_nxt,
 output logic              o_wb_wen, o_wb_wen_nxt,
 output logic  [3:0]       o_wb_sel, o_wb_sel_nxt,
 output logic  [31:0]      o_wb_dat, o_wb_dat_nxt,
+output logic  [31:0]      o_wb_prepared_dat,
 output logic  [31:0]      o_wb_adr, o_wb_adr_nxt,
 output logic  [2:0]       o_wb_cti, o_wb_cti_nxt,
 output logic  [1:0]       o_wb_bte, o_wb_bte_nxt, // ARM925T: fill burst order
@@ -151,6 +152,22 @@ localparam [3:0] SELECT_CCH = 4'b0001;
 localparam [3:0] SELECT_TAG = 4'b0010;
 localparam [3:0] SELECT_TLB = 4'b0100;
 localparam [3:0] SELECT_POST = 4'b1000;
+logic [31:0] cache_write_data,tag_write_data;
+(* dont_retime *) logic [31:0] post_write_data;
+
+// The walker is read-only. The other managers capture their write payload
+// alongside the bus controls, and the registered owner selects the beat.
+always_ff @(posedge i_clk) post_write_data <= wb_dat[3];
+assign o_wb_prepared_dat=(cache_write_data&{32{state_ff[0]}})|
+    (tag_write_data&{32{state_ff[1]}})|(post_write_data&{32{state_ff[3]}});
+
+// synthesis translate_off
+always @(posedge i_clk)
+    if (!i_reset && o_wb_cyc && o_wb_stb && o_wb_wen)
+        assert (o_wb_prepared_dat === o_wb_dat)
+            else $fatal(1,"prepared write differs at %h",o_wb_adr);
+// synthesis translate_on
+
 
 logic [3:0]                      wb_stb;
 logic [3:0]                      wb_cyc, eligible_cyc;
@@ -336,7 +353,7 @@ arm925t_dcache_fsm #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE_LI
         .o_wb_cyc_ff            (),
         .o_wb_stb_ff            (),
         .o_wb_adr_ff            (),
-        .o_wb_dat_ff            (),
+        .o_wb_dat_ff            (cache_write_data),
         .o_wb_sel_ff            (),
         .o_wb_wen_ff            (),
         .o_wb_cti_ff            (),
@@ -430,7 +447,7 @@ arm925t_cache_tag_ram #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE
         .o_wb_cyc_ff            (),
         .o_wb_stb_ff            (),
         .o_wb_adr_ff            (),
-        .o_wb_dat_ff            (),
+        .o_wb_dat_ff            (tag_write_data),
         .o_wb_sel_ff            (),
         .o_wb_wen_ff            (),
         .o_wb_cti_ff            (),

@@ -26,8 +26,9 @@
 // ports; ZAP's cacheless form was removed on 2026-10-25).
 //
 
-module arm925t_wb_merger
-(
+module arm925t_wb_merger #(
+    parameter bit D_DATA_PREPARED = 1'b0
+) (
 
 // Clock and reset
 input logic             i_clk,
@@ -198,7 +199,9 @@ begin: l_genblk1
                         data_owner_ff <= state_nxt;
                 end
         end
-        assign o_wb_dat = data_owner_ff == CODE ? code_data_ff : data_data_ff;
+        // The prepared D path already registers its data on this edge.
+        assign o_wb_dat = data_owner_ff == CODE ? code_data_ff :
+                          D_DATA_PREPARED ? i_d_wb_dat : data_data_ff;
 
         //
         // We can flop these, because we're using NXT ports.

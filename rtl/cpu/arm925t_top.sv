@@ -423,7 +423,7 @@ arm925t_core #(
 
 
 
-        arm925t_wb_merger u_wb_merger (
+        arm925t_wb_merger #(.D_DATA_PREPARED(1'b1)) u_wb_merger (
 
         .i_clk(i_clk),
         .i_reset(s_reset),
@@ -575,7 +575,10 @@ u_data_cache (
 .o_wb_cyc_nxt           (d_wb_cyc),
 .o_wb_wen_nxt           (d_wb_wen),
 .o_wb_sel_nxt           (d_wb_sel),
-.o_wb_dat_nxt           (d_wb_dat),
+.o_wb_prepared_dat      (d_wb_dat),
+/* verilator lint_off PINCONNECTEMPTY */
+.o_wb_dat_nxt           (),
+/* verilator lint_on PINCONNECTEMPTY */
 .o_wb_adr_nxt           (d_wb_adr),
 .o_wb_bte_nxt           (d_wb_bte),
 .o_wb_cti_nxt           (d_wb_cti)
