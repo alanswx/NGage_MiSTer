@@ -543,6 +543,7 @@ end : g_short_response endgenerate
 // TLB control module. Includes TLB RAM inside - Manager 2.
 arm925t_tlb #(
         .CHECK_WALK            (1'b1),
+        .BANKED_SECTIONS       (1'b1),
         .LPAGE_TLB_ENTRIES      (LPAGE_TLB_ENTRIES),
         .SPAGE_TLB_ENTRIES      (SPAGE_TLB_ENTRIES),
         .SPAGE_TLB_WAYS         (SPAGE_TLB_WAYS),

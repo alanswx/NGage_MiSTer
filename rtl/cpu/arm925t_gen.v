@@ -5840,6 +5840,7 @@ module arm925t_dcache (
 	endgenerate
 	arm925t_tlb #(
 		.CHECK_WALK(1'b1),
+		.BANKED_SECTIONS(1'b1),
 		.LPAGE_TLB_ENTRIES(LPAGE_TLB_ENTRIES),
 		.SPAGE_TLB_ENTRIES(SPAGE_TLB_ENTRIES),
 		.SPAGE_TLB_WAYS(SPAGE_TLB_WAYS),
@@ -12834,6 +12835,7 @@ module arm925t_tlb (
 	parameter [31:0] CPSR_MODE = 32'd4;
 	parameter [31:0] SPAGE_TLB_WAYS = 32'd2;
 	parameter [0:0] CHECK_WALK = 1'b0;
+	parameter [0:0] BANKED_SECTIONS = 1'b0;
 	parameter [0:0] MMU_OFF_CACHEABLE = 1'd0;
 	input wire i_clk;
 	input wire i_reset;
@@ -13169,24 +13171,68 @@ module arm925t_tlb (
 	endgenerate
 	localparam [31:0] W = max(20 + $clog2(SECTION_TLB_ENTRIES), 16 + $clog2(LPAGE_TLB_ENTRIES), 12 + $clog2(SPAGE_TLB_ENTRIES), 10 + $clog2(FPAGE_TLB_ENTRIES));
 	assign unused = |{i_address_nxt[9:0], tlb_address[9:0], i_address_nxt[31:W], tlb_address[31:W], u0, u1, u2, u3, u4, u5, setlb_rdata, sptlb_rdata, lptlb_rdata, fptlb_rdata, setlb_ren, sptlb_ren, lptlb_ren, fptlb_ren};
-	arm925t_tlb_buffer #(
-		.WIDTH(44 - $clog2(SECTION_TLB_ENTRIES)),
-		.DEPTH(SECTION_TLB_ENTRIES),
-		.READ_THROUGH(CHECK_WALK)
-	) u_section_tlb(
-		.i_clk(i_clk),
-		.i_reset(i_reset),
-		.i_clken(!i_hold),
-		.i_wdata(setlb_wdata),
-		.i_wen(setlb_wen),
-		.i_inv(i_inv | !i_mmu_en),
-		.i_raddr(i_address_nxt[(20 + $clog2(SECTION_TLB_ENTRIES)) - 1:20]),
-		.i_waddr(tlb_address[(20 + $clog2(SECTION_TLB_ENTRIES)) - 1:20]),
-		.o_rdata(setlb_rdata),
-		.o_rdav(setlb_ren),
-		.o_rdata_pre(setlb_rdata_pre),
-		.o_rdav_pre(setlb_ren_pre)
-	);
+	generate
+		if ((BANKED_SECTIONS && (SECTION_TLB_ENTRIES >= 4)) && (SECTION_TLB_ENTRIES < 4096)) begin : g_banked_sections
+			localparam integer BANK_BIT = (20 + $clog2(SECTION_TLB_ENTRIES)) - 1;
+			wire [(2 * (44 - $clog2(SECTION_TLB_ENTRIES))) - 1:0] bank_data;
+			wire [1:0] bank_valid;
+			(* dont_retime *) reg read_index_bit;
+			(* dont_retime *) reg read_region_bit;
+			wire write_bank = tlb_address[BANK_BIT] ^ tlb_address[31];
+			wire read_bank = read_index_bit ^ read_region_bit;
+			always @(posedge i_clk)
+				if (CHECK_WALK || !i_hold) begin
+					read_index_bit <= i_address_nxt[BANK_BIT];
+					read_region_bit <= i_address_nxt[31];
+				end
+			genvar _gv_bank_2;
+			for (_gv_bank_2 = 0; _gv_bank_2 < 2; _gv_bank_2 = _gv_bank_2 + 1) begin : g_bank
+				localparam bank = _gv_bank_2;
+				arm925t_tlb_buffer #(
+					.WIDTH(44 - $clog2(SECTION_TLB_ENTRIES)),
+					.DEPTH(SECTION_TLB_ENTRIES / 2),
+					.READ_THROUGH(CHECK_WALK)
+				) u_section_tlb(
+					.i_clk(i_clk),
+					.i_reset(i_reset),
+					.i_clken(!i_hold),
+					.i_wdata(setlb_wdata),
+					.i_wen(setlb_wen && (write_bank == (bank == 1))),
+					.i_inv(i_inv | !i_mmu_en),
+					.i_raddr(i_address_nxt[BANK_BIT - 1:20]),
+					.i_waddr(tlb_address[BANK_BIT - 1:20]),
+					.o_rdata(),
+					.o_rdav(),
+					.o_rdata_pre(bank_data[bank * (44 - $clog2(SECTION_TLB_ENTRIES))+:44 - $clog2(SECTION_TLB_ENTRIES)]),
+					.o_rdav_pre(bank_valid[bank])
+				);
+			end
+			assign setlb_rdata_pre = bank_data[read_bank * (44 - $clog2(SECTION_TLB_ENTRIES))+:44 - $clog2(SECTION_TLB_ENTRIES)];
+			assign setlb_ren_pre = bank_valid[read_bank];
+			assign setlb_rdata = setlb_rdata_pre;
+			assign setlb_ren = setlb_ren_pre;
+		end
+		else begin : g_direct_sections
+			arm925t_tlb_buffer #(
+				.WIDTH(44 - $clog2(SECTION_TLB_ENTRIES)),
+				.DEPTH(SECTION_TLB_ENTRIES),
+				.READ_THROUGH(CHECK_WALK)
+			) u_section_tlb(
+				.i_clk(i_clk),
+				.i_reset(i_reset),
+				.i_clken(!i_hold),
+				.i_wdata(setlb_wdata),
+				.i_wen(setlb_wen),
+				.i_inv(i_inv | !i_mmu_en),
+				.i_raddr(i_address_nxt[(20 + $clog2(SECTION_TLB_ENTRIES)) - 1:20]),
+				.i_waddr(tlb_address[(20 + $clog2(SECTION_TLB_ENTRIES)) - 1:20]),
+				.o_rdata(setlb_rdata),
+				.o_rdav(setlb_ren),
+				.o_rdata_pre(setlb_rdata_pre),
+				.o_rdav_pre(setlb_ren_pre)
+			);
+		end
+	endgenerate
 	arm925t_tlb_buffer #(
 		.WIDTH(48 - $clog2(LPAGE_TLB_ENTRIES)),
 		.DEPTH(LPAGE_TLB_ENTRIES),
