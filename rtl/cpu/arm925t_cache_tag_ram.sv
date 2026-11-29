@@ -682,22 +682,22 @@ for (genvar w=0; w<WAYS; w++) begin : g_metadata
                 end
         end
         if (TRACK_DIRTY && SET_W > 4) begin : g_live_banks
-                // Read four interleaved groups at the RAM edge. The
-                // captured set chooses the final bank alongside the RAM
-                // lanes, taking its low address bits off the wide read mux.
+                // Read four contiguous banks at the RAM edge. Choose the
+                // final bank using the registered high set bits, which can
+                // arrive late from the CPU's forwarded address calculation.
                 (* dont_retime *) logic [3:0] live_bank_q;
                 for (genvar bank=0; bank<4; bank++) begin : g_bank
                         wire [LINES/16-1:0] live_bank;
                         for (genvar group=0; group<LINES/16; group++) begin : g_group
-                                assign live_bank[group] = valid_live[4*group + bank];
+                                assign live_bank[group] = valid_live[bank*(LINES/16) + group];
                         end
                         always_ff @(posedge i_clk) begin
                                 if (i_reset) live_bank_q[bank] <= 1'b0;
                                 else if (!i_hold || tag_ram_clear || line_clear)
-                                        live_bank_q[bank] <= live_bank[rd_set[SET_W-1:4]];
+                                        live_bank_q[bank] <= live_bank[rd_set[SET_W-3:2]];
                         end
                 end
-                assign valid_live_q = live_bank_q[meta_v_read[3:2]];
+                assign valid_live_q = live_bank_q[meta_v_read[SET_W-1:SET_W-2]];
         end else begin : g_live_single
                 always_ff @(posedge i_clk) begin
                         if (i_reset) valid_live_q <= 1'b0;

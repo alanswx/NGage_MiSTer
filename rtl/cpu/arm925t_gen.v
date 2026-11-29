@@ -1094,17 +1094,17 @@ module arm925t_cache_tag_ram (
 					genvar _gv_group_1;
 					for (_gv_group_1 = 0; _gv_group_1 < (LINES / 16); _gv_group_1 = _gv_group_1 + 1) begin : g_group
 						localparam group = _gv_group_1;
-						assign live_bank[group] = valid_live[(4 * group) + bank];
+						assign live_bank[group] = valid_live[(bank * (LINES / 16)) + group];
 					end
 					always @(posedge i_clk)
 						if (i_reset)
 							live_bank_q[bank] <= 1'b0;
 						else if ((!i_hold || tag_ram_clear) || line_clear)
-							live_bank_q[bank] <= live_bank[rd_set[SET_W - 1:4]];
+							live_bank_q[bank] <= live_bank[rd_set[SET_W - 3:2]];
 				end
-				wire [1:1] sv2v_tmp_E6EF6;
-				assign sv2v_tmp_E6EF6 = live_bank_q[meta_v_read[3:2]];
-				always @(*) valid_live_q = sv2v_tmp_E6EF6;
+				wire [1:1] sv2v_tmp_92864;
+				assign sv2v_tmp_92864 = live_bank_q[meta_v_read[SET_W - 1:SET_W - 2]];
+				always @(*) valid_live_q = sv2v_tmp_92864;
 			end
 			else begin : g_live_single
 				always @(posedge i_clk)
