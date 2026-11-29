@@ -162,7 +162,7 @@ output  logic                      o_hold,
 // not the clock a fill ends (o_fill_busy falling). Loaded from the same next
 // state, so it is equal to that term on every clock; it only spares the CPU
 // o_live_lookup's fanout into the lookup address and tag multiplexers.
-(* dont_retime *) output logic      o_live_trust,
+output wire                        o_live_trust,
 // ARM925T: the saved dirty victim has not yet reached memory. CP15 drain
 // observes this register; normal ACK/lookup logic does not consume it.
 (* dont_retime *) output logic      o_writeback_busy,
@@ -536,6 +536,7 @@ always_ff @(posedge i_clk)
 logic lookup_ready_ff, lookup_ready_nxt;
 logic [2:0] repair_ff, repair_nxt;
 (* dont_retime *) logic hum_slot_ff;
+(* dont_retime *) logic idle_trust_ff;
 logic cpu_wait, hum_ack, hum_slot_nxt, fill_busy_nxt;
 assign cpu_wait = (i_rd || i_wr) && !o_ack;
 
@@ -621,7 +622,7 @@ always_ff @(posedge i_clk)
                 repair_ff <= 3'b0;
                 hum_slot_ff <= 1'b0;
                 o_live_lookup <= 1'b1;
-                o_live_trust <= 1'b1;
+                idle_trust_ff <= 1'b1;
         end else begin
                 line_safe_ff <= line_safe_nxt;
                 victim_safe_ff <= victim_safe_nxt;
@@ -629,8 +630,12 @@ always_ff @(posedge i_clk)
                 repair_ff <= repair_nxt;
                 hum_slot_ff <= hum_slot_nxt;
                 o_live_lookup <= state_nxt[IDLE] || hum_slot_nxt;
-                o_live_trust <= (state_nxt[IDLE] || hum_slot_nxt) && !(o_fill_busy && !fill_busy_nxt);
+                idle_trust_ff <= state_nxt[IDLE] && !o_fill_busy;
         end
+
+// The hit-under-miss states are fill states. Only the IDLE term needs
+// the fill-end exclusion, and both terms sample the same edge.
+assign o_live_trust = idle_trust_ff || hum_slot_ff;
 
 assign hum_slot_nxt = (state_nxt[CLEAN_SINGLE] || state_nxt[FETCH_SINGLE] ||
                        state_nxt[UNLOCK_WR]) && lookup_ready_nxt &&

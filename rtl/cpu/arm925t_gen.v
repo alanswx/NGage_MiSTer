@@ -4050,7 +4050,7 @@ module arm925t_dcache_fsm (
 	(* dont_retime *) output reg o_idle;
 	(* dont_retime *) output reg o_live_lookup;
 	(* dont_retime *) output reg o_fill_busy;
-	(* dont_retime *) output reg o_live_trust;
+	output wire o_live_trust;
 	(* dont_retime *) output reg o_writeback_busy;
 	output wire o_victim_valid;
 	output wire [(CACHE_LINE * 8) - 1:0] o_victim_data;
@@ -4651,6 +4651,7 @@ module arm925t_dcache_fsm (
 	reg [2:0] repair_ff;
 	reg [2:0] repair_nxt;
 	(* dont_retime *) reg hum_slot_ff;
+	(* dont_retime *) reg idle_trust_ff;
 	wire cpu_wait;
 	wire hum_ack;
 	wire hum_slot_nxt;
@@ -4712,7 +4713,7 @@ module arm925t_dcache_fsm (
 			repair_ff <= 3'b000;
 			hum_slot_ff <= 1'b0;
 			o_live_lookup <= 1'b1;
-			o_live_trust <= 1'b1;
+			idle_trust_ff <= 1'b1;
 		end
 		else begin
 			line_safe_ff <= line_safe_nxt;
@@ -4721,8 +4722,9 @@ module arm925t_dcache_fsm (
 			repair_ff <= repair_nxt;
 			hum_slot_ff <= hum_slot_nxt;
 			o_live_lookup <= state_nxt[IDLE] || hum_slot_nxt;
-			o_live_trust <= (state_nxt[IDLE] || hum_slot_nxt) && !(o_fill_busy && !fill_busy_nxt);
+			idle_trust_ff <= state_nxt[IDLE] && !o_fill_busy;
 		end
+	assign o_live_trust = idle_trust_ff || hum_slot_ff;
 	assign hum_slot_nxt = (((state_nxt[CLEAN_SINGLE] || state_nxt[FETCH_SINGLE]) || state_nxt[UNLOCK_WR]) && lookup_ready_nxt) && (line_safe_nxt || ((state_nxt[CLEAN_SINGLE] && fill_visible_ff) && victim_safe_nxt));
 	assign hum_ack = (((hum_slot_ff && i_hit_ok) && i_cache_en) && !i_align_fault) && i_cache_hit_early;
 	wire access_now = i_rd || i_wr;
