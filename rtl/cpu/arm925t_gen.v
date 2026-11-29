@@ -13207,8 +13207,8 @@ module arm925t_tlb (
 					.o_rdav_pre(bank_valid[bank])
 				);
 			end
-			assign setlb_rdata_pre = bank_data[read_bank * (44 - $clog2(SECTION_TLB_ENTRIES))+:44 - $clog2(SECTION_TLB_ENTRIES)];
-			assign setlb_ren_pre = bank_valid[read_bank];
+			assign setlb_rdata_pre = (read_bank ? bank_data[44 - $clog2(SECTION_TLB_ENTRIES)+:44 - $clog2(SECTION_TLB_ENTRIES)] : bank_data[0+:44 - $clog2(SECTION_TLB_ENTRIES)]);
+			assign setlb_ren_pre = (read_bank ? bank_valid[1] : bank_valid[0]);
 			assign setlb_rdata = setlb_rdata_pre;
 			assign setlb_ren = setlb_ren_pre;
 		end

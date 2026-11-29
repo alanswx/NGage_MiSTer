@@ -303,8 +303,9 @@ if (BANKED_SECTIONS && SECTION_TLB_ENTRIES >= 4 &&
         );
     end
 
-    assign setlb_rdata_pre = bank_data[read_bank];
-    assign setlb_ren_pre = bank_valid[read_bank];
+    // Fixed slices keep sv2v from multiplying the select by the entry width.
+    assign setlb_rdata_pre = read_bank ? bank_data[1] : bank_data[0];
+    assign setlb_ren_pre = read_bank ? bank_valid[1] : bank_valid[0];
     assign setlb_rdata = setlb_rdata_pre;
     assign setlb_ren = setlb_ren_pre;
 end else begin : g_direct_sections
