@@ -159,7 +159,6 @@ module arm925t_decode  (
     (* dont_retime *) redirect_t redirect_ff;
     (* dont_retime *) logic redirect_in_d2;
     (* dont_retime, ramstyle = "logic" *) packet_t d1[0:1];
-    (* dont_retime, ramstyle = "logic" *) logic [4:0] d1_dest_select[0:1];
     (* dont_retime *) logic tail;
     (* dont_retime *) logic [1:0] head_select;
     (* dont_retime *) logic [1:0] count;
@@ -328,22 +327,6 @@ module arm925t_decode  (
         return k;
     endfunction
 
-    localparam integer DEST_RD = 0, DEST_RN = 1, DEST_LIST = 2, DEST_LINK = 3, DEST_PSR = 4;
-    function automatic [4:0] dest_select(input logic [3:0] kind,
-        input logic psr_write);
-        dest_select = 5'b00000;
-        case (kind)
-            K_MUL: dest_select[DEST_RN] = 1'b1;
-            K_BLOCK: dest_select[DEST_LIST] = 1'b1;
-            K_BRANCH, K_BL_PREFIX, K_BL_SUFFIX: dest_select[DEST_LINK] = 1'b1;
-            K_MSR: begin
-                dest_select[DEST_PSR] = psr_write;
-                dest_select[DEST_RD] = !psr_write;
-            end
-            default: dest_select[DEST_RD] = 1'b1;
-        endcase
-    endfunction
-
     // A suffix is kept as its own architectural record. Paired target
     // optimization uses the dedicated prefix register, not Thumb expansion.
     arm925t_mode_decoder u_thumb (
@@ -380,20 +363,6 @@ module arm925t_decode  (
     (* keep *) wire [3:0] kind1=classify(d1[1].ins,d1[1].raw[15:11],d1[1].thumb,d1[1].und,d1[1].mode==5'h10,d1[1].nregs==0);
     assign front=(d1[0]&{$bits(packet_t){head_select[0]}})|
                  (d1[1]&{$bits(packet_t){head_select[1]}});
-    // Register the single destination choice when D1 accepts the packet.
-    // D1 to D2 can then bank register fields in parallel with opcode decode.
-    wire [3:0] incoming_kind = classify(incoming.ins, incoming.raw[15:11],
-        incoming.thumb, incoming.und, incoming.mode == 5'h10, incoming.nregs == 0);
-    wire [4:0] incoming_dest_select = dest_select(incoming_kind,
-        incoming.ins[22] && incoming.mode != 5'h10 && incoming.mode != 5'h1f);
-    wire [4:0] front_dest_select = (d1_dest_select[0] & {5{head_select[0]}}) |
-                                   (d1_dest_select[1] & {5{head_select[1]}});
-    wire [5:0] front_rn = bank({1'b0, front.ins[19:16]}, front.mode);
-    wire [5:0] front_rd = bank({1'b0, front.ins[15:12]}, front.mode);
-    assign transfer_mode = front.ins[22] && !(front.ins[20] && front.list[15]) ? 5'h10 : front.mode;
-    wire [5:0] front_list_tag = bank({1'b0, front.first}, transfer_mode);
-    wire [5:0] front_lr = bank(5'd14, front.mode);
-    wire [5:0] front_psr = bank(5'd27, front.mode);
     // Complete sums in parallel; instruction classification only selects a
     // finished target and never selects the operands of its carry chain.
     (* keep *) wire [31:0] arm_target=front.pc_base+{{6{front.ins[23]}},front.ins[23:0],2'b0};
@@ -431,34 +400,30 @@ module arm925t_decode  (
         if (decoded.kind==K_BL_PREFIX || decoded.kind==K_BL_SUFFIX ||
             (front.thumb&&decoded.kind==K_UND) || (!front.thumb&&front.ins[31:28]==4'hf)) decoded.condition=4'he;
         decoded.reg_shift=decoded.kind==K_DP&&!front.ins[25]&&front.ins[4];
-        decoded.tag[0]=front_rn;
+        decoded.tag[0]=bank({1'b0,front.ins[19:16]},front.mode);
         decoded.tag[1]=bank({1'b0,front.ins[3:0]},front.mode);
-        decoded.tag[2]=front_psr;
-        decoded.tag[3]=front_rd;
-        decoded.dest[0] = (front_rd       & {6{front_dest_select[DEST_RD]}})   |
-                          (front_rn       & {6{front_dest_select[DEST_RN]}})   |
-                          (front_list_tag & {6{front_dest_select[DEST_LIST]}}) |
-                          (front_lr       & {6{front_dest_select[DEST_LINK]}}) |
-                          (front_psr      & {6{front_dest_select[DEST_PSR]}});
-        decoded.dest[1]=front_rn;
+        decoded.tag[2]=bank(5'd27,front.mode);
+        decoded.tag[3]=bank({1'b0,front.ins[15:12]},front.mode);
+        decoded.dest[0]=decoded.tag[3];decoded.dest[1]=decoded.tag[0];
         decoded.first=1;decoded.last=1;
         decoded.left=front.nregs;decoded.remaining=front.rest;decoded.transfer_reg=front.first;
         decoded.wb_offset=front.ins[23] ? $signed({1'b0,front.nregs,2'b0}) : -$signed({1'b0,front.nregs,2'b0});
         decoded.offset=front.ins[23] ? (front.ins[24]?8'sd4:8'sd0) : decoded.wb_offset+(front.ins[24]?8'sd0:8'sd4);
+        transfer_mode=front.ins[22]&&!(front.ins[20]&&front.list[15])?5'h10:front.mode;
         case (decoded.kind)
             K_DP: begin
                 decoded.used[0]=front.ins[24:21]!=4'd13&&front.ins[24:21]!=4'd15;
                 decoded.used[1]=!front.ins[25];decoded.used[2]=decoded.reg_shift;
                 if (decoded.reg_shift) decoded.tag[2]=bank({1'b0,front.ins[11:8]},front.mode);
-                if (front.ins[20]&&front.ins[15:12]==15) begin decoded.tag[3]=front_psr;decoded.used[3]=1;end
+                if (front.ins[20]&&front.ins[15:12]==15) begin decoded.tag[3]=bank(5'd27,front.mode);decoded.used[3]=1;end
             end
             K_MRS:begin decoded.used[2]=1;if(!front.ins[22])decoded.tag[2]=6'd17;end
             K_MSR:begin decoded.used[1]=!front.ins[25];decoded.used[2]=front.ins[22];end
             K_BX:decoded.used[1]=1;
             K_MEM:begin decoded.used[0]=1;decoded.used[1]=front.ins[27:26]==1?front.ins[25]:!front.ins[22];decoded.used[3]=!front.ins[20];end
             K_BLOCK:begin
-                decoded.tag[3]=front_list_tag;
-                decoded.used[0]=1;decoded.used[3]=!front.ins[20];
+                decoded.tag[3]=bank({1'b0,front.first},transfer_mode);
+                decoded.dest[0]=decoded.tag[3];decoded.used[0]=1;decoded.used[3]=!front.ins[20];
                 decoded.last=front.nregs==1;
                 decoded.used[2]=front.ins[20]&&front.ins[22]&&decoded.last&&front.first==15;
             end
@@ -468,8 +433,10 @@ module arm925t_decode  (
                 decoded.tag[2]=bank({1'b0,front.ins[11:8]},front.mode);
                 decoded.used=4'b0110;
                 if(front.ins[21])decoded.used=decoded.kind==K_MUL?4'b1110:4'b1111;
+                if(decoded.kind==K_MUL)decoded.dest[0]=decoded.tag[0];
             end
-            K_BL_SUFFIX:begin decoded.tag[0]=front_lr;decoded.used[0]=!front.paired;end
+            K_BRANCH,K_BL_PREFIX:decoded.dest[0]=bank(5'd14,front.mode);
+            K_BL_SUFFIX:begin decoded.tag[0]=bank(5'd14,front.mode);decoded.used[0]=!front.paired;decoded.dest[0]=decoded.tag[0];end
             default:;
         endcase
         // Architectural destinations, not merely populated decode lanes.
@@ -486,7 +453,7 @@ module arm925t_decode  (
             K_SWP:decoded.writes[0]=1;
             K_CP:decoded.writes[0]=front.ins[20]&&front.ins[15:12]!=15;
             K_MSR:if(front.ins[22]&&front.mode!=5'h10&&front.mode!=5'h1f)begin
-                decoded.writes[0]=1;
+                decoded.dest[0]=decoded.tag[2];decoded.writes[0]=1;
             end
             default:;
         endcase
@@ -761,10 +728,7 @@ module arm925t_decode  (
             if(i_ready)out_valid<=0;
             if(d2_valid&&d2.kind==K_BL_PREFIX)prefix_target<=d2.target;
             if(i_serial_continue)fenced<=0;
-            if (d1_load) begin
-                d1[tail] <= incoming;
-                d1_dest_select[tail] <= incoming_dest_select;
-            end
+            if(d1_load)d1[tail]<=incoming;
             if(push)begin
                 tail<=!tail;
             end
