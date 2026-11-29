@@ -63,9 +63,6 @@ input   logic                    i_inv,
 // ----------------------------------------------------------------------------
 
 input   logic                    i_walk,
-input   logic                    i_section_victim_hit,
-input   logic   [31:0]           i_section_victim_desc,
-output  logic                    o_start_walk,
 input   logic    [7:0]           i_fsr,
 input   logic    [31:0]          i_far,
 input   logic                    i_cacheable,
@@ -192,8 +189,6 @@ assign o_cacheable = i_cacheable;
 
 // Key conditions.
 assign walk        = state_ff[IDLE] & i_mmu_en & i_idle &  i_walk;
-assign o_start_walk = walk;
-wire restore_section = walk && i_section_victim_hit;
 assign examine_fsr = (state_ff[IDLE] || state_ff[TRANSLATION_FAULT]) & i_mmu_en & i_idle & ~i_walk;
 
 // Busy when going to walk or walking.
@@ -230,8 +225,7 @@ assign dac_nxt = state_ff[FETCH_L1_DESC] ? (
 // to hold i_wb_dat.
 /////////////////////////////////
 
-assign dnxt = restore_section ? i_section_victim_desc :
-              (state_ff[FETCH_L2_DESC_0] | state_ff[FETCH_L1_DESC_0])
+assign dnxt = (state_ff[FETCH_L2_DESC_0] | state_ff[FETCH_L1_DESC_0])
               ? ((i_wb_ack | i_wb_err)
                 ? {i_wb_dat[31:2], i_wb_err ? 2'd0 : i_wb_dat[1:0]}
                 : dff) : dff;
@@ -295,12 +289,10 @@ begin
                 wb_cyc_nxt      = 0;
                 wb_sel_nxt      = 0;
 
-                // A victim hit supplies the L1 descriptor locally.
-                // The normal install and permission recheck still run.
-                state_nxt = state_ff;
-                if (walk)
-                        state_nxt = i_section_victim_hit ?
-                                'd1 << FETCH_L1_DESC : 'd1 << PRE_FETCH_L1_DESC_0;
+                state_nxt =
+                ( i_mmu_en && i_idle && i_walk ) ? // Prepare to access PTEs.
+                'd1 << PRE_FETCH_L1_DESC_0       :
+                state_ff;
         end
 
         state_ff[PRE_FETCH_L1_DESC_0]:

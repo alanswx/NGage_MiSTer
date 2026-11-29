@@ -131,8 +131,6 @@ logic [SPAGE_TLB_WAYS-1:0]       sptlb_ren, sptlb_ren_pre, sptlb_wen_way;
 logic                            fptlb_ren, fptlb_ren_pre, fptlb_wen;
 logic                            walk;
 logic [31:0]                     walk_va;
-logic                            start_walk, section_victim_hit;
-logic [31:0]                     section_victim_desc;
 logic                            fsm_busy, check_stale;
 logic [7:0]                      fsr;
 logic [31:0]                     far;
@@ -283,49 +281,6 @@ u_section_tlb (
 .o_rdata_pre    (setlb_rdata_pre),
 .o_rdav_pre     (setlb_ren_pre)
 );
-
-if (CHECK_WALK) begin : g_section_victim
-        logic [$clog2(SECTION_TLB_ENTRIES)-1:0] read_index, checked_index;
-        logic [`ARM925T_SECTION_TLB_WDT-1:0] checked_entry;
-        logic checked_valid, evicted_valid, victim_valid;
-        logic [11:0] evicted_section, victim_section;
-        logic [31:0] evicted_desc, victim_desc;
-
-        // The section RAM reads through holds. Capture its row with the
-        // same enable as the address and miss in the permission checker.
-        always_ff @(posedge i_clk) begin
-                read_index <= i_address_nxt[`ARM925T_VA__SECTION_INDEX];
-                if (!i_hold) begin
-                        checked_index <= read_index;
-                        checked_entry <= setlb_rdata_pre;
-                        checked_valid <= setlb_ren_pre;
-                end
-                if (i_reset || i_inv || !i_mmu_en) begin
-                        checked_valid <= 1'b0;
-                        evicted_valid <= 1'b0;
-                        victim_valid <= 1'b0;
-                end else begin
-                        if (start_walk) begin
-                                evicted_section <= {checked_entry[`ARM925T_SECTION_TLB__TAG], checked_index};
-                                evicted_desc <= checked_entry[31:0];
-                                evicted_valid <= checked_valid &&
-                                        checked_index == walk_va[`ARM925T_VA__SECTION_INDEX] &&
-                                        checked_entry[`ARM925T_SECTION_TLB__TAG] != walk_va[`ARM925T_VA__SECTION_TAG];
-                        end
-                        if (setlb_wen) begin
-                                victim_section <= evicted_section;
-                                victim_desc <= evicted_desc;
-                                victim_valid <= evicted_valid;
-                        end
-                end
-        end
-
-        assign section_victim_hit = victim_valid && !i_inv && victim_section == walk_va[31:20];
-        assign section_victim_desc = victim_desc;
-end else begin : g_no_section_victim
-        assign section_victim_hit = 1'b0;
-        assign section_victim_desc = 32'd0;
-end
 
 // ----------------------------------------------------------------------------
 
@@ -539,9 +494,6 @@ arm925t_tlb_fsm #(
 .i_baddr        (i_baddr),
 .i_address      (CHECK_WALK ? walk_va : i_address),
 .i_walk         (walk && !check_stale),
-.i_section_victim_hit(section_victim_hit),
-.i_section_victim_desc(section_victim_desc),
-.o_start_walk   (start_walk),
 .i_fsr          (fsr),
 .i_far          (far),
 .i_cacheable    (cacheable),
