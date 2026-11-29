@@ -54,7 +54,6 @@ parameter logic [31:0] SPAGE_TLB_WAYS      = 32'd2,
 //    again (the check registered in the install clock used older data);
 //    the TLB stays busy meanwhile.
 parameter logic CHECK_WALK = 1'b0,
-parameter logic FOLD_SECTION_INDEX = 1'b0,
 parameter logic        MMU_OFF_CACHEABLE   = 1'd0     // ARM925T: see arm925t_tlb_check
 
 ) (
@@ -262,17 +261,6 @@ assign unused = |{i_address_nxt[9:0], tlb_address[9:0], i_address_nxt[31:W],
 
 // ----------------------------------------------------------------------------
 
-localparam integer SECTION_INDEX_WIDTH = $clog2(SECTION_TLB_ENTRIES);
-
-// Fold the upper section bits into the index while keeping them as the tag.
-// Lookup and refill must use the same index to retain all section identities.
-function automatic logic [SECTION_INDEX_WIDTH-1:0] section_index(input logic [11:0] section_number);
-        logic [11:0] high_bits;
-        high_bits = section_number >> SECTION_INDEX_WIDTH;
-        return section_number[SECTION_INDEX_WIDTH-1:0] ^
-               (FOLD_SECTION_INDEX ? high_bits[SECTION_INDEX_WIDTH-1:0] : '0);
-endfunction
-
 arm925t_tlb_buffer #(.WIDTH(`ARM925T_SECTION_TLB_WDT), .DEPTH(SECTION_TLB_ENTRIES), .READ_THROUGH(CHECK_WALK))
 u_section_tlb (
 .i_clk          (i_clk),
@@ -284,8 +272,8 @@ u_section_tlb (
 
 .i_inv          (i_inv | !i_mmu_en),
 
-.i_raddr        (section_index(i_address_nxt[31:20])),
-.i_waddr        (section_index(tlb_address[31:20])),
+.i_raddr        (i_address_nxt[`ARM925T_VA__SECTION_INDEX]),
+.i_waddr        (tlb_address[`ARM925T_VA__SECTION_INDEX]),
 
 .o_rdata        (setlb_rdata),
 .o_rdav         (setlb_ren),

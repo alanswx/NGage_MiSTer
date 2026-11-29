@@ -5840,7 +5840,6 @@ module arm925t_dcache (
 	endgenerate
 	arm925t_tlb #(
 		.CHECK_WALK(1'b1),
-		.FOLD_SECTION_INDEX(1'b1),
 		.LPAGE_TLB_ENTRIES(LPAGE_TLB_ENTRIES),
 		.SPAGE_TLB_ENTRIES(SPAGE_TLB_ENTRIES),
 		.SPAGE_TLB_WAYS(SPAGE_TLB_WAYS),
@@ -12835,7 +12834,6 @@ module arm925t_tlb (
 	parameter [31:0] CPSR_MODE = 32'd4;
 	parameter [31:0] SPAGE_TLB_WAYS = 32'd2;
 	parameter [0:0] CHECK_WALK = 1'b0;
-	parameter [0:0] FOLD_SECTION_INDEX = 1'b0;
 	parameter [0:0] MMU_OFF_CACHEABLE = 1'd0;
 	input wire i_clk;
 	input wire i_reset;
@@ -13171,15 +13169,6 @@ module arm925t_tlb (
 	endgenerate
 	localparam [31:0] W = max(20 + $clog2(SECTION_TLB_ENTRIES), 16 + $clog2(LPAGE_TLB_ENTRIES), 12 + $clog2(SPAGE_TLB_ENTRIES), 10 + $clog2(FPAGE_TLB_ENTRIES));
 	assign unused = |{i_address_nxt[9:0], tlb_address[9:0], i_address_nxt[31:W], tlb_address[31:W], u0, u1, u2, u3, u4, u5, setlb_rdata, sptlb_rdata, lptlb_rdata, fptlb_rdata, setlb_ren, sptlb_ren, lptlb_ren, fptlb_ren};
-	localparam integer SECTION_INDEX_WIDTH = $clog2(SECTION_TLB_ENTRIES);
-	function automatic [SECTION_INDEX_WIDTH - 1:0] section_index;
-		input reg [11:0] section_number;
-		reg [11:0] high_bits;
-		begin
-			high_bits = section_number >> SECTION_INDEX_WIDTH;
-			section_index = section_number[SECTION_INDEX_WIDTH - 1:0] ^ (FOLD_SECTION_INDEX ? high_bits[SECTION_INDEX_WIDTH - 1:0] : {SECTION_INDEX_WIDTH {1'sb0}});
-		end
-	endfunction
 	arm925t_tlb_buffer #(
 		.WIDTH(44 - $clog2(SECTION_TLB_ENTRIES)),
 		.DEPTH(SECTION_TLB_ENTRIES),
@@ -13191,8 +13180,8 @@ module arm925t_tlb (
 		.i_wdata(setlb_wdata),
 		.i_wen(setlb_wen),
 		.i_inv(i_inv | !i_mmu_en),
-		.i_raddr(section_index(i_address_nxt[31:20])),
-		.i_waddr(section_index(tlb_address[31:20])),
+		.i_raddr(i_address_nxt[(20 + $clog2(SECTION_TLB_ENTRIES)) - 1:20]),
+		.i_waddr(tlb_address[(20 + $clog2(SECTION_TLB_ENTRIES)) - 1:20]),
 		.o_rdata(setlb_rdata),
 		.o_rdav(setlb_ren),
 		.o_rdata_pre(setlb_rdata_pre),
