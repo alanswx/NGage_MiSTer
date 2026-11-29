@@ -54,7 +54,6 @@ parameter logic [31:0] SPAGE_TLB_WAYS      = 32'd2,
 //    again (the check registered in the install clock used older data);
 //    the TLB stays busy meanwhile.
 parameter logic CHECK_WALK = 1'b0,
-parameter logic BANKED_SECTIONS = 1'b0,
 parameter logic        MMU_OFF_CACHEABLE   = 1'd0     // ARM925T: see arm925t_tlb_check
 
 ) (
@@ -262,53 +261,6 @@ assign unused = |{i_address_nxt[9:0], tlb_address[9:0], i_address_nxt[31:W],
 
 // ----------------------------------------------------------------------------
 
-if (BANKED_SECTIONS && SECTION_TLB_ENTRIES >= 4 &&
-    SECTION_TLB_ENTRIES < 4096) begin : g_banked_sections
-    localparam integer BANK_BIT = 20 + $clog2(SECTION_TLB_ENTRIES) - 1;
-    logic [1:0][`ARM925T_SECTION_TLB_WDT-1:0] bank_data;
-    logic [1:0] bank_valid;
-    (* dont_retime *) logic read_index_bit, read_region_bit;
-    wire write_bank = tlb_address[BANK_BIT] ^ tlb_address[31];
-    wire read_bank = read_index_bit ^ read_region_bit;
-
-    // Keep the row address direct. Read both banks on the same edge as
-    // the selector's two inputs, then choose the matching descriptor.
-    // The region bit is already in the stored tag, so the selected bank
-    // and that tag still distinguish both values of the old index bit.
-    always_ff @(posedge i_clk) begin
-        if (CHECK_WALK || !i_hold) begin
-            read_index_bit <= i_address_nxt[BANK_BIT];
-            read_region_bit <= i_address_nxt[31];
-        end
-    end
-
-    for (genvar bank = 0; bank < 2; bank++) begin : g_bank
-        arm925t_tlb_buffer #(
-            .WIDTH(`ARM925T_SECTION_TLB_WDT),
-            .DEPTH(SECTION_TLB_ENTRIES / 2),
-            .READ_THROUGH(CHECK_WALK)
-        ) u_section_tlb (
-            .i_clk(i_clk),
-            .i_reset(i_reset),
-            .i_clken(!i_hold),
-            .i_wdata(setlb_wdata),
-            .i_wen(setlb_wen && write_bank == (bank == 1)),
-            .i_inv(i_inv | !i_mmu_en),
-            .i_raddr(i_address_nxt[BANK_BIT-1:20]),
-            .i_waddr(tlb_address[BANK_BIT-1:20]),
-            .o_rdata(),
-            .o_rdav(),
-            .o_rdata_pre(bank_data[bank]),
-            .o_rdav_pre(bank_valid[bank])
-        );
-    end
-
-    // Fixed slices keep sv2v from multiplying the select by the entry width.
-    assign setlb_rdata_pre = read_bank ? bank_data[1] : bank_data[0];
-    assign setlb_ren_pre = read_bank ? bank_valid[1] : bank_valid[0];
-    assign setlb_rdata = setlb_rdata_pre;
-    assign setlb_ren = setlb_ren_pre;
-end else begin : g_direct_sections
 arm925t_tlb_buffer #(.WIDTH(`ARM925T_SECTION_TLB_WDT), .DEPTH(SECTION_TLB_ENTRIES), .READ_THROUGH(CHECK_WALK))
 u_section_tlb (
 .i_clk          (i_clk),
@@ -329,7 +281,6 @@ u_section_tlb (
 .o_rdata_pre    (setlb_rdata_pre),
 .o_rdav_pre     (setlb_ren_pre)
 );
-end
 
 // ----------------------------------------------------------------------------
 
