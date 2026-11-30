@@ -7729,11 +7729,7 @@ module arm925t_execute (
 	wire signed_product = (a[263-:4] == MULL) && a[410];
 	wire [31:0] smull_multiplicand = (w_take ? i_w_load_data : shift_input_nw);
 	wire signed [32:0] product_left = (select_smull_inputs ? {smull_multiplicand[31], smull_multiplicand} : {signed_product && a[185], a[185-:32]});
-	wire smull_rs_pc = (select_smull_inputs && tag_pc[2]) && !tag_psr[2];
-	wire smull_rs_psr = select_smull_inputs && tag_psr[2];
-	(* keep *) wire [4:0] smull_rs_grant = rs_grant & {5 {(select_smull_inputs && !tag_pc[2]) && !tag_psr[2]}};
-	wire [31:0] smull_rs = ((((((i_mw_value[32+:32] & {32 {smull_rs_grant[0]}}) | (i_mw_value[0+:32] & {32 {smull_rs_grant[1]}})) | (i_mw_value[96+:32] & {32 {smull_rs_grant[2]}})) | (i_mw_value[64+:32] & {32 {smull_rs_grant[3]}})) | ((holding ? held[64+:32] : i_value[64+:32]) & {32 {smull_rs_grant[4]}})) | (i_pc_base & {32 {smull_rs_pc}})) | ({flags, i_cpsr[27:8], interrupt_mask, i_cpsr[5:0]} & {32 {smull_rs_psr}});
-	wire signed [32:0] product_right = {smull_rs[31], smull_rs} | ({signed_product && a[121], a[121-:32]} & {33 {!select_smull_inputs}});
+	wire signed [32:0] product_right = (select_smull_inputs ? {operand[95], operand[64+:32]} : {signed_product && a[121], a[121-:32]});
 	(* multstyle = "dsp" *) reg signed [65:0] full_product;
 	always @(posedge i_clk)
 		if (product_phase || launch_smull)

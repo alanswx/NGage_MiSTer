@@ -358,20 +358,8 @@ module arm925t_execute  (
     wire [31:0] smull_multiplicand=w_take?i_w_load_data:shift_input_nw;
     wire signed [32:0] product_left=select_smull_inputs?{smull_multiplicand[31],smull_multiplicand}:
         {signed_product&&a.right[31],a.right};
-    // Resolve the early Rs grant and the product phase before the data mux.
-    // M's forwarded word reaches the DSP without crossing the S/A mux.
-    wire smull_rs_pc = select_smull_inputs && tag_pc[2] && !tag_psr[2];
-    wire smull_rs_psr = select_smull_inputs && tag_psr[2];
-    (* keep *) wire [4:0] smull_rs_grant = rs_grant & {5{select_smull_inputs && !tag_pc[2] && !tag_psr[2]}};
-    wire [31:0] smull_rs = (i_mw_value[0][1] & {32{smull_rs_grant[0]}}) |
-                           (i_mw_value[0][0] & {32{smull_rs_grant[1]}}) |
-                           (i_mw_value[1][1] & {32{smull_rs_grant[2]}}) |
-                           (i_mw_value[1][0] & {32{smull_rs_grant[3]}}) |
-                           ((holding ? held[2] : i_value[2]) & {32{smull_rs_grant[4]}}) |
-                           (i_pc_base & {32{smull_rs_pc}}) |
-                           ({flags,i_cpsr[27:8],interrupt_mask,i_cpsr[5:0]} & {32{smull_rs_psr}});
-    wire signed [32:0] product_right = {smull_rs[31],smull_rs} |
-        ({signed_product && a.special[31],a.special} & {33{!select_smull_inputs}});
+    wire signed [32:0] product_right=select_smull_inputs?{operand[2][31],operand[2]}:
+        {signed_product&&a.special[31],a.special};
     // Quartus maps the complete product into the DSPs and their output flops.
     /* verilator lint_off UNUSEDSIGNAL */
     (* multstyle="dsp" *) logic signed [65:0] full_product;
