@@ -409,6 +409,7 @@ output logic [1:0] o_dbg_fetch
     // the next state of both; it starts W's short-hit terms without
     // w.memory's fanout. Equal to that term on every clock.
     (* dont_retime *) logic w_hit_candidate;
+    (* dont_retime *) logic w_load_return_eligible;
     wire w_locked=i_dc_lock_owner;
     // The query owner follows the exact W capture schedule. The cache
     // samples this owner against lock_nxt, including a simultaneous clear
@@ -534,6 +535,9 @@ output logic [1:0] o_dbg_fetch
     // Keep class roots visible to Quartus's fanout duplication. Identical
     // equations preserve retirement/reload timing; no delayed completion.
     (* keep, maxfan = 32 *) logic [2:0] complete_class;
+    // The cache samples the lock of the same W owner on this edge.
+    // The lock qualifies an already decoded completion source.
+    (* keep *) wire w_load_return_complete = w_load_return_eligible && !w_locked && !wb_flush;
     (* keep, maxfan = 32 *) wire done_forward=!w.valid||complete_class[2];
     wire quick_forward=memory_state==HOLD&&done_forward&&
         !(m.valid&&m.memory)&&!(skid.valid&&skid.memory);
@@ -543,10 +547,10 @@ output logic [1:0] o_dbg_fetch
             if(memory_state==ABORT)complete_class[consumer]=1;
             else if(w_exception)complete_class[consumer]=!i_dc_lock_any;
             else if(w_cp)complete_class[consumer]=cp_finished;
-            else if(memory_state==LOAD_RETURN)complete_class[consumer]=!w_locked&&!w_swp;
             else if(memory_state==RUN||memory_state==HOLD)
                 complete_class[consumer]=!w.memory||(request_done&&!retry&&(resp_err||w_mem_immediate||fast_pc_hit));
         end
+        complete_class[consumer] |= w_load_return_complete;
         // Restore Rn on an aborting block before the exception writes ABT LR.
         if(request_done&&resp_err&&w_blkwb)complete_class[consumer]=0;
     end
@@ -851,7 +855,7 @@ output logic [1:0] o_dbg_fetch
     always_ff @(posedge i_clk)begin
         if(i_reset)begin
             m<='0;w<='0;skid<='0;memory_state<=RUN;saved_load<=0;swap_write<=0;w_cls<=0;
-            w_load_select<=1;w_waited<=0;w_hit_candidate<=0;
+            w_load_select<=1;w_waited<=0;w_hit_candidate<=0;w_load_return_eligible<=0;
             wb_flush<=0;wb_target<=RESET_VECTOR;wb_thumb<=0;predictor_clear<=0;
             wb_repair_pointer<=0;wb_repair_count<=0;wb_repair_action<=0;wb_repair_link<=0;
             cp_seen<=0;cp_finished<=0;cp_flags<=0;w_serial_continue<=0;
@@ -885,6 +889,8 @@ output logic [1:0] o_dbg_fetch
                 w_load_select<=64'd1<<m.dest[0];w_waited<=0;
             end
             m<=m_next;w<=w_next;skid<=skid_next;memory_state<=memory_state_next;w_cls<=w_cls_next;
+            w_load_return_eligible <= memory_state_next == LOAD_RETURN && w_next.valid &&
+                !w_cls_next.exc && !w_cls_next.cp && !w_cls_next.swp;
             if(memory_state==LOAD_RETURN&&!w_locked&&w.kind==SWP)swap_write<=1;
             if(defer_load)saved_load<=resp_dat;
             if(wb_flush)begin w_waited<=0;swap_write<=0;cp_seen<=0;cp_finished<=0;end

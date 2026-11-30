@@ -1924,6 +1924,7 @@ module arm925t_core (
 	(* dont_retime *) reg [63:0] w_load_select;
 	(* dont_retime *) reg w_waited;
 	(* dont_retime *) reg w_hit_candidate;
+	(* dont_retime *) reg w_load_return_eligible;
 	wire w_locked = i_dc_lock_owner;
 	assign o_dc_lock_owner_hold = w[92+:6];
 	assign o_dc_lock_owner_advance = m[92+:6];
@@ -2058,6 +2059,7 @@ module arm925t_core (
 	assign mw_write[0+:2] = m[27-:2] | {1'b0, m[527]};
 	assign mw_write[2+:2] = w[27-:2] | {1'b0, w[527]};
 	(* keep, maxfan = 32 *) reg [2:0] complete_class;
+	(* keep *) wire w_load_return_complete = (w_load_return_eligible && !w_locked) && !wb_flush;
 	(* keep, maxfan = 32 *) wire done_forward = !w[541] || complete_class[2];
 	wire quick_forward = (((memory_state == 4'd1) && done_forward) && !(m[541] && m[535])) && !(skid[541] && skid[535]);
 	wire fast_pc_hit = (w_pc_load && i_data_short_hit) && !w_waited;
@@ -2075,11 +2077,10 @@ module arm925t_core (
 						complete_class[consumer] = !i_dc_lock_any;
 					else if (w_cp)
 						complete_class[consumer] = cp_finished;
-					else if (memory_state == 4'd6)
-						complete_class[consumer] = !w_locked && !w_swp;
 					else if ((memory_state == 4'd0) || (memory_state == 4'd1))
 						complete_class[consumer] = !w[535] || ((request_done && !retry) && ((resp_err || w_mem_immediate) || fast_pc_hit));
 				end
+				complete_class[consumer] = complete_class[consumer] | w_load_return_complete;
 				if ((request_done && resp_err) && w_blkwb)
 					complete_class[consumer] = 0;
 			end
@@ -2497,6 +2498,7 @@ module arm925t_core (
 			w_load_select <= 1;
 			w_waited <= 0;
 			w_hit_candidate <= 0;
+			w_load_return_eligible <= 0;
 			wb_flush <= 0;
 			wb_target <= RESET_VECTOR;
 			wb_thumb <= 0;
@@ -2560,6 +2562,7 @@ module arm925t_core (
 			skid <= skid_next;
 			memory_state <= memory_state_next;
 			w_cls <= w_cls_next;
+			w_load_return_eligible <= ((((memory_state_next == 4'd6) && w_next[541]) && !w_cls_next[5]) && !w_cls_next[4]) && !w_cls_next[3];
 			if (((memory_state == 4'd6) && !w_locked) && (w[8-:4] == SWP))
 				swap_write <= 1;
 			if (defer_load)
