@@ -175,7 +175,7 @@ module arm925t_front_execute #(
         .i_serial_continue(1'b1),.o_dbg_fetch(),
         .i_rf_value(rf_value),.o_rf_tag(rf_tag),.i_load_tag('0),.i_w_load_hit(1'b0),.i_m_simple_load(1'b0),.o_advanced_load_writer(),.i_predicate_stable(1'b0),.i_predicate_flags(4'd0),.o_pending(),.i_load_valid('0),.i_load_speculate('0),.i_next_load_tag('0),.i_next_load_valid('0),.o_load_wait(),
         .o_writes(d_writes),.o_early(d_early),.i_forward_tag(forward_tag),.i_advance_tag('0),.i_forward_advance(1'b0),.i_forward_write(forward_write),
-        .i_forward_load('0),.o_forward_grant(d_forward_grant),.o_forward_match(d_forward_match),.i_clk(i_clk),
+        .i_forward_data_write({4'b0,forward_write}),.i_forward_drop_w(1'b0),.o_forward_grant(d_forward_grant),.o_forward_match(d_forward_match),.i_clk(i_clk),
         .i_return_next_valid(1'b0),.i_return_next_tag(6'd0),.o_return_match(),
         .i_reset(i_reset),
         .i_flush(i_flush||o_redirect),
