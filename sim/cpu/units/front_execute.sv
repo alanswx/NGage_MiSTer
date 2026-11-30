@@ -79,7 +79,7 @@ module arm925t_front_execute #(
     // Wired as arm925t_core wires them: decode's registered shift controls and
     // operand class, the self-dependency flag, the payload-ready S admission
     // and the S-AGU writeback lanes (MEM=5 in A and in D2/S).
-    logic [18:0] d_shift_pre;
+    logic [19:0] d_shift_pre;
     logic [3:0][1:0] d_tag_class;   // TAG_PRE
     logic d_self_dep, execute_ready_payload;
     logic [1:0] d_writes;   // WRITES_PRE

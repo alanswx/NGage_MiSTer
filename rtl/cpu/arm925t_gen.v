@@ -1775,7 +1775,7 @@ module arm925t_core (
 	wire d_fault;
 	wire d_force_align;
 	wire d_reg_shift;
-	wire [18:0] d_shift_pre;
+	wire [19:0] d_shift_pre;
 	wire [3:0] d_kind;
 	wire [3:0] d_condition;
 	wire [23:0] d_tag;
@@ -4066,7 +4066,7 @@ module arm925t_dcache_fsm (
 	(* dont_retime *) output reg o_idle;
 	(* dont_retime *) output reg o_live_lookup;
 	(* dont_retime *) output reg o_fill_busy;
-	output wire o_live_trust;
+	(* dont_retime *) output reg o_live_trust;
 	(* dont_retime *) output reg o_writeback_busy;
 	output wire o_victim_valid;
 	output wire [(CACHE_LINE * 8) - 1:0] o_victim_data;
@@ -4667,7 +4667,6 @@ module arm925t_dcache_fsm (
 	reg [2:0] repair_ff;
 	reg [2:0] repair_nxt;
 	(* dont_retime *) reg hum_slot_ff;
-	(* dont_retime *) reg idle_trust_ff;
 	wire cpu_wait;
 	wire hum_ack;
 	wire hum_slot_nxt;
@@ -4729,7 +4728,7 @@ module arm925t_dcache_fsm (
 			repair_ff <= 3'b000;
 			hum_slot_ff <= 1'b0;
 			o_live_lookup <= 1'b1;
-			idle_trust_ff <= 1'b1;
+			o_live_trust <= 1'b1;
 		end
 		else begin
 			line_safe_ff <= line_safe_nxt;
@@ -4738,9 +4737,8 @@ module arm925t_dcache_fsm (
 			repair_ff <= repair_nxt;
 			hum_slot_ff <= hum_slot_nxt;
 			o_live_lookup <= state_nxt[IDLE] || hum_slot_nxt;
-			idle_trust_ff <= state_nxt[IDLE] && !o_fill_busy;
+			o_live_trust <= (state_nxt[IDLE] || hum_slot_nxt) && !(o_fill_busy && !fill_busy_nxt);
 		end
-	assign o_live_trust = idle_trust_ff || hum_slot_ff;
 	assign hum_slot_nxt = (((state_nxt[CLEAN_SINGLE] || state_nxt[FETCH_SINGLE]) || state_nxt[UNLOCK_WR]) && lookup_ready_nxt) && (line_safe_nxt || ((state_nxt[CLEAN_SINGLE] && fill_visible_ff) && victim_safe_nxt));
 	assign hum_ack = (((hum_slot_ff && i_hit_ok) && i_cache_en) && !i_align_fault) && i_cache_hit_early;
 	wire access_now = i_rd || i_wr;
@@ -6181,7 +6179,7 @@ module arm925t_decode (
 	output wire o_force_align;
 	output wire o_reg_shift;
 	output wire [7:0] o_tag_class;
-	output wire [18:0] o_shift_pre;
+	output wire [19:0] o_shift_pre;
 	output wire [3:0] o_kind;
 	output wire [3:0] o_condition;
 	output wire [23:0] o_tag;
@@ -6938,14 +6936,22 @@ module arm925t_decode (
 			shift_controls = {t, n, (t == 0 ? -n[4:0] : n[4:0]), g};
 		end
 	endfunction
-	function automatic [2:0] op1_class;
+	function automatic [3:0] op1_class;
 		input reg [372:0] r;
-		op1_class = {((r[131-:4] == K_DP) || (r[131-:4] == K_MSR)) && r[334], r[106+:6] == 15, r[106+:6] == 17};
+		reg immediate;
+		reg pc;
+		reg psr;
+		begin
+			immediate = ((r[131-:4] == K_DP) || (r[131-:4] == K_MSR)) && r[334];
+			pc = r[106+:6] == 15;
+			psr = r[106+:6] == 17;
+			op1_class = {!((immediate || pc) || psr), immediate, pc && !immediate, psr && !immediate};
+		end
 	endfunction
-	(* dont_retime *) reg [18:0] shift_pre_ff;
+	(* dont_retime *) reg [19:0] shift_pre_ff;
 	(* dont_retime *) reg [7:0] tag_class_ff;
 	assign o_tag_class = tag_class_ff;
-	assign o_shift_pre = {shift_pre_ff[18:16], shift_pre_ff[15:0]};
+	assign o_shift_pre = shift_pre_ff;
 	reg [3:0] wt_hit_a;
 	reg [3:0] wt_hit_b;
 	always @(*) begin : sv2v_autoblock_24
@@ -7355,7 +7361,7 @@ module arm925t_execute (
 	input wire i_reg_shift;
 	input wire i_first;
 	input wire i_last;
-	input wire [18:0] i_shift_pre;
+	input wire [19:0] i_shift_pre;
 	input wire [3:0] i_kind;
 	input wire [3:0] i_condition;
 	input wire [1:0] i_writes;
@@ -7618,25 +7624,14 @@ module arm925t_execute (
 			shift_rot = (shift_type == 0 ? -fast_rs[4:0] : fast_rs[4:0]);
 		end
 	end
-	reg [31:0] operand1_nw;
-	reg [31:0] shift_input_nw;
+	wire [31:0] shift_input_nw;
 	wire [4:0] grant1 = i_forward_grant[5+:5];
+	wire [4:0] ordinary_grant = grant1 & {5 {i_shift_pre[19]}};
 	wire op1_imm = i_shift_pre[18];
 	wire op1_pc = i_shift_pre[17];
 	wire op1_psr = i_shift_pre[16];
-	wire w_take = (((i_load_owner[1] && grant1[3]) && !op1_pc) && !op1_psr) && !op1_imm;
-	always @(*) begin
-		if (_sv2v_0)
-			;
-		operand1_nw = ((((i_mw_value[32+:32] & {32 {grant1[0]}}) | (i_mw_value[0+:32] & {32 {grant1[1]}})) | (i_mw_value[96+:32] & {32 {grant1[2]}})) | (i_w_alu_data & {32 {grant1[3] && !i_load_owner[1]}})) | ((holding ? held[32+:32] : i_value[32+:32]) & {32 {grant1[4]}});
-		if (op1_pc)
-			operand1_nw = (i_reg_shift ? i_pc_base + 32'd4 : i_pc_base);
-		if (op1_psr)
-			operand1_nw = {flags, i_cpsr[27:8], interrupt_mask, i_cpsr[5:0]};
-		shift_input_nw = operand1_nw;
-		if (op1_imm)
-			shift_input_nw = {24'd0, i_instruction[7:0]};
-	end
+	wire w_take = i_load_owner[1] && ordinary_grant[3];
+	assign shift_input_nw = (((((((i_mw_value[32+:32] & {32 {ordinary_grant[0]}}) | (i_mw_value[0+:32] & {32 {ordinary_grant[1]}})) | (i_mw_value[96+:32] & {32 {ordinary_grant[2]}})) | (i_w_alu_data & {32 {ordinary_grant[3] && !i_load_owner[1]}})) | ((holding ? held[32+:32] : i_value[32+:32]) & {32 {ordinary_grant[4]}})) | ((i_reg_shift ? i_pc_base + 32'd4 : i_pc_base) & {32 {op1_pc}})) | ({flags, i_cpsr[27:8], interrupt_mask, i_cpsr[5:0]} & {32 {op1_psr}})) | ({24'd0, i_instruction[7:0]} & {32 {op1_imm}});
 	wire [31:0] shifted_main;
 	wire [31:0] shifted_w;
 	wire carry_main;
@@ -8759,7 +8754,7 @@ module arm925t_front_decode (
 	output wire o_force_align;
 	output wire o_reg_shift;
 	output wire [7:0] o_tag_class;
-	output wire [18:0] o_shift_pre;
+	output wire [19:0] o_shift_pre;
 	output wire [3:0] o_kind;
 	output wire [3:0] o_condition;
 	output wire [23:0] o_tag;
@@ -12370,6 +12365,9 @@ module arm925t_tlb_fsm (
 	i_access,
 	i_inv,
 	i_walk,
+	i_section_victim_hit,
+	i_section_victim_desc,
+	o_start_walk,
 	i_fsr,
 	i_far,
 	i_cacheable,
@@ -12418,6 +12416,9 @@ module arm925t_tlb_fsm (
 	input wire i_access;
 	input wire i_inv;
 	input wire i_walk;
+	input wire i_section_victim_hit;
+	input wire [31:0] i_section_victim_desc;
+	output wire o_start_walk;
 	input wire [7:0] i_fsr;
 	input wire [31:0] i_far;
 	input wire i_cacheable;
@@ -12682,6 +12683,8 @@ module arm925t_tlb_fsm (
 	assign o_phy_addr = i_phy_addr;
 	assign o_cacheable = i_cacheable;
 	assign walk = ((state_ff[IDLE] & i_mmu_en) & i_idle) & i_walk;
+	assign o_start_walk = walk;
+	wire restore_section = walk && i_section_victim_hit;
 	assign examine_fsr = (((state_ff[IDLE] || state_ff[TRANSLATION_FAULT]) & i_mmu_en) & i_idle) & ~i_walk;
 	assign o_busy = walk | (~state_ff[IDLE] && (!state_ff[TRANSLATION_FAULT] || i_walk));
 	assign fault_match = (walk_fault_fsr[3:0] == FSR_SECTION_TRANSLATION_FAULT ? i_far[31:20] == address[31:20] : i_far[31:10] == address[31:10]);
@@ -12690,7 +12693,7 @@ module arm925t_tlb_fsm (
 	assign o_fsr = (walk_fault ? walk_fault_fsr : (o_fault ? i_fsr : 'd0));
 	assign o_far = (o_fault ? i_far : 'd0);
 	assign dac_nxt = (state_ff[FETCH_L1_DESC] ? (dff[1:0] == PAGE_ID ? dff[8:5] : (dff[1:0] == FINE_ID ? dff[8:5] : dac_ff)) : dac_ff);
-	assign dnxt = (state_ff[FETCH_L2_DESC_0] | state_ff[FETCH_L1_DESC_0] ? (i_wb_ack | i_wb_err ? {i_wb_dat[31:2], (i_wb_err ? 2'd0 : i_wb_dat[1:0])} : dff) : dff);
+	assign dnxt = (restore_section ? i_section_victim_desc : (state_ff[FETCH_L2_DESC_0] | state_ff[FETCH_L1_DESC_0] ? (i_wb_ack | i_wb_err ? {i_wb_dat[31:2], (i_wb_err ? 2'd0 : i_wb_dat[1:0])} : dff) : dff));
 	assign o_setlb_wen = state_ff[FETCH_L1_DESC] && (dff[1:0] == SECTION_ID);
 	assign o_sptlb_wen = state_ff[FETCH_L2_DESC] && (dff[1:0] == SPAGE_ID);
 	assign o_lptlb_wen = state_ff[FETCH_L2_DESC] && (dff[1:0] == LPAGE_ID);
@@ -12723,7 +12726,9 @@ module arm925t_tlb_fsm (
 				wb_stb_nxt = 0;
 				wb_cyc_nxt = 0;
 				wb_sel_nxt = 0;
-				state_nxt = ((i_mmu_en && i_idle) && i_walk ? 2 : state_ff);
+				state_nxt = state_ff;
+				if (walk)
+					state_nxt = (i_section_victim_hit ? 4 : 2);
 			end
 			state_ff[PRE_FETCH_L1_DESC_0]: begin
 				wb_stb_nxt = 1'd1;
@@ -13109,6 +13114,9 @@ module arm925t_tlb (
 	wire fptlb_wen;
 	wire walk;
 	wire [31:0] walk_va;
+	wire start_walk;
+	wire section_victim_hit;
+	wire [31:0] section_victim_desc;
 	wire fsm_busy;
 	reg check_stale;
 	wire [7:0] fsr;
@@ -13220,6 +13228,51 @@ module arm925t_tlb (
 		.o_rdata_pre(setlb_rdata_pre),
 		.o_rdav_pre(setlb_ren_pre)
 	);
+	generate
+		if (CHECK_WALK) begin : g_section_victim
+			reg [$clog2(SECTION_TLB_ENTRIES) - 1:0] read_index;
+			reg [$clog2(SECTION_TLB_ENTRIES) - 1:0] checked_index;
+			reg [(44 - $clog2(SECTION_TLB_ENTRIES)) - 1:0] checked_entry;
+			reg checked_valid;
+			reg evicted_valid;
+			reg victim_valid;
+			reg [11:0] evicted_section;
+			reg [11:0] victim_section;
+			reg [31:0] evicted_desc;
+			reg [31:0] victim_desc;
+			always @(posedge i_clk) begin
+				read_index <= i_address_nxt[(20 + $clog2(SECTION_TLB_ENTRIES)) - 1:20];
+				if (!i_hold) begin
+					checked_index <= read_index;
+					checked_entry <= setlb_rdata_pre;
+					checked_valid <= setlb_ren_pre;
+				end
+				if ((i_reset || i_inv) || !i_mmu_en) begin
+					checked_valid <= 1'b0;
+					evicted_valid <= 1'b0;
+					victim_valid <= 1'b0;
+				end
+				else begin
+					if (start_walk) begin
+						evicted_section <= {checked_entry[(44 - $clog2(SECTION_TLB_ENTRIES)) - 1:32], checked_index};
+						evicted_desc <= checked_entry[31:0];
+						evicted_valid <= (checked_valid && (checked_index == walk_va[(20 + $clog2(SECTION_TLB_ENTRIES)) - 1:20])) && (checked_entry[(44 - $clog2(SECTION_TLB_ENTRIES)) - 1:32] != walk_va[31:20 + $clog2(SECTION_TLB_ENTRIES)]);
+					end
+					if (setlb_wen) begin
+						victim_section <= evicted_section;
+						victim_desc <= evicted_desc;
+						victim_valid <= evicted_valid;
+					end
+				end
+			end
+			assign section_victim_hit = (victim_valid && !i_inv) && (victim_section == walk_va[31:20]);
+			assign section_victim_desc = victim_desc;
+		end
+		else begin : g_no_section_victim
+			assign section_victim_hit = 1'b0;
+			assign section_victim_desc = 32'd0;
+		end
+	endgenerate
 	arm925t_tlb_buffer #(
 		.WIDTH(48 - $clog2(LPAGE_TLB_ENTRIES)),
 		.DEPTH(LPAGE_TLB_ENTRIES),
@@ -13379,6 +13432,9 @@ module arm925t_tlb (
 		.i_baddr(i_baddr),
 		.i_address((CHECK_WALK ? walk_va : i_address)),
 		.i_walk(walk && !check_stale),
+		.i_section_victim_hit(section_victim_hit),
+		.i_section_victim_desc(section_victim_desc),
+		.o_start_walk(start_walk),
 		.i_fsr(fsr),
 		.i_far(far),
 		.i_cacheable(cacheable),
