@@ -84,7 +84,8 @@ module upp_bus #(
 	input  logic              wb_we,
 	input  logic [31:0]       wb_adr,
     input  logic [31:0]       decode_cpu_adr,
-    input  logic [31:0]       decode_dma_adr,
+    input  logic [2:0][31:0]  decode_device_adr,
+    input  logic [2:0]        decode_device_select,
     input  logic              decode_dma_owner,
 	input  logic [31:0]       wb_dat_i,
 	input  logic [3:0]        wb_sel,
@@ -236,7 +237,13 @@ module upp_bus #(
 
 	tgt_t      tgt;
     (* keep *) wire [3:0] cpu_target = decode(decode_cpu_adr);
-    (* keep *) wire [3:0] dma_target = decode(decode_dma_adr);
+    (* keep *) wire [2:0][3:0] device_target;
+    assign device_target[0] = decode(decode_device_adr[0]);
+    assign device_target[1] = decode(decode_device_adr[1]);
+    assign device_target[2] = decode(decode_device_adr[2]);
+    wire [3:0] dma_target = (device_target[0] & {4{decode_device_select[0]}}) |
+                            (device_target[1] & {4{decode_device_select[1]}}) |
+                            (device_target[2] & {4{decode_device_select[2]}});
     assign tgt = tgt_t'(decode_dma_owner ? dma_target : cpu_target);
     // synthesis translate_off
     always @(posedge clk) if (!reset)
@@ -405,7 +412,19 @@ module upp_bus #(
 	// that is "the beat before the head is wb_adr": no adder on this path.
 	// (The head has a beat before it then: the first beat of a transaction
 	// is popped in a clock with ack low.)
-	wire fl_pop  = state == S_FLASH && !fe_we_op && tb_ok && fw_v && (ack_q ? fw_prev : fw_adr) == wb_adr;
+	wire [31:0] flash_head_address = ack_q ? fw_prev : fw_adr;
+	(* keep *) wire [2:0] device_flash_head_match;
+	assign device_flash_head_match[0] = flash_head_address == decode_device_adr[0];
+	assign device_flash_head_match[1] = flash_head_address == decode_device_adr[1];
+	assign device_flash_head_match[2] = flash_head_address == decode_device_adr[2];
+	wire flash_head_match = decode_dma_owner ? |(device_flash_head_match & decode_device_select) :
+	                        flash_head_address == decode_cpu_adr;
+	// synthesis translate_off
+	always @(posedge clk) if (!reset)
+		assert (flash_head_match == (flash_head_address == wb_adr))
+			else $fatal(1, "Flash FIFO compare disagrees with selected address");
+	// synthesis translate_on
+	wire fl_pop  = state == S_FLASH && !fe_we_op && tb_ok && fw_v && flash_head_match;
 	wire fl_push = fe_last && !fl_we;
 	// fq is in use after this edge
 	wire fq_next = fl_push ? (fl_pop ? fq_v : fw_v) : (fl_pop ? 1'b0 : fq_v);

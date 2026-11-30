@@ -52,6 +52,8 @@ module ngage_mem #(
 	input  logic         dma_stb,
 	input  logic         dma_we,
 	input  logic [31:0]  dma_adr,
+	input  logic [1:0][31:0] dma_master_address,
+	input  logic         dma_audio_owner,
 	input  logic [31:0]  dma_dat_i,
 	input  logic [3:0]   dma_sel,
 	output logic         dma_ack,
@@ -178,16 +180,20 @@ module ngage_mem #(
 	logic        dev_cyc, dev_stb, dev_we, dev_ack, dev_err;
 	logic [31:0] dev_adr, dev_wdata;
 	logic [3:0]  dev_sel;
+	logic        mdi_owner;
+	wire [31:0]  mdi_address = {22'h030400, mdi_word, 2'b00};
+	wire [2:0]   device_select = {mdi_owner, !mdi_owner && dma_audio_owner,
+	                              !mdi_owner && !dma_audio_owner};
 
 	// The device grant may change while the CPU owns the outer arbiter.
 	// While a device owns the bus, wait for the same beat boundary as the CPU.
 	wb_arb2 device_arb (
-		.clk(clk), .reset(reset), .dbg_m1_owner(),
+		.clk(clk), .reset(reset), .dbg_m1_owner(mdi_owner),
 		.m0_cyc(dma_cyc), .m0_stb(dma_stb), .m0_we(dma_we),
 		.m0_adr(dma_adr), .m0_dat(dma_dat_i), .m0_sel(dma_sel),
 		.m0_cti(3'b111), .m0_bte(2'b00), .m0_ack(dma_ack), .m0_err(dma_err),
 		.m1_cyc(mdi_req), .m1_stb(mdi_req), .m1_we(mdi_we),
-		.m1_adr({22'h030400, mdi_word, 2'b00}), .m1_dat(mdi_wdata), .m1_sel(mdi_be), // 0x0C100000
+		.m1_adr(mdi_address), .m1_dat(mdi_wdata), .m1_sel(mdi_be), // 0x0C100000
 		.m1_ack(mdi_ack), .m1_err(mdi_err),
 		.s_cyc(dev_cyc), .s_stb(dev_stb), .s_we(dev_we),
 		.s_adr(dev_adr), .s_dat(dev_wdata), .s_sel(dev_sel), .s_cti(), .s_bte(),
@@ -219,7 +225,8 @@ module ngage_mem #(
 		.wb_no_late_error(wb_no_late_error),
 		.wb_victim_valid(wb_victim_valid && !dbg_dma_owner),
 		.wb_victim_data(wb_victim_data),
-        .decode_cpu_adr(wb_adr), .decode_dma_adr(dev_adr),
+        .decode_cpu_adr(wb_adr), .decode_device_adr({mdi_address, dma_master_address}),
+        .decode_device_select(device_select),
         .decode_dma_owner(dbg_dma_owner),
 		.fl0_req(fl0_req), .fl0_we(fl0_we), .fl0_addr(fl0_addr), .fl0_wdata(fl0_wdata), .fl0_rdata(fl0_rdata), .fl0_ack(fl0_ack),
 		.fl0_array(fl0_array), .fl0_lreq(fl0_lreq), .fl0_laddr(fl0_laddr), .fl0_ltaken(fl0_ltaken),

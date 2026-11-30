@@ -409,6 +409,7 @@ output logic [1:0] o_dbg_fetch
     // the next state of both; it starts W's short-hit terms without
     // w.memory's fanout. Equal to that term on every clock.
     (* dont_retime *) logic w_hit_candidate;
+    (* dont_retime *) logic w_load_return_eligible;
     wire w_locked=i_dc_lock_owner;
     // The query owner follows the exact W capture schedule. The cache
     // samples this owner against lock_nxt, including a simultaneous clear
@@ -534,6 +535,9 @@ output logic [1:0] o_dbg_fetch
     // Keep class roots visible to Quartus's fanout duplication. Identical
     // equations preserve retirement/reload timing; no delayed completion.
     (* keep, maxfan = 32 *) logic [2:0] complete_class;
+    // The cache samples the lock of the same W owner on this edge.
+    // The lock qualifies an already decoded completion source.
+    (* keep *) wire w_load_return_complete = w_load_return_eligible && !w_locked && !wb_flush;
     (* keep, maxfan = 32 *) wire done_forward=!w.valid||complete_class[2];
     wire quick_forward=memory_state==HOLD&&done_forward&&
         !(m.valid&&m.memory)&&!(skid.valid&&skid.memory);
@@ -543,16 +547,30 @@ output logic [1:0] o_dbg_fetch
             if(memory_state==ABORT)complete_class[consumer]=1;
             else if(w_exception)complete_class[consumer]=!i_dc_lock_any;
             else if(w_cp)complete_class[consumer]=cp_finished;
-            else if(memory_state==LOAD_RETURN)complete_class[consumer]=!w_locked&&!w_swp;
             else if(memory_state==RUN||memory_state==HOLD)
                 complete_class[consumer]=!w.memory||(request_done&&!retry&&(resp_err||w_mem_immediate||fast_pc_hit));
         end
+        complete_class[consumer] |= w_load_return_complete;
         // Restore Rn on an aborting block before the exception writes ABT LR.
         if(request_done&&resp_err&&w_blkwb)complete_class[consumer]=0;
     end
     logic [1:0][1:0][5:0] advance_tag;
     (* keep, maxfan = 32 *) wire forward_advance=(memory_state==RUN&&done_forward)||memory_state==RELOAD1||quick_forward;
-    assign advance_tag={m.dest,(memory_state==RELOAD1||memory_state==HOLD)?skid.dest:input_record.dest};
+    wire forward_skid = memory_state == RELOAD1 || memory_state == HOLD;
+    wire forward_drop_w = (memory_state == HOLD && done_forward && !quick_forward) ||
+                          (memory_state == ABORT && done_forward) ||
+                          (memory_state == LOAD_RETURN && !w_locked && w.kind != SWP && done_forward);
+    assign advance_tag={m.dest,forward_skid?skid.dest:input_record.dest};
+
+    // Decode can resolve data priority for both sets of producers before
+    // W completion. A load in the next M slot has a tag but no data yet.
+    wire [1:0] advance_m_data = forward_skid ?
+        {skid.writes[1], skid.writes[0] && !skid.load_writer} :
+        {input_record.writes[1], input_record.writes[0] && !input_record.load_writer};
+    wire [1:0][1:0][1:0] forward_data_write = {
+        mw_write[0], advance_m_data,
+        mw_write[1], m.writes[1], m.writes[0] && !m.load_writer
+    };
     always_comb begin
         forward_write={mw_write[1],mw_write[0]};
         forward_load={w.load_writer,m.load_writer};
@@ -566,8 +584,7 @@ output logic [1:0] o_dbg_fetch
             forward_load={m.load_writer,skid.load_writer};
             forward_write[1]=m.writes|{1'b0,m.load_writer};
         end
-        if((memory_state==HOLD&&done_forward&&!quick_forward)||(memory_state==ABORT&&done_forward)||
-            (memory_state==LOAD_RETURN&&!w_locked&&w.kind!=SWP&&done_forward))begin forward_write[1]=0;forward_load[1]=0;end
+        if(forward_drop_w)begin forward_write[1]=0;forward_load[1]=0;end
         next_load_tag=a_a_dest[0];
         next_load_valid={m.load_writer,a_a_load&&!a_a_can_finish};
         if(d_valid&&a_execute_ready)begin
@@ -838,7 +855,7 @@ output logic [1:0] o_dbg_fetch
     always_ff @(posedge i_clk)begin
         if(i_reset)begin
             m<='0;w<='0;skid<='0;memory_state<=RUN;saved_load<=0;swap_write<=0;w_cls<=0;
-            w_load_select<=1;w_waited<=0;w_hit_candidate<=0;
+            w_load_select<=1;w_waited<=0;w_hit_candidate<=0;w_load_return_eligible<=0;
             wb_flush<=0;wb_target<=RESET_VECTOR;wb_thumb<=0;predictor_clear<=0;
             wb_repair_pointer<=0;wb_repair_count<=0;wb_repair_action<=0;wb_repair_link<=0;
             cp_seen<=0;cp_finished<=0;cp_flags<=0;w_serial_continue<=0;
@@ -872,6 +889,8 @@ output logic [1:0] o_dbg_fetch
                 w_load_select<=64'd1<<m.dest[0];w_waited<=0;
             end
             m<=m_next;w<=w_next;skid<=skid_next;memory_state<=memory_state_next;w_cls<=w_cls_next;
+            w_load_return_eligible <= memory_state_next == LOAD_RETURN && w_next.valid &&
+                !w_cls_next.exc && !w_cls_next.cp && !w_cls_next.swp;
             if(memory_state==LOAD_RETURN&&!w_locked&&w.kind==SWP)swap_write<=1;
             if(defer_load)saved_load<=resp_dat;
             if(wb_flush)begin w_waited<=0;swap_write<=0;cp_seen<=0;cp_finished<=0;end
@@ -949,7 +968,8 @@ output logic [1:0] o_dbg_fetch
         .i_predicate_stable(predicate_stable),
         .i_predicate_flags(a_flags),
         .i_w_load_hit(w_load_hit),.o_self_dep(d_self_dep),.o_pending(d_pending),.o_writes(d_writes),.o_early(d_early),.i_forward_tag(mw_tag),.i_advance_tag(advance_tag),.i_forward_advance(forward_advance),
-        .i_forward_load(forward_load),.o_forward_grant(d_forward_grant),.i_forward_write(forward_write),.o_forward_match(d_forward_match),.i_clk(i_clk),
+        .i_forward_data_write(forward_data_write),.i_forward_drop_w(forward_drop_w),
+        .o_forward_grant(d_forward_grant),.i_forward_write(forward_write),.o_forward_match(d_forward_match),.i_clk(i_clk),
         .i_return_next_valid(return_next_valid),.i_return_next_tag(w.dest[0]),.o_return_match(d_return_match),
         .i_reset(i_reset),
         .i_flush(wb_flush||a_redirect),
@@ -1039,6 +1059,7 @@ output logic [1:0] o_dbg_fetch
         .i_pending(d_pending),.i_admit(backend_ready),.i_load_wait(d_load_wait||s_wait_older_writer),
         .i_load_wait_hit(s_wait_w_hit),.i_load_wait_nohit(s_wait_w_nohit),
         .i_load_owner({w.load_writer,m.load_writer}),.i_next_load_owner(forward_load),
+        .i_next_w_load_writer(w_next.load_writer),
         .i_load_hit(w_hit_candidate&&i_data_short_hit),.i_load_trust(i_data_short_trust),.i_self_dep(d_self_dep),
         .i_return_select(i_dc_reg_idx),.i_return_data(operand_return_data),
         .i_return_next_valid(return_next_valid),.i_return_next_tag(w.dest[0]),
