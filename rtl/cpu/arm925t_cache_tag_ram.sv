@@ -740,6 +740,11 @@ for (genvar w=0; w<WAYS; w++) begin : g_metadata
         if (TRACK_DIRTY) begin : g_dirty
         logic [LINES/16-1:0] dirty_initialized;
         logic dirty_initialized_q, dirty_update_q;
+        wire clear_dirty = tag_ram_clean || line_clear;
+        wire update_pending = pend_en && pend_sel[w] && !clear_dirty;
+        wire update_clear = clear_dirty && rd_way == WAY_W'(w);
+        wire pending_uninitialized = !dirty_initialized[pend_addr[SET_W-1:4]];
+        wire clear_uninitialized = !dirty_initialized[rd_flat_ff[SET_W-1:4]];
         always_ff @(posedge i_clk) begin
                 if (i_reset) dirty_initialized <= '0;
                 else if (dirty_write_en && dirty_write_way[w])
@@ -761,8 +766,11 @@ for (genvar w=0; w<WAYS; w++) begin : g_metadata
         end : g_dirty_lanes
         for (genvar b=0; b<16; b++) begin : g_bank
                 logic read_bit, collision, forward_bit;
-                wire write_bank = dirty_write_en && dirty_write_way[w] &&
-                    (!dirty_initialized[dirty_write_set[SET_W-1:4]] || dirty_write_set[3:0] == b[3:0]);
+                // Decode each candidate address before the write owner is known.
+                // The first write still initializes every lane in the group.
+                (* keep *) wire pending_lane = pending_uninitialized || pend_addr[3:0] == b[3:0];
+                (* keep *) wire clear_lane = clear_uninitialized || rd_flat_ff[3:0] == b[3:0];
+                wire write_bank = (update_pending && pending_lane) || (update_clear && clear_lane);
                 wire write_bit = dirty_write_set[3:0] == b[3:0] && dirty_write_data;
                 if (1) begin : g_packed
                         assign dirty_lane_we[b] = write_bank; assign dirty_lane_wd[b] = write_bit;
