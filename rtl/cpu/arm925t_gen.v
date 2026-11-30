@@ -1155,11 +1155,6 @@ module arm925t_cache_tag_ram (
 				reg [(LINES / 16) - 1:0] dirty_initialized;
 				reg dirty_initialized_q;
 				reg dirty_update_q;
-				wire clear_dirty = tag_ram_clean || line_clear;
-				wire update_pending = (pend_en && pend_sel[w]) && !clear_dirty;
-				wire update_clear = clear_dirty && (rd_way == sv2v_cast_4BDF2_signed(w));
-				wire pending_uninitialized = !dirty_initialized[pend_addr[SET_W - 1:4]];
-				wire clear_uninitialized = !dirty_initialized[rd_flat_ff[SET_W - 1:4]];
 				always @(posedge i_clk) begin
 					if (i_reset)
 						dirty_initialized <= 1'sb0;
@@ -1197,9 +1192,7 @@ module arm925t_cache_tag_ram (
 					wire read_bit;
 					reg collision;
 					reg forward_bit;
-					(* keep *) wire pending_lane = pending_uninitialized || (pend_addr[3:0] == b[3:0]);
-					(* keep *) wire clear_lane = clear_uninitialized || (rd_flat_ff[3:0] == b[3:0]);
-					wire write_bank = (update_pending && pending_lane) || (update_clear && clear_lane);
+					wire write_bank = (dirty_write_en && dirty_write_way[w]) && (!dirty_initialized[dirty_write_set[SET_W - 1:4]] || (dirty_write_set[3:0] == b[3:0]));
 					wire write_bit = (dirty_write_set[3:0] == b[3:0]) && dirty_write_data;
 					if (1) begin : g_packed
 						assign dirty_lane_we[b] = write_bank;
