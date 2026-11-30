@@ -95,6 +95,8 @@ module upp_periph #(
 	output logic        dma_stb,
 	output logic        dma_we,
 	output logic [31:0] dma_adr,
+	output logic [1:0][31:0] dma_master_address,
+	output logic        dma_audio_owner,
 	output logic [31:0] dma_dat_o,
 	output logic [3:0]  dma_sel,
 	input  logic        dma_ack,
@@ -420,6 +422,8 @@ module upp_periph #(
 	assign dma_stb   = own_au ? a_stb : d_stb;
 	assign dma_we    = own_au ? a_we  : d_we;
 	assign dma_adr   = own_au ? a_adr : d_adr;
+	assign dma_master_address = {a_adr, d_adr};
+	assign dma_audio_owner = own_au;
 	assign dma_dat_o = own_au ? a_dat : d_dat;
 	assign dma_sel   = own_au ? a_sel : d_sel;
 
