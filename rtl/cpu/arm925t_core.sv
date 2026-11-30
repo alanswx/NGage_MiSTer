@@ -244,7 +244,7 @@ output logic [1:0] o_dbg_fetch
     logic d_fault;
     logic d_force_align;
     logic d_reg_shift;
-    logic [18:0] d_shift_pre;
+    logic [19:0] d_shift_pre;
     logic [3:0] d_kind;
     logic [3:0] d_condition;
     logic [3:0][5:0] d_tag;

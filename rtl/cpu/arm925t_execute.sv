@@ -61,7 +61,7 @@ module arm925t_execute  (
     output logic o_ready_payload,   // o_ready without the flush and A's redirect (decode's payload enables)
     input logic [31:0] i_pc,i_instruction,i_pc_base,i_next_pc,
     input logic i_thumb,i_fault,i_force_align,i_reg_shift,i_first,i_last,
-    input logic [18:0] i_shift_pre,   // SHIFT_PRE: {type, amount, rotate amount, register};
+    input logic [19:0] i_shift_pre,   // {operand class, type, amount, rotate amount, register}
                                       // [18:16] operand 1 immediate / PC / PSR (OP1_PRE)
     input logic [3:0] i_kind,i_condition,
     input logic [1:0] i_writes,   // WRITES_PRE: decode's issued.writes
@@ -272,22 +272,23 @@ module arm925t_execute  (
     // W_ROTATE: route the load word directly to its rotator, before the
     // W load/ALU selection. W's ALU result joins the ordinary operand
     // mux; the registered load-owner bit selects the finished rotation.
-    logic [31:0] operand1_nw,shift_input_nw;
+    logic [31:0] shift_input_nw;
     wire [4:0] grant1=i_forward_grant[1];
-    // OP1_PRE: decode's registered class bits instead of S's compares.
+    // The registered classes are exclusive. The forwarding grants reach
+    // the same data-select level as the immediate, PC and PSR lanes.
+    wire [4:0] ordinary_grant = grant1 & {5{i_shift_pre[19]}};
     wire op1_imm=i_shift_pre[18];
     wire op1_pc=i_shift_pre[17];
     wire op1_psr=i_shift_pre[16];
-    wire w_take=i_load_owner[1]&&grant1[3]&&!op1_pc&&!op1_psr&&!op1_imm;
-    always_comb begin
-        operand1_nw=(i_mw_value[0][1]&{32{grant1[0]}})|(i_mw_value[0][0]&{32{grant1[1]}})|
-            (i_mw_value[1][1]&{32{grant1[2]}})|(i_w_alu_data&{32{grant1[3]&&!i_load_owner[1]}})|
-            ((holding?held[1]:i_value[1])&{32{grant1[4]}});
-        if(op1_pc)operand1_nw=i_reg_shift?i_pc_base+32'd4:i_pc_base;
-        if(op1_psr)operand1_nw={flags,i_cpsr[27:8],interrupt_mask,i_cpsr[5:0]};
-        shift_input_nw=operand1_nw;
-        if(op1_imm)shift_input_nw={24'd0,i_instruction[7:0]};
-    end
+    wire w_take = i_load_owner[1] && ordinary_grant[3];
+    assign shift_input_nw = (i_mw_value[0][1] & {32{ordinary_grant[0]}}) |
+        (i_mw_value[0][0] & {32{ordinary_grant[1]}}) |
+        (i_mw_value[1][1] & {32{ordinary_grant[2]}}) |
+        (i_w_alu_data & {32{ordinary_grant[3] && !i_load_owner[1]}}) |
+        ((holding ? held[1] : i_value[1]) & {32{ordinary_grant[4]}}) |
+        ((i_reg_shift ? i_pc_base + 32'd4 : i_pc_base) & {32{op1_pc}}) |
+        ({flags,i_cpsr[27:8],interrupt_mask,i_cpsr[5:0]} & {32{op1_psr}}) |
+        ({24'd0,i_instruction[7:0]} & {32{op1_imm}});
     logic [31:0] shifted_main,shifted_w;
     logic carry_main,preserve_main,rrx_main,carry_w,preserve_w,rrx_w;
     arm925t_rotate u_rotate(.i_value(shift_input_nw),.i_amount(shift_amount),.i_type(shift_type),.i_rot(shift_rot),
