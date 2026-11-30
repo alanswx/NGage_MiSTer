@@ -33,7 +33,7 @@ module execute_tb;
     // (arm925t_decode shift_controls, op1_class).
     wire i_load_trust=1'b1, i_self_dep=1'b0;
     wire o_ready_payload;
-    logic [18:0] i_shift_pre;
+    logic [19:0] i_shift_pre;
     // WRITES_PRE: decode's destination mask for this record (arm925t_decode
     // decoded.writes, with the block's register list in ins[15:0]).
     logic [1:0] i_writes;
@@ -58,12 +58,16 @@ module execute_tb;
     end
     always_comb begin
         logic [1:0] t; logic [7:0] n; logic g;
+        logic immediate, pc, psr;
         t=i_instruction[6:5]; n={3'd0,i_instruction[11:7]}; g=i_reg_shift;
         if((i_kind==4'd0||i_kind==4'd2)&&i_instruction[25])begin t=3; n={3'd0,i_instruction[11:8],1'b0}; g=1; end
         if(i_kind==4'd5&&i_instruction[27:26]==0)begin t=0; n=0; g=1; end
         if(i_kind!=4'd0&&i_kind!=4'd2&&i_kind!=4'd5)begin t=0; n=0; g=1; end
-        i_shift_pre={(i_kind==4'd0||i_kind==4'd2)&&i_instruction[25],i_tag[1]==6'd15,i_tag[1]==6'd17,
-                     t,n,(t==0?5'(-n[4:0]):n[4:0]),g};
+        immediate = (i_kind == 4'd0 || i_kind == 4'd2) && i_instruction[25];
+        pc = i_tag[1] == 6'd15;
+        psr = i_tag[1] == 6'd17;
+        i_shift_pre = {!(immediate || pc || psr), immediate, pc && !immediate, psr && !immediate,
+                       t, n, (t == 0 ? 5'(-n[4:0]) : n[4:0]), g};
     end
     logic [3:0] i_used;
     logic [3:0][31:0] i_value;
