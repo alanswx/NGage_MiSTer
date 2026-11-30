@@ -95,7 +95,7 @@ module arm925t_decode  (
     output logic [4:0] o_mode,
     output logic o_thumb, o_fault, o_force_align, o_reg_shift,
     output logic [3:0][1:0] o_tag_class,   // {tag is the PSR, tag is the PC} per source, beside issued
-    output logic [18:0] o_shift_pre,   // SHIFT_PRE: {type, amount, rotate amount, register};
+    output logic [19:0] o_shift_pre,   // {operand class, type, amount, rotate amount, register}
                                        // [18:16] operand 1 immediate / PC / PSR (OP1_PRE)
     output logic [3:0] o_kind, o_condition,
     output logic [3:0][5:0] o_tag,
@@ -682,15 +682,20 @@ module arm925t_decode  (
         if(r.kind!=K_DP&&r.kind!=K_MSR&&r.kind!=K_MEM)begin t=0; n=0; g=1; end
         return {t,n,(t==0?5'(-n[4:0]):n[4:0]),g};
     endfunction
-    // OP1_PRE: S's operand-1 class (an immediate, the PC, the PSR), from D2.
-    function automatic logic [2:0] op1_class(input decoded_t r);
-        return {(r.kind==K_DP||r.kind==K_MSR)&&r.p.ins[25],r.tag[1]==15,r.tag[1]==17};
+    // Resolve the immediate override at S capture so all four operand
+    // classes can enable their data in parallel before the shifter.
+    function automatic logic [3:0] op1_class(input decoded_t r);
+        logic immediate, pc, psr;
+        immediate = (r.kind == K_DP || r.kind == K_MSR) && r.p.ins[25];
+        pc = r.tag[1] == 15;
+        psr = r.tag[1] == 17;
+        return {!(immediate || pc || psr), immediate, pc && !immediate, psr && !immediate};
     endfunction
     /* verilator lint_on UNUSEDSIGNAL */
-    (* dont_retime *) logic [18:0] shift_pre_ff;
+    (* dont_retime *) logic [19:0] shift_pre_ff;
     (* dont_retime *) logic [3:0][1:0] tag_class_ff;
     assign o_tag_class=tag_class_ff;
-    assign o_shift_pre={shift_pre_ff[18:16],shift_pre_ff[15:0]};
+    assign o_shift_pre=shift_pre_ff;
     // WT_TAGS: the tag compares, from registers; the late enable joins after.
     logic [3:0] wt_hit_a, wt_hit_b;
     always_comb for(int n=0;n<4;n++)begin
