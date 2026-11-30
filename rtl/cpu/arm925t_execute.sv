@@ -44,7 +44,6 @@ module arm925t_execute  (
     output logic o_serial_continue,
     input logic [3:0] i_pending,
     input logic [1:0] i_load_owner,i_next_load_owner,
-    input logic i_next_w_load_writer,
     input logic i_load_hit,
     // i_load_trust: the cache accepts W's short hit now (not a departing
     // line, not the fill-end clock). i_self_dep: the S record writes a
@@ -316,16 +315,10 @@ module arm925t_execute  (
         else take_of[4]=1;                 // the record's own operand
     endfunction
     logic [3:0][31:0] late_own,late_value;
-    // Select W's word at the A operand edge, alongside the other grants.
-    // The cache address no longer waits for W's data/ALU mux ahead of A.
-    (* dont_retime *) logic [1:0] a_w_base_select;
-    wire [31:0] w_base = (i_w_load_data & {32{a_w_base_select[1]}}) |
-                         (i_w_alu_data  & {32{a_w_base_select[0]}});
     always_comb begin
         late_own={a.store_data,a.special,a.right,a.left};
         for(int src=0;src<4;src++)
-            late_value[src]=({32{a.take[src][4]}}&late_own[src])|
-                (src==0 ? w_base : ({32{a.take[src][0]}}&i_mw_value[1][0]))|
+            late_value[src]=({32{a.take[src][4]}}&late_own[src])|({32{a.take[src][0]}}&i_mw_value[1][0])|
                 ({32{a.take[src][1]}}&i_mw_value[1][1])|({32{a.take[src][2]}}&i_mw_value[0][0])|
                 ({32{a.take[src][3]}}&i_mw_value[0][1])|({32{a.take[src][5]}}&block_base);
     end
@@ -487,8 +480,6 @@ module arm925t_execute  (
     end
     // a.late's next value on a held edge and on acceptance.
     logic [3:0][1:0][1:0] late_hold,late_accept;
-    wire [5:0] held_base_grant = take_of(late_hold[0], a.kind==BLOCK && !a.first);
-    wire [5:0] accepted_base_grant = take_of(late_accept[0], i_kind==BLOCK && !i_first);
     always_comb for(int src=0;src<4;src++)for(int prod=0;prod<2;prod++)for(int lane=0;lane<2;lane++)begin
         late_hold[src][prod][lane]=a.late_used[src]&&(i_next_write_hold[prod][lane])&&
             a_candidate_match[i_next_advance][src][prod][lane];
@@ -511,7 +502,7 @@ module arm925t_execute  (
     // without the flush, and every reader of it is gated by a valid bit.
     always_ff @(posedge i_clk)begin
         if(i_reset)begin
-            a_valid<=0;holding<=0;prepared<=0;s_pending<=0;multiply_product_ready<=0;a_w_base_select<=0;
+            a_valid<=0;holding<=0;prepared<=0;s_pending<=0;multiply_product_ready<=0;
             o_redirect<=0;o_btb_pc<=0;o_btb_thumb<=0;
             o_btb_update<=0;o_btb_taken<=0;o_btb_hit<=0;o_btb_target<=0;o_btb_state<=0;o_btb_kind<=0;
             flags<=i_cpsr[31:28];interrupt_mask<=i_cpsr[7:6];o_serial_continue<=0;a<=a_t'(0);held<=0;held_amount<=0;held_rot<=0;block_base<=0;
@@ -541,7 +532,6 @@ module arm925t_execute  (
                 if(i_reg_shift)begin held_amount<=operand[2][7:0];held_rot<=shift_type==0?5'(-operand[2][4:0]):operand[2][4:0];end
             end
             if(a_valid)begin
-                a_w_base_select <= held_base_grant[0] ? {i_next_w_load_writer, !i_next_w_load_writer} : 2'b00;
                 a.left<=left_a;a.right<=right_a;a.store_data<=store_a;a.special<=special_a;
                 a.pending<=a_wait;
                 for(int src=0;src<4;src++)for(int port=0;port<2;port++)
@@ -554,8 +544,7 @@ module arm925t_execute  (
                     end
                 for(int src=0;src<4;src++)for(int prod=0;prod<2;prod++)for(int lane=0;lane<2;lane++)
                     a.late[src][prod][lane]<=late_hold[src][prod][lane];
-                a.take[0]<=held_base_grant;
-                for(int src=1;src<4;src++)a.take[src]<=take_of(late_hold[src],1'b0);
+                for(int src=0;src<4;src++)a.take[src]<=take_of(late_hold[src],src==0&&a.kind==BLOCK&&!a.first);
             end
             if(product_phase)begin
                 multiply_product_ready<=1;
@@ -578,7 +567,6 @@ module arm925t_execute  (
                     condition_pass&&a.kind==BX&&a.ins[3:0]==14?2'd2:2'd0;
             end
             if(accept)begin
-                a_w_base_select <= accepted_base_grant[0] ? {i_next_w_load_writer, !i_next_w_load_writer} : 2'b00;
                 a_valid<=1;holding<=0;prepared<=0;s_pending<=0;multiply_product_ready<=launch_smull;
                 a.pc<=i_pc;a.ins<=i_instruction;a.next_pc<=i_next_pc;a.target<=i_branch_target;
                 a.pred_target<=i_pred_target;a.cpsr_low<={i_cpsr[27:8],interrupt_mask,i_cpsr[5:0]};a.kind<=i_kind;a.condition<=i_condition;
@@ -598,7 +586,7 @@ module arm925t_execute  (
                     a.late_used[src]<=i_used[src]&&!i_early[src]&&!tag_pc[src]&&!tag_psr[src];
                     for(int prod=0;prod<2;prod++)for(int lane=0;lane<2;lane++)
                         a.late[src][prod][lane]<=late_accept[src][prod][lane];
-                    a.take[src]<=src==0 ? accepted_base_grant : take_of(late_accept[src],1'b0);
+                    a.take[src]<=take_of(late_accept[src],src==0&&i_kind==BLOCK&&!i_first);
                 end
                 if(i_kind==MEM)begin
                     a.op<=i_instruction[23]?4'd4:4'd2;a.rrx<=rrx;
