@@ -341,8 +341,6 @@ wire  [3:0] p_be;
 // the DMA controller's bus master
 wire        dma_cyc, dma_stb, dma_we, dma_ack, dma_err;
 wire [31:0] dma_adr, dma_dat_w, dma_dat_r;
-wire [1:0][31:0] dma_master_address;
-wire dma_audio_owner;
 wire  [3:0] dma_sel;
 
 wire        mdi_req, mdi_we, mdi_ack, mdi_err;
@@ -391,8 +389,6 @@ ngage_mem ngage_mem
 	.dma_stb(dma_stb),
 	.dma_we(dma_we),
 	.dma_adr(dma_adr),
-	.dma_master_address(dma_master_address),
-	.dma_audio_owner(dma_audio_owner),
 	.dma_dat_i(dma_dat_w),
 	.dma_sel(dma_sel),
 	.dma_ack(dma_ack),
@@ -583,8 +579,6 @@ upp_periph upp_periph
 	.dma_stb(dma_stb),
 	.dma_we(dma_we),
 	.dma_adr(dma_adr),
-	.dma_master_address(dma_master_address),
-	.dma_audio_owner(dma_audio_owner),
 	.dma_dat_o(dma_dat_w),
 	.dma_sel(dma_sel),
 	.dma_ack(dma_ack),
