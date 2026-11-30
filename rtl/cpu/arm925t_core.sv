@@ -1039,6 +1039,7 @@ output logic [1:0] o_dbg_fetch
         .i_pending(d_pending),.i_admit(backend_ready),.i_load_wait(d_load_wait||s_wait_older_writer),
         .i_load_wait_hit(s_wait_w_hit),.i_load_wait_nohit(s_wait_w_nohit),
         .i_load_owner({w.load_writer,m.load_writer}),.i_next_load_owner(forward_load),
+        .i_next_w_load_writer(w_next.load_writer),
         .i_load_hit(w_hit_candidate&&i_data_short_hit),.i_load_trust(i_data_short_trust),.i_self_dep(d_self_dep),
         .i_return_select(i_dc_reg_idx),.i_return_data(operand_return_data),
         .i_return_next_valid(return_next_valid),.i_return_next_tag(w.dest[0]),

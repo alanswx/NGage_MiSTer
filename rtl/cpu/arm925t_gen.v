@@ -2732,6 +2732,7 @@ module arm925t_core (
 		.i_load_wait_nohit(s_wait_w_nohit),
 		.i_load_owner({w[527], m[527]}),
 		.i_next_load_owner(forward_load),
+		.i_next_w_load_writer(w_next[527]),
 		.i_load_hit(w_hit_candidate && i_data_short_hit),
 		.i_load_trust(i_data_short_trust),
 		.i_self_dep(d_self_dep),
@@ -7182,6 +7183,7 @@ module arm925t_execute (
 	i_pending,
 	i_load_owner,
 	i_next_load_owner,
+	i_next_w_load_writer,
 	i_load_hit,
 	i_load_trust,
 	i_self_dep,
@@ -7314,6 +7316,7 @@ module arm925t_execute (
 	input wire [3:0] i_pending;
 	input wire [1:0] i_load_owner;
 	input wire [1:0] i_next_load_owner;
+	input wire i_next_w_load_writer;
 	input wire i_load_hit;
 	input wire i_load_trust;
 	input wire i_self_dep;
@@ -7676,6 +7679,8 @@ module arm925t_execute (
 	endfunction
 	reg [127:0] late_own;
 	reg [127:0] late_value;
+	(* dont_retime *) reg [1:0] a_w_base_select;
+	wire [31:0] w_base = (i_w_load_data & {32 {a_w_base_select[1]}}) | (i_w_alu_data & {32 {a_w_base_select[0]}});
 	always @(*) begin
 		if (_sv2v_0)
 			;
@@ -7683,7 +7688,7 @@ module arm925t_execute (
 		begin : sv2v_autoblock_6
 			reg signed [31:0] src;
 			for (src = 0; src < 4; src = src + 1)
-				late_value[src * 32+:32] = ((((({32 {a[0 + ((src * 6) + 4)]}} & late_own[src * 32+:32]) | ({32 {a[0 + (src * 6)]}} & i_mw_value[64+:32])) | ({32 {a[0 + ((src * 6) + 1)]}} & i_mw_value[96+:32])) | ({32 {a[0 + ((src * 6) + 2)]}} & i_mw_value[0+:32])) | ({32 {a[0 + ((src * 6) + 3)]}} & i_mw_value[32+:32])) | ({32 {a[0 + ((src * 6) + 5)]}} & block_base);
+				late_value[src * 32+:32] = ((((({32 {a[0 + ((src * 6) + 4)]}} & late_own[src * 32+:32]) | (src == 0 ? w_base : {32 {a[0 + (src * 6)]}} & i_mw_value[64+:32])) | ({32 {a[0 + ((src * 6) + 1)]}} & i_mw_value[96+:32])) | ({32 {a[0 + ((src * 6) + 2)]}} & i_mw_value[0+:32])) | ({32 {a[0 + ((src * 6) + 3)]}} & i_mw_value[32+:32])) | ({32 {a[0 + ((src * 6) + 5)]}} & block_base);
 		end
 	end
 	always @(*) begin
@@ -7912,6 +7917,8 @@ module arm925t_execute (
 	end
 	reg [15:0] late_hold;
 	reg [15:0] late_accept;
+	wire [5:0] held_base_grant = take_of(late_hold[0+:4], (a[263-:4] == BLOCK) && !a[253]);
+	wire [5:0] accepted_base_grant = take_of(late_accept[0+:4], (i_kind == BLOCK) && !i_first);
 	always @(*) begin : sv2v_autoblock_10
 		reg signed [31:0] src;
 		if (_sv2v_0)
@@ -7957,6 +7964,7 @@ module arm925t_execute (
 			prepared <= 0;
 			s_pending <= 0;
 			multiply_product_ready <= 0;
+			a_w_base_select <= 0;
 			o_redirect <= 0;
 			o_btb_pc <= 0;
 			o_btb_thumb <= 0;
@@ -8024,6 +8032,7 @@ module arm925t_execute (
 				end
 			end
 			if (a_valid) begin
+				a_w_base_select <= (held_base_grant[0] ? {i_next_w_load_writer, !i_next_w_load_writer} : 2'b00);
 				a[217-:32] <= left_a;
 				a[185-:32] <= right_a;
 				a[153-:32] <= store_a;
@@ -8059,10 +8068,11 @@ module arm925t_execute (
 								end
 						end
 				end
+				a[0+:6] <= held_base_grant;
 				begin : sv2v_autoblock_25
 					reg signed [31:0] src;
-					for (src = 0; src < 4; src = src + 1)
-						a[0 + (src * 6)+:6] <= take_of(late_hold[2 * (src * 2)+:4], ((src == 0) && (a[263-:4] == BLOCK)) && !a[253]);
+					for (src = 1; src < 4; src = src + 1)
+						a[0 + (src * 6)+:6] <= take_of(late_hold[2 * (src * 2)+:4], 1'b0);
 				end
 			end
 			if (product_phase)
@@ -8090,6 +8100,7 @@ module arm925t_execute (
 				o_redirect_action <= ((condition_pass && (a[263-:4] == BR)) && a[412] ? 2'd1 : ((condition_pass && (a[263-:4] == BX)) && (a[391:388] == 14) ? 2'd2 : 2'd0));
 			end
 			if (accept) begin
+				a_w_base_select <= (accepted_base_grant[0] ? {i_next_w_load_writer, !i_next_w_load_writer} : 2'b00);
 				a_valid <= 1;
 				holding <= 0;
 				prepared <= 0;
@@ -8152,7 +8163,7 @@ module arm925t_execute (
 											a[65 + ((((src * 2) + prod) * 2) + lane)] <= late_accept[(((src * 2) + prod) * 2) + lane];
 									end
 							end
-							a[0 + (src * 6)+:6] <= take_of(late_accept[2 * (src * 2)+:4], ((src == 0) && (i_kind == BLOCK)) && !i_first);
+							a[0 + (src * 6)+:6] <= (src == 0 ? accepted_base_grant : take_of(late_accept[2 * (src * 2)+:4], 1'b0));
 						end
 				end
 				if (i_kind == MEM) begin
