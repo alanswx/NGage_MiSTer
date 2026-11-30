@@ -49,7 +49,7 @@ module arm925t_front_decode #(
     output logic [4:0] o_mode,
     output logic o_thumb, o_fault, o_force_align, o_reg_shift,
     output logic [3:0][1:0] o_tag_class,
-    output logic [18:0] o_shift_pre,
+    output logic [19:0] o_shift_pre,
     output logic [3:0] o_kind, o_condition,
     output logic [3:0][5:0] o_tag,
     output logic [3:0] o_used,
