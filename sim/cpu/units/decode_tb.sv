@@ -31,7 +31,7 @@ module decode_tb;
         i_wr_pair=|i_wr_addr_b;
     end
     wire o_self_dep;
-    wire [18:0] o_shift_pre;
+    wire [19:0] o_shift_pre;
     wire [3:0][1:0] o_tag_class;
     // The core's register file (arm925t_register_file) as this bench's model:
     // A and B written under i_wen, C always, C > B > A on the same edge,

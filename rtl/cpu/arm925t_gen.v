@@ -1775,7 +1775,7 @@ module arm925t_core (
 	wire d_fault;
 	wire d_force_align;
 	wire d_reg_shift;
-	wire [18:0] d_shift_pre;
+	wire [19:0] d_shift_pre;
 	wire [3:0] d_kind;
 	wire [3:0] d_condition;
 	wire [23:0] d_tag;
@@ -6181,7 +6181,7 @@ module arm925t_decode (
 	output wire o_force_align;
 	output wire o_reg_shift;
 	output wire [7:0] o_tag_class;
-	output wire [18:0] o_shift_pre;
+	output wire [19:0] o_shift_pre;
 	output wire [3:0] o_kind;
 	output wire [3:0] o_condition;
 	output wire [23:0] o_tag;
@@ -6938,14 +6938,22 @@ module arm925t_decode (
 			shift_controls = {t, n, (t == 0 ? -n[4:0] : n[4:0]), g};
 		end
 	endfunction
-	function automatic [2:0] op1_class;
+	function automatic [3:0] op1_class;
 		input reg [372:0] r;
-		op1_class = {((r[131-:4] == K_DP) || (r[131-:4] == K_MSR)) && r[334], r[106+:6] == 15, r[106+:6] == 17};
+		reg immediate;
+		reg pc;
+		reg psr;
+		begin
+			immediate = ((r[131-:4] == K_DP) || (r[131-:4] == K_MSR)) && r[334];
+			pc = r[106+:6] == 15;
+			psr = r[106+:6] == 17;
+			op1_class = {!((immediate || pc) || psr), immediate, pc && !immediate, psr && !immediate};
+		end
 	endfunction
-	(* dont_retime *) reg [18:0] shift_pre_ff;
+	(* dont_retime *) reg [19:0] shift_pre_ff;
 	(* dont_retime *) reg [7:0] tag_class_ff;
 	assign o_tag_class = tag_class_ff;
-	assign o_shift_pre = {shift_pre_ff[18:16], shift_pre_ff[15:0]};
+	assign o_shift_pre = shift_pre_ff;
 	reg [3:0] wt_hit_a;
 	reg [3:0] wt_hit_b;
 	always @(*) begin : sv2v_autoblock_24
@@ -7355,7 +7363,7 @@ module arm925t_execute (
 	input wire i_reg_shift;
 	input wire i_first;
 	input wire i_last;
-	input wire [18:0] i_shift_pre;
+	input wire [19:0] i_shift_pre;
 	input wire [3:0] i_kind;
 	input wire [3:0] i_condition;
 	input wire [1:0] i_writes;
@@ -7618,25 +7626,14 @@ module arm925t_execute (
 			shift_rot = (shift_type == 0 ? -fast_rs[4:0] : fast_rs[4:0]);
 		end
 	end
-	reg [31:0] operand1_nw;
-	reg [31:0] shift_input_nw;
+	wire [31:0] shift_input_nw;
 	wire [4:0] grant1 = i_forward_grant[5+:5];
+	wire [4:0] ordinary_grant = grant1 & {5 {i_shift_pre[19]}};
 	wire op1_imm = i_shift_pre[18];
 	wire op1_pc = i_shift_pre[17];
 	wire op1_psr = i_shift_pre[16];
-	wire w_take = (((i_load_owner[1] && grant1[3]) && !op1_pc) && !op1_psr) && !op1_imm;
-	always @(*) begin
-		if (_sv2v_0)
-			;
-		operand1_nw = ((((i_mw_value[32+:32] & {32 {grant1[0]}}) | (i_mw_value[0+:32] & {32 {grant1[1]}})) | (i_mw_value[96+:32] & {32 {grant1[2]}})) | (i_w_alu_data & {32 {grant1[3] && !i_load_owner[1]}})) | ((holding ? held[32+:32] : i_value[32+:32]) & {32 {grant1[4]}});
-		if (op1_pc)
-			operand1_nw = (i_reg_shift ? i_pc_base + 32'd4 : i_pc_base);
-		if (op1_psr)
-			operand1_nw = {flags, i_cpsr[27:8], interrupt_mask, i_cpsr[5:0]};
-		shift_input_nw = operand1_nw;
-		if (op1_imm)
-			shift_input_nw = {24'd0, i_instruction[7:0]};
-	end
+	wire w_take = i_load_owner[1] && ordinary_grant[3];
+	assign shift_input_nw = (((((((i_mw_value[32+:32] & {32 {ordinary_grant[0]}}) | (i_mw_value[0+:32] & {32 {ordinary_grant[1]}})) | (i_mw_value[96+:32] & {32 {ordinary_grant[2]}})) | (i_w_alu_data & {32 {ordinary_grant[3] && !i_load_owner[1]}})) | ((holding ? held[32+:32] : i_value[32+:32]) & {32 {ordinary_grant[4]}})) | ((i_reg_shift ? i_pc_base + 32'd4 : i_pc_base) & {32 {op1_pc}})) | ({flags, i_cpsr[27:8], interrupt_mask, i_cpsr[5:0]} & {32 {op1_psr}})) | ({24'd0, i_instruction[7:0]} & {32 {op1_imm}});
 	wire [31:0] shifted_main;
 	wire [31:0] shifted_w;
 	wire carry_main;
@@ -8759,7 +8756,7 @@ module arm925t_front_decode (
 	output wire o_force_align;
 	output wire o_reg_shift;
 	output wire [7:0] o_tag_class;
-	output wire [18:0] o_shift_pre;
+	output wire [19:0] o_shift_pre;
 	output wire [3:0] o_kind;
 	output wire [3:0] o_condition;
 	output wire [23:0] o_tag;
