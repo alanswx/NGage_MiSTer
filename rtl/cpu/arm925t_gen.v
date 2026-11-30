@@ -12370,6 +12370,9 @@ module arm925t_tlb_fsm (
 	i_access,
 	i_inv,
 	i_walk,
+	i_section_victim_hit,
+	i_section_victim_desc,
+	o_start_walk,
 	i_fsr,
 	i_far,
 	i_cacheable,
@@ -12418,6 +12421,9 @@ module arm925t_tlb_fsm (
 	input wire i_access;
 	input wire i_inv;
 	input wire i_walk;
+	input wire i_section_victim_hit;
+	input wire [31:0] i_section_victim_desc;
+	output wire o_start_walk;
 	input wire [7:0] i_fsr;
 	input wire [31:0] i_far;
 	input wire i_cacheable;
@@ -12682,6 +12688,8 @@ module arm925t_tlb_fsm (
 	assign o_phy_addr = i_phy_addr;
 	assign o_cacheable = i_cacheable;
 	assign walk = ((state_ff[IDLE] & i_mmu_en) & i_idle) & i_walk;
+	assign o_start_walk = walk;
+	wire restore_section = walk && i_section_victim_hit;
 	assign examine_fsr = (((state_ff[IDLE] || state_ff[TRANSLATION_FAULT]) & i_mmu_en) & i_idle) & ~i_walk;
 	assign o_busy = walk | (~state_ff[IDLE] && (!state_ff[TRANSLATION_FAULT] || i_walk));
 	assign fault_match = (walk_fault_fsr[3:0] == FSR_SECTION_TRANSLATION_FAULT ? i_far[31:20] == address[31:20] : i_far[31:10] == address[31:10]);
@@ -12690,7 +12698,7 @@ module arm925t_tlb_fsm (
 	assign o_fsr = (walk_fault ? walk_fault_fsr : (o_fault ? i_fsr : 'd0));
 	assign o_far = (o_fault ? i_far : 'd0);
 	assign dac_nxt = (state_ff[FETCH_L1_DESC] ? (dff[1:0] == PAGE_ID ? dff[8:5] : (dff[1:0] == FINE_ID ? dff[8:5] : dac_ff)) : dac_ff);
-	assign dnxt = (state_ff[FETCH_L2_DESC_0] | state_ff[FETCH_L1_DESC_0] ? (i_wb_ack | i_wb_err ? {i_wb_dat[31:2], (i_wb_err ? 2'd0 : i_wb_dat[1:0])} : dff) : dff);
+	assign dnxt = (restore_section ? i_section_victim_desc : (state_ff[FETCH_L2_DESC_0] | state_ff[FETCH_L1_DESC_0] ? (i_wb_ack | i_wb_err ? {i_wb_dat[31:2], (i_wb_err ? 2'd0 : i_wb_dat[1:0])} : dff) : dff));
 	assign o_setlb_wen = state_ff[FETCH_L1_DESC] && (dff[1:0] == SECTION_ID);
 	assign o_sptlb_wen = state_ff[FETCH_L2_DESC] && (dff[1:0] == SPAGE_ID);
 	assign o_lptlb_wen = state_ff[FETCH_L2_DESC] && (dff[1:0] == LPAGE_ID);
@@ -12723,7 +12731,9 @@ module arm925t_tlb_fsm (
 				wb_stb_nxt = 0;
 				wb_cyc_nxt = 0;
 				wb_sel_nxt = 0;
-				state_nxt = ((i_mmu_en && i_idle) && i_walk ? 2 : state_ff);
+				state_nxt = state_ff;
+				if (walk)
+					state_nxt = (i_section_victim_hit ? 4 : 2);
 			end
 			state_ff[PRE_FETCH_L1_DESC_0]: begin
 				wb_stb_nxt = 1'd1;
@@ -13109,6 +13119,9 @@ module arm925t_tlb (
 	wire fptlb_wen;
 	wire walk;
 	wire [31:0] walk_va;
+	wire start_walk;
+	wire section_victim_hit;
+	wire [31:0] section_victim_desc;
 	wire fsm_busy;
 	reg check_stale;
 	wire [7:0] fsr;
@@ -13220,6 +13233,51 @@ module arm925t_tlb (
 		.o_rdata_pre(setlb_rdata_pre),
 		.o_rdav_pre(setlb_ren_pre)
 	);
+	generate
+		if (CHECK_WALK) begin : g_section_victim
+			reg [$clog2(SECTION_TLB_ENTRIES) - 1:0] read_index;
+			reg [$clog2(SECTION_TLB_ENTRIES) - 1:0] checked_index;
+			reg [(44 - $clog2(SECTION_TLB_ENTRIES)) - 1:0] checked_entry;
+			reg checked_valid;
+			reg evicted_valid;
+			reg victim_valid;
+			reg [11:0] evicted_section;
+			reg [11:0] victim_section;
+			reg [31:0] evicted_desc;
+			reg [31:0] victim_desc;
+			always @(posedge i_clk) begin
+				read_index <= i_address_nxt[(20 + $clog2(SECTION_TLB_ENTRIES)) - 1:20];
+				if (!i_hold) begin
+					checked_index <= read_index;
+					checked_entry <= setlb_rdata_pre;
+					checked_valid <= setlb_ren_pre;
+				end
+				if ((i_reset || i_inv) || !i_mmu_en) begin
+					checked_valid <= 1'b0;
+					evicted_valid <= 1'b0;
+					victim_valid <= 1'b0;
+				end
+				else begin
+					if (start_walk) begin
+						evicted_section <= {checked_entry[(44 - $clog2(SECTION_TLB_ENTRIES)) - 1:32], checked_index};
+						evicted_desc <= checked_entry[31:0];
+						evicted_valid <= (checked_valid && (checked_index == walk_va[(20 + $clog2(SECTION_TLB_ENTRIES)) - 1:20])) && (checked_entry[(44 - $clog2(SECTION_TLB_ENTRIES)) - 1:32] != walk_va[31:20 + $clog2(SECTION_TLB_ENTRIES)]);
+					end
+					if (setlb_wen) begin
+						victim_section <= evicted_section;
+						victim_desc <= evicted_desc;
+						victim_valid <= evicted_valid;
+					end
+				end
+			end
+			assign section_victim_hit = (victim_valid && !i_inv) && (victim_section == walk_va[31:20]);
+			assign section_victim_desc = victim_desc;
+		end
+		else begin : g_no_section_victim
+			assign section_victim_hit = 1'b0;
+			assign section_victim_desc = 32'd0;
+		end
+	endgenerate
 	arm925t_tlb_buffer #(
 		.WIDTH(48 - $clog2(LPAGE_TLB_ENTRIES)),
 		.DEPTH(LPAGE_TLB_ENTRIES),
@@ -13379,6 +13437,9 @@ module arm925t_tlb (
 		.i_baddr(i_baddr),
 		.i_address((CHECK_WALK ? walk_va : i_address)),
 		.i_walk(walk && !check_stale),
+		.i_section_victim_hit(section_victim_hit),
+		.i_section_victim_desc(section_victim_desc),
+		.o_start_walk(start_walk),
 		.i_fsr(fsr),
 		.i_far(far),
 		.i_cacheable(cacheable),
