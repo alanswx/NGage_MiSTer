@@ -238,9 +238,9 @@ module upp_bus #(
 	tgt_t      tgt;
     (* keep *) wire [3:0] cpu_target = decode(decode_cpu_adr);
     (* keep *) wire [2:0][3:0] device_target;
-    for (genvar device = 0; device < 3; device++) begin : g_device_target
-        assign device_target[device] = decode(decode_device_adr[device]);
-    end
+    assign device_target[0] = decode(decode_device_adr[0]);
+    assign device_target[1] = decode(decode_device_adr[1]);
+    assign device_target[2] = decode(decode_device_adr[2]);
     wire [3:0] dma_target = (device_target[0] & {4{decode_device_select[0]}}) |
                             (device_target[1] & {4{decode_device_select[1]}}) |
                             (device_target[2] & {4{decode_device_select[2]}});
@@ -414,9 +414,9 @@ module upp_bus #(
 	// is popped in a clock with ack low.)
 	wire [31:0] flash_head_address = ack_q ? fw_prev : fw_adr;
 	(* keep *) wire [2:0] device_flash_head_match;
-	for (genvar device = 0; device < 3; device++) begin : g_device_flash_head
-		assign device_flash_head_match[device] = flash_head_address == decode_device_adr[device];
-	end
+	assign device_flash_head_match[0] = flash_head_address == decode_device_adr[0];
+	assign device_flash_head_match[1] = flash_head_address == decode_device_adr[1];
+	assign device_flash_head_match[2] = flash_head_address == decode_device_adr[2];
 	wire flash_head_match = decode_dma_owner ? |(device_flash_head_match & decode_device_select) :
 	                        flash_head_address == decode_cpu_adr;
 	// synthesis translate_off
