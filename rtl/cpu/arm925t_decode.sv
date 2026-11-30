@@ -78,7 +78,8 @@ module arm925t_decode  (
     input logic [1:0][1:0][5:0] i_forward_tag, i_advance_tag,
     input logic i_forward_advance,
     input logic [1:0][1:0] i_forward_write,
-    input logic [1:0] i_forward_load,
+    input logic [1:0][1:0][1:0] i_forward_data_write,
+    input logic i_forward_drop_w,
     (* dont_retime *) output logic [3:0][4:0] o_forward_grant,
     (* dont_retime *) output logic [3:0][1:0][1:0] o_forward_match,
     output logic [3:0] o_early,
@@ -520,34 +521,40 @@ module arm925t_decode  (
             else o_forward_match[src][prod][lane]<=issued.used[src]&&
                 i_forward_write[prod][lane]&&held_candidate_match[i_forward_advance][src][prod][lane];
     end
-    // Data grants are distinct from full age/pending matches. Resolve
-    // M's unavailable load and the lane priority before the D2/S edge.
-    // W's permission-qualified hit arrives on that SAME edge; the grant
-    // is the one that holds if W's load hits (a source whose producer's
-    // load has no accepted hit waits in S and never consumes the word).
-    logic [3:0][4:0] grant_next;
+    // Resolve the priority with both sets of producers in parallel. W
+    // completion selects the finished grant at the existing D2/S edge.
+    // The data masks omit M loads while the dependency matches retain them.
+    (* keep *) logic [1:0][3:0][4:0] prepared_grant;
     always_comb begin
-        logic [1:0][1:0] data_match;
-        logic seen;
-        grant_next='0;
-        for(int src=0;src<4;src++)begin
-            for(int prod=0;prod<2;prod++)for(int lane=0;lane<2;lane++)
-                data_match[prod][lane]=i_forward_write[prod][lane]&&
-                    ((!out_valid||i_ready)?d2.used[src]&&d2_candidate_match[i_forward_advance][src][prod][lane]:
-                                          issued.used[src]&&held_candidate_match[i_forward_advance][src][prod][lane])&&
-                    !(lane==0&&i_forward_load[prod]&&prod==0);
-            seen=0;
-            for(int rank=0;rank<4;rank++)begin
-                grant_next[src][rank]=data_match[rank/2][1-rank%2]&&!seen;
-                seen|=data_match[rank/2][1-rank%2];
+        logic eligible, seen;
+        for (int next_set = 0; next_set < 2; next_set++) begin
+            for (int src = 0; src < 4; src++) begin
+                seen = 0;
+                for (int rank = 0; rank < 4; rank++) begin
+                    eligible = i_forward_data_write[next_set][rank/2][1-rank%2] &&
+                        ((!out_valid || i_ready) ?
+                            d2.used[src] && d2_candidate_match[next_set][src][rank/2][1-rank%2] :
+                            issued.used[src] && held_candidate_match[next_set][src][rank/2][1-rank%2]);
+                    prepared_grant[next_set][src][rank] = eligible && !seen;
+                    seen |= eligible;
+                end
+                prepared_grant[next_set][src][4] = !seen;
             end
-            grant_next[src][4]=!seen;
         end
     end
+    wire keep_current = !i_forward_advance;
+    wire keep_w = keep_current && !i_forward_drop_w;
+    wire remove_w = keep_current && i_forward_drop_w;
     always_ff @(posedge i_clk) begin
-        if(i_reset||i_flush)for(int src=0;src<4;src++)
-            o_forward_grant[src]<=5'b10000;
-        else o_forward_grant<=grant_next;
+        for (int src = 0; src < 4; src++) begin
+            // If only W leaves, keep M's priority and use the RF when
+            // neither M lane supplies the source.
+            if (i_reset || i_flush) o_forward_grant[src] <= 5'b10000;
+            else o_forward_grant[src] <=
+                (prepared_grant[1][src] & {5{i_forward_advance}}) |
+                (prepared_grant[0][src] & {{3{keep_w}}, {2{keep_current}}}) |
+                {remove_w && !(|prepared_grant[0][src][1:0]), 4'b0000};
+        end
     end
     // Retain the latency separation when a backend hold compresses the
     // relative positions of load and consumer. All comparisons terminate

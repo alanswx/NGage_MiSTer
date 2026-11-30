@@ -552,7 +552,21 @@ output logic [1:0] o_dbg_fetch
     end
     logic [1:0][1:0][5:0] advance_tag;
     (* keep, maxfan = 32 *) wire forward_advance=(memory_state==RUN&&done_forward)||memory_state==RELOAD1||quick_forward;
-    assign advance_tag={m.dest,(memory_state==RELOAD1||memory_state==HOLD)?skid.dest:input_record.dest};
+    wire forward_skid = memory_state == RELOAD1 || memory_state == HOLD;
+    wire forward_drop_w = (memory_state == HOLD && done_forward && !quick_forward) ||
+                          (memory_state == ABORT && done_forward) ||
+                          (memory_state == LOAD_RETURN && !w_locked && w.kind != SWP && done_forward);
+    assign advance_tag={m.dest,forward_skid?skid.dest:input_record.dest};
+
+    // Decode can resolve data priority for both sets of producers before
+    // W completion. A load in the next M slot has a tag but no data yet.
+    wire [1:0] advance_m_data = forward_skid ?
+        {skid.writes[1], skid.writes[0] && !skid.load_writer} :
+        {input_record.writes[1], input_record.writes[0] && !input_record.load_writer};
+    wire [1:0][1:0][1:0] forward_data_write = {
+        mw_write[0], advance_m_data,
+        mw_write[1], m.writes[1], m.writes[0] && !m.load_writer
+    };
     always_comb begin
         forward_write={mw_write[1],mw_write[0]};
         forward_load={w.load_writer,m.load_writer};
@@ -566,8 +580,7 @@ output logic [1:0] o_dbg_fetch
             forward_load={m.load_writer,skid.load_writer};
             forward_write[1]=m.writes|{1'b0,m.load_writer};
         end
-        if((memory_state==HOLD&&done_forward&&!quick_forward)||(memory_state==ABORT&&done_forward)||
-            (memory_state==LOAD_RETURN&&!w_locked&&w.kind!=SWP&&done_forward))begin forward_write[1]=0;forward_load[1]=0;end
+        if(forward_drop_w)begin forward_write[1]=0;forward_load[1]=0;end
         next_load_tag=a_a_dest[0];
         next_load_valid={m.load_writer,a_a_load&&!a_a_can_finish};
         if(d_valid&&a_execute_ready)begin
@@ -949,7 +962,8 @@ output logic [1:0] o_dbg_fetch
         .i_predicate_stable(predicate_stable),
         .i_predicate_flags(a_flags),
         .i_w_load_hit(w_load_hit),.o_self_dep(d_self_dep),.o_pending(d_pending),.o_writes(d_writes),.o_early(d_early),.i_forward_tag(mw_tag),.i_advance_tag(advance_tag),.i_forward_advance(forward_advance),
-        .i_forward_load(forward_load),.o_forward_grant(d_forward_grant),.i_forward_write(forward_write),.o_forward_match(d_forward_match),.i_clk(i_clk),
+        .i_forward_data_write(forward_data_write),.i_forward_drop_w(forward_drop_w),
+        .o_forward_grant(d_forward_grant),.i_forward_write(forward_write),.o_forward_match(d_forward_match),.i_clk(i_clk),
         .i_return_next_valid(return_next_valid),.i_return_next_tag(w.dest[0]),.o_return_match(d_return_match),
         .i_reset(i_reset),
         .i_flush(wb_flush||a_redirect),
