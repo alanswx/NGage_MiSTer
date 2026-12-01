@@ -11818,3 +11818,66 @@ bench and the model say the stream starts.
 
 **Open.** Seed 90 is the candidate to replace NGage_20261128.rbf once
 someone has listened to it.
+
+## 2026-11-30: a measuring program for the real phone; the .blz packages unpack; the model saves its card
+
+A real N-Gage QD is at hand. What it can settle for the core is mostly
+speed (cache and TLB geometry, cycle costs, what a miss costs from SDRAM
+and from flash), and SPMark04's nine figures do not separate those. So:
+
+**QDProbe** (`tools/phoneprobe`, `build.sh`, output
+`build/phoneprobe/QDProbe.app`, 20 KB). An application for the phone's
+menu that runs about three hundred timed loops and writes
+`System/Apps/QDProbe/result.txt` on the card; the same file runs on the
+core, and `report.py` puts one or two results side by side in processor
+clocks (the clock comes from the file's own add loops).
+- Built without the Symbian SDK: arm-none-eabi-gcc, the system's
+  functions called by ordinal (`entry.S`; the ordinals from the SDK's
+  import libraries, `implib.py`), and `mke32.py` writes the program file
+  from the ELF in the layout of the game cards' own programs
+  (`e32info.py` prints one). A DLL of Symbian OS 6.1 can have no writable
+  static data: the link fails if any appears.
+- AppRun.exe loads an application DLL and calls its first export on a new
+  process's main thread; the probe does its work there and ends the
+  process. No AIF is needed: the menu lists "QDProbe" with the default
+  icon. `User::InfoPrint` shows only a small box on this phone, so the
+  screen stays white with a status bar for the eight and a half minutes
+  a run takes. `User::FastCounter` returns 0: the 64 Hz tick is the only
+  clock, and every loop is sized to run for one to two seconds.
+- The processor loops run twice, minutes apart, and the report keeps the
+  faster reading: in the first seconds after the start other threads
+  added up to 4 %.
+- In the reference model (stock 4.10) every figure is the loop's
+  instruction count, as the model charges 16 ns an instruction: 2.00 for
+  subs and bne, 6.00 and 10.00 with four and eight adds, 62.7 MHz for the
+  model's 62.5. The result is kept as
+  `tools/phoneprobe/results/model-rh29-4.10.txt` (also the word sums of
+  each megabyte of the 4.10 ROM, to tell a phone's firmware by).
+  Not yet run on the phone or on the core.
+
+**The model saves its card.** `ngage_mmc.c` kept the phone's writes in
+memory only. `NGAGE_MMC_SAVE=FILE` (machine property `mmc-save`) writes
+the card to FILE at exit when the phone wrote to it; the image given as
+`NGAGE_MMC` is never changed.
+
+**.blz packages** (`tools/unblz.py`). The six games the collection holds
+only as packages for BLZinstapp (MLB Slam!, MotoGP, Pandemonium, Puyo
+Pop, Puzzle Bobble VS, Tomb Raider) unpack now. From the installer's
+code: a 28-byte header "NGPK" (version 0x100, packed and unpacked sizes
+of the files and of the directory), the files as one zlib stream cut into
+0xA000-byte pieces that are stored last piece first (the installer reads
+the piece at the file's end and shortens the file by it, so that
+unpacking on the card needs little room), and at the end a zlib-packed
+directory of length-prefixed names with sizes. Each of the six starts in
+the model from a card of its own with nothing in the card's root.
+Retail copies of the same games do not share a card: each wants its own
+`game.id` (name and version as text) and `nokia.dat` (20 bytes) in the
+root; MLB Slam! says "Please insert the MLB Slam MMC" without them.
+
+**Warhammer 40,000** starts in the model on the stock firmware (logos,
+rating, title "press key 5 to start"). The blank screen of 2026-11-20 was
+the model of the stand-in's time.
+
+**Sound.** `fix/dsp-first-buffer` is merged (the commit before this
+entry's): Tony Hawk's first sound buffer is taken. Nobody has heard it on
+a board yet, and no release is cut from it.

@@ -32,6 +32,7 @@ machine+=",kern-log=$out/kern.log,mmc-log=$out/mmc.log"
 [[ -n "${NGAGE_TRACE:-}" ]] && machine+=",trace=$NGAGE_TRACE"
 [[ -n "${NGAGE_KEYS:-}" ]] && machine+=",keys=$NGAGE_KEYS"
 [[ -n "${NGAGE_MMC:-}" ]] && machine+=",mmc=$NGAGE_MMC"
+[[ -n "${NGAGE_MMC_SAVE:-}" ]] && machine+=",mmc-save=$NGAGE_MMC_SAVE"
 machine+=",lcd-log=$out/lcd.log,shot-dir=$out,screenshot=${NGAGE_SHOT:-0}"
 # Guest-time stamps: kern.log one line per kernel message, cbus.log lines,
 # each led by the guest time in seconds. NGAGE_LOGTIME=off gives the bare

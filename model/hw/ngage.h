@@ -113,7 +113,7 @@ void ngage_keypad_create(MemoryRegion *sysmem, const char *script, FILE *log);
 void ngage_dma_create(MemoryRegion *sysmem, FILE *log);
 
 /* MMC host and card (ngage_mmc.c). image may be NULL (empty slot). */
-void ngage_mmc_create(MemoryRegion *sysmem, const char *image, FILE *log);
+void ngage_mmc_create(MemoryRegion *sysmem, const char *image, const char *save, FILE *log);
 
 /* CTSI's cellular side: calibration and deadline counters, software and MDI
  * interrupts (ngage_ctsi.c). The slow counter steps every NGAGE_NOS_TICK_NS. */

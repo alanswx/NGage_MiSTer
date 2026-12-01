@@ -20,6 +20,8 @@
 #                 top of CS0. With the two defaults the first run is a phone's
 #                 first start: the firmware formats C: and asks for the time
 #   NGAGE_MMC     game-card image (raw); CID/CSD from <image>.cid / <image>.csd
+#   NGAGE_MMC_SAVE file for the card as the phone leaves it (written at exit when
+#                 the phone wrote to the card; the image itself is never changed)
 #   NGAGE_TRACE   lo-hi[:lo-hi] physical ranges whose every access goes to regs.log
 #   NGAGE_SHOT    LCD screenshot period in guest seconds (default 0 = only on exit)
 #   NGAGE_LOGTIME on (default): kern.log has a line per kernel message and

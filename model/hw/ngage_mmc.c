@@ -53,6 +53,8 @@
 #include "qemu/osdep.h"
 #include "qemu/log.h"
 #include "qemu/error-report.h"
+#include "qemu/notify.h"
+#include "system/system.h"
 #include "hw/arm/ngage.h"
 
 #define MMC_BASE        0x0C120600
@@ -87,6 +89,10 @@ typedef struct NGageMmc {
     int state;
     uint32_t blocklen;
     bool read_only;
+    /* the card as the phone left it, written at exit when it wrote any */
+    char *save_path;
+    bool dirty;
+    Notifier exit_notifier;
 } NGageMmc;
 
 static void mmc_irq_update(NGageMmc *s)
@@ -222,6 +228,7 @@ static void mmc_flush_block(NGageMmc *s)
 {
     if (!s->read_only && s->data_addr < s->size) {
         memcpy(s->data + s->data_addr, s->blk, MIN(s->blk_len, s->size - s->data_addr));
+        s->dirty = true;
     }
     if (s->log) {
         fprintf(s->log, "  write block @%08" PRIx64 " %u bytes%s\n", s->data_addr, s->blk_len,
@@ -441,7 +448,22 @@ static void default_regs(NGageMmc *s)
     s->csd[15] = (crc7(s->csd, 15) << 1) | 1;
 }
 
-void ngage_mmc_create(MemoryRegion *sysmem, const char *image, FILE *log)
+static void mmc_exit(Notifier *n, void *data)
+{
+    NGageMmc *s = container_of(n, NGageMmc, exit_notifier);
+    GError *err = NULL;
+
+    if (!s->dirty) {
+        return;
+    }
+    if (!g_file_set_contents(s->save_path, (const gchar *)s->data, s->size, &err)) {
+        error_report("ngage: mmc: %s", err->message);
+        return;
+    }
+    info_report("ngage: mmc: card saved to %s", s->save_path);
+}
+
+void ngage_mmc_create(MemoryRegion *sysmem, const char *image, const char *save, FILE *log)
 {
     NGageMmc *s = g_new0(NGageMmc, 1);
 
@@ -471,6 +493,11 @@ void ngage_mmc_create(MemoryRegion *sysmem, const char *image, FILE *log)
         }
         /* PERM_WRITE_PROTECT (bit 13) or TMP_WRITE_PROTECT (bit 12) */
         s->read_only = (s->csd[14] & 0x30) != 0;
+        if (save) {
+            s->save_path = g_strdup(save);
+            s->exit_notifier.notify = mmc_exit;
+            qemu_add_exit_notifier(&s->exit_notifier);
+        }
     }
     memory_region_init_io(&s->mr, NULL, &mmc_ops, s, "ngage.mmc", 0x40);
     memory_region_add_subregion(sysmem, MMC_BASE, &s->mr);

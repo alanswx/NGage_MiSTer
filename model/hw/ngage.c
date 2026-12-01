@@ -51,6 +51,7 @@ struct NGageMachineState {
     char *kern_log;
     char *trace;
     char *mmc;
+    char *mmc_save;
     char *mmc_log;
     char *lcd_log;
     char *shot_dir;
@@ -277,7 +278,7 @@ static void ngage_init(MachineState *machine)
                 setvbuf(ml, NULL, _IOLBF, 0);
             }
         }
-        ngage_mmc_create(sysmem, s->mmc, ml);
+        ngage_mmc_create(sysmem, s->mmc, s->mmc_save, ml);
         ngage_dma_create(sysmem, ml);
     }
     {
@@ -398,6 +399,8 @@ static char *get_trace(Object *o, Error **e) { return g_strdup(NGAGE_MACHINE(o)-
 static void set_trace(Object *o, const char *v, Error **e) { NGAGE_MACHINE(o)->trace = g_strdup(v); }
 static char *get_mmc(Object *o, Error **e) { return g_strdup(NGAGE_MACHINE(o)->mmc); }
 static void set_mmc(Object *o, const char *v, Error **e) { NGAGE_MACHINE(o)->mmc = g_strdup(v); }
+static char *get_mmcsave(Object *o, Error **e) { return g_strdup(NGAGE_MACHINE(o)->mmc_save); }
+static void set_mmcsave(Object *o, const char *v, Error **e) { NGAGE_MACHINE(o)->mmc_save = g_strdup(v); }
 static char *get_mmclog(Object *o, Error **e) { return g_strdup(NGAGE_MACHINE(o)->mmc_log); }
 static void set_mmclog(Object *o, const char *v, Error **e) { NGAGE_MACHINE(o)->mmc_log = g_strdup(v); }
 static char *get_lcd_log(Object *o, Error **e) { return g_strdup(NGAGE_MACHINE(o)->lcd_log); }
@@ -468,6 +471,8 @@ static void ngage_machine_class_init(ObjectClass *oc, const void *data)
     machine_add_audiodev_property(mc);
     object_class_property_add_str(oc, "mmc", get_mmc, set_mmc);
     object_class_property_set_description(oc, "mmc", "game card image (raw); CID/CSD from <image>.cid/.csd");
+    object_class_property_add_str(oc, "mmc-save", get_mmcsave, set_mmcsave);
+    object_class_property_set_description(oc, "mmc-save", "file that receives the card image at exit when the phone wrote to the card");
     object_class_property_add_str(oc, "mmc-log", get_mmclog, set_mmclog);
     object_class_property_set_description(oc, "mmc-log", "file that receives every MMC command");
     object_class_property_add_str(oc, "trace", get_trace, set_trace);
