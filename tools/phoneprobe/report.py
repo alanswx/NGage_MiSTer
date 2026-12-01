@@ -5,7 +5,7 @@ usage: report.py RESULT.txt [OTHER.txt]
 
 A timed line of the file is  name p1 p2 : iters units ticks ps  (probe.c).
 The clock comes from the file itself: the loop with eight adds against the
-loop with four takes four clocks more a turn (an add is one clock on an
+loop with none takes eight clocks more a turn (an add is one clock on an
 ARM9). Everything else is then given in clocks of that file's own clock, so
 a phone and a core at different clock rates compare directly.
 """
@@ -35,9 +35,10 @@ def clock_ps(timed):
                       timed[('cpu.loop_add', 8, 0)]['ps'])
     except KeyError:
         return None
-    # the first four adds must cost the same as the second four, or the loop is not what it seems
-    ck = (l8 - l4) / 4
-    return ck if ck > 0 and abs((l4 - l0) / 4 - ck) < 0.1 * ck else None
+    # eight adds over the widest span; the first four must cost about what the second four do,
+    # or the loop is not what it seems
+    ck = (l8 - l0) / 8
+    return ck if ck > 0 and abs((l4 - l0) - (l8 - l4)) < 0.4 * ck else None
 
 
 CPU_NOTES = {
