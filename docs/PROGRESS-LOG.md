@@ -11881,3 +11881,17 @@ the model of the stand-in's time.
 **Sound.** `fix/dsp-first-buffer` is merged (the commit before this
 entry's): Tony Hawk's first sound buffer is taken. Nobody has heard it on
 a board yet, and no release is cut from it.
+
+## 2026-11-30: the release file is the sound fix's best seed
+
+`releases/NGage_20261128.rbf` is now seed 90 of the forty builds of the
+sound fix (GitHub's build of b81f6bb on 2026-11-28; md5 fe07429d...,
+sha256 c4f710dd...; -1.706 ns at slow 100C, -1.533 ns at slow -40C, hold
+0.012 ns at the least; 37,482 ALMs), at the user's word: the best timing
+among the builds that have the fix. Its hardware sources are master's (no
+file of the build differs between b81f6bb and the merge). The name is
+unchanged, as the build date is: the file it replaces was seed 160 of the
+same day, 0.08 ns better and without sound in Tony Hawk. `NGage.qsf`
+names seed 90. The file ran on the board on the 28th (first start,
+SPMark04 in both cache settings, Tony Hawk into play); its sound has
+still not been listened to.

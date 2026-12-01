@@ -653,11 +653,15 @@ every time; the date is the core's version string, and another day's
 build of the same source and seed can fit differently (0.2 ns in the one
 case measured, 2026-11-20).
 
-- The release of 2026-11-28 (seed 160, GitHub's build of bf506ab on that
-  day): worst setup slack -1.600 ns at the slow 100C corner and -1.629 ns
-  at slow -40C against 104 MHz. Hold slack is positive at every corner
-  (0.115 ns at the least). 37,270 ALMs for the whole core (89 %), 469 of
-  553 M10Ks.
+- The release, since 2026-11-30 (seed 90 of forty, GitHub's build of
+  b81f6bb on 2026-11-28, with the sound stream's first buffer taken):
+  worst setup slack -1.706 ns at the slow 100C corner and -1.533 ns at
+  slow -40C against 104 MHz. Hold slack is positive at every corner
+  (0.012 ns at the least). 37,482 ALMs for the whole core.
+- The release it replaced under the same name (seed 160, GitHub's build
+  of bf506ab on 2026-11-28, without the sound fix): -1.600 ns and
+  -1.629 ns, hold 0.115 ns at the least, 37,270 ALMs (89 %), 469 of 553
+  M10Ks.
 - The release before, of 2026-11-20 (seed 31337, before pull request 10
   and the cache setting): -1.148 ns and -1.321 ns; sixteen seeds of its
   sources lay between that and -1.988 ns. 33,938 ALMs.
