@@ -52,7 +52,10 @@ ARM925T, how it is tested, and the FPGA numbers.
   2026-11-18, each at the value the core was built with, and the forms
   they chose between are gone (git history has them). Seven one-bit
   parameters remain, each because two instances of a module differ in it
-  (the instruction side and the data side, or two RAMs). Names such as
+  (the instruction side and the data side, or two RAMs). The cache
+  unit's sizes are parameters as before (the line, the ways, the two
+  sizes), and since 2026-12-02 VALID_GROUP, the sets a valid flag stands
+  for, is one of them: both caches set it to sixteen. Names such as
   `FREE_SELECT` or `REG_DONE` in comments and in docs/PROGRESS-LOG.md
   label parts of the design; the head of the file that holds a part says
   what it is.
@@ -186,6 +189,22 @@ The cycle shapes are pinned by tests with exact counts (`arm9_cycles`,
 `arm9_tail`; the counts are the `*-cycles.txt` files in `sim/cpu/units`),
 and the stages have unit benches there (`make -C sim/cpu units`).
 
+Three sets of registers in the front of the pipeline used to load under a
+decision that comes late in its clock; since 2026-12-02 they load without
+it, and no clock of the CPU changed (Verification has the checks):
+
+- The fetch queue (`arm925t_fetch`, QUEUE_STAGED). A push is decided by the
+  cache's answer for the fetch in F2. The pushed packet is registered whole
+  in every clock with a flag and its tail, and the entry takes it in the
+  next clock; every read takes the staged packet in place of its entry.
+- The predictor's return stack (`arm925t_predict`, STACK_STAGED). A write
+  is decided by a repair's action or by the fetch accepted and predicted
+  taken. Both possible writes are registered, the stack takes one in the
+  next clock, and a read takes the staged write in place of its entry.
+- The predictor's training fields (`arm925t_execute`, BTB_FREE). They
+  load on every clock with a record in A; only `o_btb_update` waits for
+  A's finish, and the predictor reads the fields under it alone.
+
 How the pipeline came to this shape, with the measurements behind each
 boundary, is in docs/consults/2026-10-pipeline-design-record.md. That
 record was written during the work under the name ARM9V2 and compares
@@ -203,7 +222,12 @@ Derived from ZAP's (rtl/cpu/NOTICE):
   D: 256 sets, VA[11:4]); one LRU bit per set names the way to fill next,
   updated on hits and fills, an invalid way filled first; a dirty victim
   is written back before the fill. The D-cache keeps each line's physical
-  address, so cleaning needs no table walk.
+  address, so cleaning needs no table walk. A way's valid bits are a live
+  flag for every sixteen sets (flip-flops, cleared in one clock by an
+  invalidate) and a block RAM with a lane a set, which the first install
+  into a dead group rewrites whole; its dirty bits are the same by
+  sixteen (`arm925t_cache_tag_ram`, VALID_GROUP; four sets a flag until
+  2026-12-02).
 - MMU: ARMv4 sections, coarse and fine tables with large, small and tiny
   pages, domains, access permissions with S and R, FCSE PID. Separate I and
   D TLBs, each four buffers, one per page size: 64 sections, 32 large and
@@ -482,10 +506,40 @@ whole: docs/PROGRESS-LOG.md, 2026-11-16.
 `make -C sim/cpu bins run` assembles the tests and runs them on the RTL
 here; `make -C sim/cpu all` runs them on the Verilator machine instead
 (`remote`), runs QEMU (`qemu`) and compares (`diff`). `make -C sim/cpu
-units` runs the unit benches of the pipeline's parts and three proofs (the
+units` runs the unit benches of the pipeline's parts and the proofs: the
 D-cache's lock summary, the cache metadata against its last reviewed
-form, and the 32 KB cache told to be the phone's against the phone's).
+form, the 32 KB cache told to be the phone's against the phone's, and
+the checks of the timing changes of 2026-12-02 below.
 Results land in `sim/cpu/build/`.
+
+The timing changes of 2026-12-02 (docs/PROGRESS-LOG.md) each have a
+check in `sim/cpu/units` that holds the changed part against the part
+before the change, read from git at 631b6a0, in every clock:
+
+- `valid_group_miter.py`: the cache unit with its valid flags by groups
+  of sixteen, eight and four sets, its dirty writes in their new order
+  and the RAMs' write enables, against the unit before: every output and
+  the registered metadata, the D-cache's and the I-cache's configurations,
+  each as the phone's cache and at 32 KB, 600,000 clocks of random
+  requests a pair with resets in the run.
+- `fetch_queue_miter.py` and `return_stack_miter.py`: the fetch stage and
+  the predictor beside the ones before on the same arbitrary inputs, three
+  million clocks each; every output, and for the fetch stage every entry
+  of the queue, its pointers and its head.
+- `btb_payload.py`: the execute stage's sources differ from the ones
+  before in nothing but where the seven training fields are assigned; a
+  yosys proof that, from any state, after one clock `o_btb_update` high
+  means the fields equal registers loaded under A's finish as before; and
+  two predictors on the same inputs, one with its training fields
+  scrambled in every clock without an update, equal in every output.
+- `mmu_en_copy.py`: a yosys proof that CP15's two MMU enable registers
+  are equal after any clock from any state.
+
+Each counts the cases its change could break and fails without them, and
+each was tried against faults put into the changed part (the log lists
+them). `sim/harness/mdi_miter.py` (`make -C sim mdi-miter`) does the same
+for `upp_mdi`'s running flag, and the peripheral bench asserts the flag
+against the control word in every clock.
 
 Every test and bench runs the CPU in the core's configuration: the
 modules' own defaults, with nothing overridden, and the caches at the
@@ -706,6 +760,21 @@ every time; the date is the core's version string, and another day's
 build of the same source and seed can fit differently (0.2 ns in the one
 case measured, 2026-11-20).
 
+- The timing pass of 2026-12-02 (branch `timing/final`, not released;
+  docs/PROGRESS-LOG.md): eight exact changes, each of which takes a group
+  of registers out of the failing paths or shortens its path. GitHub's
+  builds of that day, worse of the two slow corners: master 631b6a0 -2.51
+  ns on average over twenty seeds (best -1.95); with the changes -1.94
+  over the same twenty and -1.97 over forty (best -1.38, seed 80: -1.377
+  at 100C, -1.384 at -40C, hold 0.066 ns). Failing endpoints at slow 100C
+  6,801 a fit against 3,748, total negative slack -3,630 ns against
+  -1,699. 36,514 ALMs (36,565 before), 41,726 registers (42,563), 481 of
+  553 M10Ks (469: the caches' valid RAMs). A copy of either tree with one
+  unread register more, another netlist of the same logic, moves its mean
+  by up to 0.25 ns; every copy of the changed tree stays ahead of every
+  copy of master's, by 0.3 ns at the least. The same Quartus under Wine
+  on a Mac puts the two trees level (-2.16 against -2.09 over eight
+  seeds), with the changes' own path groups gone there too.
 - The release, since 2026-11-30 (seed 90 of forty, GitHub's build of
   b81f6bb on 2026-11-28, with the sound stream's first buffer taken):
   worst setup slack -1.706 ns at the slow 100C corner and -1.533 ns at
@@ -728,10 +797,13 @@ case measured, 2026-11-20).
   read through a 256:1 multiplexer from the W address) and its data RAM's
   byte enables.
 - So the timing report does not show 104 MHz; the core runs on the board
-  regardless. The failing paths are in the CPU: the D-cache's answer and
-  the TLB result into the pipeline's hot readers. What was tried, and why
-  only a deeper pipeline is left, is in docs/PROGRESS-LOG.md (the entries
-  of 2026-11-09 and 2026-11-16).
+  regardless. The failing paths are in the CPU (the D-cache's answer and
+  the TLB result into the pipeline's hot readers) and, counted by
+  endpoints, in the memory side (the CPU's bus address into the memory
+  bus's registers, the peripheral bus into the DMA's). What was tried,
+  and why only a deeper pipeline is left for the core itself, is in
+  docs/PROGRESS-LOG.md (the entries of 2026-11-09, 2026-11-16 and
+  2026-12-02).
 - Changing any name or any logic in the CPU re-rolls the fit: the worst
   slack then has to be found again over several seeds.
 

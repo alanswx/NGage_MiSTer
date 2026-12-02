@@ -12117,3 +12117,460 @@ NGAGE_DEBUG and `make test` pass.
 is the probe on the release core with CPU caches set to 32 KB, run from
 the MiSTer's RAM disk (383 tests). It reads 32 KB for both caches where
 the Real setting and the phone read 8 KB and 16 KB.
+
+## 2026-12-02: a timing pass on eight register groups; what a handful of fits can and cannot show
+
+(On branch `timing/final`, from master 631b6a0: a commit a change, each
+with its check. Not merged, not released.)
+
+The task was a list of exact timing changes to try at 104 MHz, without a
+clock of the CPU, the caches, the bus or the audio changing, without
+touching `NGage.sdc`, each measured on its own before any are combined.
+Three were named (the D-cache's valid flags by groups of eight or sixteen
+sets, the MDI link's running flag as a register, the predictor's training
+fields loaded without A's finish) and two were optional (MDI without the
+bus's error, if proved redundant; one control register copied for its
+consumer groups). Four more came from the fits themselves.
+
+**Baseline.** 631b6a0, clean tree, Quartus 17.0.2 Build 602 Lite in the
+build server's Docker image, `NGage.qsf` and `NGage.sdc` as they are,
+build date 261202 in every fit of the day. Seeds 5, 9, 13, 20:
+
+    seed   slow 100C   slow -40C   TNS 100C   failing endpoints   hold
+    5      -2.609      -2.516      -5,355     8,739               0.069
+    9      -2.699      -2.504      -3,897     7,219               0.078
+    13     -2.543      -2.646      -2,720     6,255               0.078
+    20     -3.105      -3.059      -5,927     8,134               0.072
+
+36,545 to 36,595 ALMs, 42,330 to 42,689 registers, 469 of 553 M10Ks;
+recovery and removal positive. GitHub's builds of the same files are the
+same fits to the picosecond (seeds 5, 9, 13 and 20 compared), so the
+sweeps below ran there, twenty builds at a time. Twenty seeds of 631b6a0:
+worse slow corner -2.514 ns on average, best -1.947 (seed 40), worst
+-3.105; 6,801 failing endpoints and -3,630 ns of negative slack a fit at
+slow 100C. That is a quarter of a nanosecond behind the release's sources
+on their twenty seeds of 2026-11-28 (-2.25 on average, best -1.71): the
+tree differs from the release's by the on-screen messages removed in
+631b6a0 and by the build date, nothing else.
+
+`tools/timing_detail.tcl` (new, run after a fit and in the workflow)
+writes what the worst slack does not show: totals for each corner, every
+failing endpoint of the two slow corners with its worst path (slack,
+logic levels, cell and wire delay, start, end), and the same for a list
+of path families. `tools/fit_remote.sh` fits a git revision on the server
+from `git archive`, a build per seed, and keeps each build's folder for
+timing queries; `tools/fit_compare.py` and `tools/fit_endpoints.py` read
+the results. By end register, the four baseline fits' 30,347 failing
+endpoints (-17,898 ns) are led by:
+
+    endpoints   slack summed   worst    group
+    3,475       -2,410         -2.547   flash store, cache RAM read address
+    2,972       -1,829         -1.866   fetch queue (8 entries of 113 bits)
+    1,074       -1,009         -3.105   predictor's return stack (8 x 32)
+      511         -443         -1.688   memory bus, read-ahead line
+      580         -409         -2.229   execute's A record
+      422         -373         -2.458   decode's D2 record
+      472         -289         -1.685   memory bus, SDRAM write data
+      523         -287         -1.417   I-cache valid flags (retimed)
+
+Mean path: 7 logic levels, 3.2 ns of cells, 6.5 ns of wire. A wide
+register or a RAM's address registers count once a bit, so a single late
+enable can be a thousand endpoints.
+
+**The changes.** Eight commits on `timing/final`, 6fc3f0b to dcf5c74, in
+this order. None changes a clock: the proof of that is each change's
+check below, and for all of them together the comparison under
+"Behaviour".
+
+1. *D-cache valid flags by sixteen sets* (named in the task, with eight as
+   its rival). A way's valid bits are a live flag for a group of sets and
+   a RAM word with a lane a set; the flag is read through a multiplexer
+   from the set index before the RAMs' read edge, and the D-cache's index
+   comes out of execute's adder. The group's size is now the unit's
+   parameter VALID_GROUP: sixteen in the D-cache (64 flags a way instead
+   of 256, the valid RAM 64 words of sixteen lanes, as the dirty RAM), so
+   the multiplexer is 64:1.
+2. *I-cache valid flags by sixteen sets* (a follow-up to 1): the same
+   parameter; its index is the fetch's launch address, chosen late among
+   the redirect, the predicted target and the sequential address.
+3. *The dirty write's source chosen behind its group flag* (from the
+   fits). A dirty bit is written by the pending tag write or by the clean
+   walk and the line operations; which, depends on the walk's clean, which
+   waits for the bus's acknowledge of a write-back's last beat. That
+   choice selected the set, the set selected the group's initialized flag
+   through a 64:1 multiplexer, and the flag decided the lanes' enables.
+   Both sources are registers: the flag, the way and the lanes are formed
+   for each and the late choice comes last. The RAMs' write enable, which
+   the lanes' module made by ORing the lane enables, is given by the
+   caller (a write always has a lane), for the valid RAM too.
+4. *The predictor's return stack written a clock later* (from the fits;
+   it is 7b04b4d of 2026-11-16, held back then for a fit that came out
+   badly, see docs/TODO.md). A write is decided by a repair's action or by
+   the fetch accepted and predicted taken; the 256 flip-flops sat behind
+   that. Both possible writes are registered whole, the decision leaves a
+   flag for each, the stack takes the write in the next clock, and each
+   read selects its entry and then takes the staged write in its place
+   (`staged_over`).
+5. *The fetch queue written a clock later* (from the fits; the same idea).
+   A push is decided by the cache's answer for the fetch in F2; the eight
+   entries' 900 flip-flops sat behind it and the tail's decode. The pushed
+   packet is registered whole with a flag and its tail, the entry loads it
+   in the next clock, and the staged packet stands in for its entry behind
+   each read's own select and in the two bits a finishing fill changes.
+6. *The MMU enable a second time* (the task's optional copy of one control
+   register, chosen from the fits: `o_mmu_en` starts more of the release
+   fits' worst paths than any other register, 43 of 600, with the longest
+   first wire, 1.9 ns). CP15 has it twice with the same reset and load:
+   `o_mmu_en` for the instruction side, `o_mmu_en_d`, kept apart with
+   `preserve`, for the D-cache with its TLB and store queue.
+7. *The MDI link's running flag as a register* (named in the task).
+   `running` was `control[15:0] == 16'h0500`; `running_q` is that compare
+   of the word a write leaves in `control`, taken on the edge that writes
+   it, and reset with it. Its three readers (the memory request, the
+   link's reset, the state machine) read the register.
+8. *The predictor's training fields without A's finish* (named in the
+   task). `o_btb_pc`, `_thumb`, `_taken`, `_hit`, `_target`, `_state` and
+   `_kind` load on every clock with a record in A; `o_btb_update` is as it
+   was.
+
+The first forms of 4 and 5 put the staged write into every entry in front
+of the reads and cost 117 and 729 ALUTs at synthesis; rewritten with the
+choice behind each read they cost 40 and 78. Three signals of the dirty
+write that nothing read after 3, and a false "never read" warning for the
+stack, went in a last cleanup. The branch as it grew, with those steps,
+is `timing/final-steps` (e18facc); `rtl/` is the same there, byte for
+byte.
+
+**Each change's check** holds the changed part against the part of
+631b6a0, read from git, in every clock; counts the cases the change could
+break and fails without them; and was tried against faults put in:
+
+- 1, 2, 3: `sim/cpu/units/valid_group_miter.py`. The cache unit against
+  the unit before: every output and the registered valid, dirty, LRU and
+  state, for the D-cache's configuration with groups of sixteen, eight and
+  four and the I-cache's with sixteen and four, each as the phone's cache
+  and at 32 KB, 600,000 clocks of random requests a pair, a reset every
+  50,000. Counted in each pair: 1,900 to 9,500 installs into dead groups,
+  55,000 to 217,000 lookups whose tag matches a line that is not valid,
+  14,000 to 20,000 writes beside a read of the same group, 1,800 to 4,500
+  line operations, 68 to 485 cleans and line clears beside a group not
+  written since reset. Caught: a group brought to life without rewriting
+  its lanes, a collision forward and a live flag indexed by four, a
+  forward into every lane, a walk that writes the pending bit, a walk that
+  takes the pending group's flag, a dirty RAM enabled by the pending write
+  only, a valid RAM not enabled for a clear. Not caught, and no faults: a
+  pending compare by four (another lane reads zero through the collision
+  forward either way), and a flag or an update forward left to the pending
+  write (a clean or a line clear only ever writes a group that was written
+  before). The miter's first form missed the walk with the pending group's
+  flag: after its first 32,768 clocks every group had been written; hence
+  the resets.
+- 4: `return_stack_miter.py`. The predictor beside the one before on the
+  same inputs, every output, three million clocks: 218,642 calls pushed,
+  144,853 returns popped, about 47,000 repairs of each kind, 36,428 reads
+  of the stack in the clock after a write, 442 calls accepted in the clock
+  of a predictor clear. Caught: a read without the staged write (either
+  source), a push under a clear, a push at every repair. No fault: a link
+  registered only when the fetch is accepted.
+- 5: `fetch_queue_miter.py`. The fetch stage beside the one before, every
+  output, every entry of the queue (the old stage's register against the
+  new stage's entry or staged packet), the pointers and the head, three
+  million clocks: 1,484,483 pushes, 1,037,487 pops, 190,847 pushes at the
+  head, 893,227 clocks full, a fill finishing with a pending entry in the
+  queue 132,746 times and in the stage 69,579 times, a redirect and a pop
+  reading the packet pushed the clock before 7,140 and 74,603 times, 72
+  pushes in a reset's clock. Caught: a pop and a redirect reading without
+  the staged packet, the fill's fault and its pending bit taken from the
+  old entry, a stage that skips a reset's clock, a stage with the tail
+  after the push.
+- 6: `mmu_en_copy.py`. A yosys proof that the two registers are equal
+  after any clock from any state; a copy loaded a clock late fails it.
+- 7: `sim/harness/mdi_miter.py` (`make -C sim mdi-miter`). `upp_mdi`
+  beside the one before, every output and register: two million clocks of
+  random inputs at each of five seeds (seed 1: 4,139 entries into running,
+  1,508 by a single byte, 1,222 exits by the low byte and 725 by the high
+  one, 6,611 control writes in consecutive clocks, 660 resets and 857
+  memory errors while running), and bound into the peripheral bench
+  (41,790,557 clocks, the link up in 34,534,759) and the top bench
+  (131,212,872 clocks). The peripheral bench asserts `running_q` against
+  the compare in every clock and has new cases (either byte completing or
+  breaking 0x0500, two control writes one after the other, a reset while a
+  stream plays). A k-induction proof (SymbiYosys, z3; not in the
+  repository) holds the invariant for arbitrary inputs after the first
+  reset edge. Caught by all of them: a flag that follows `control` a clock
+  late, a flag from the written data without the byte enables, a flag
+  without its reset.
+- 8: `btb_payload.py`. The two execute sources differ in nothing but where
+  the seven assignments stand; a yosys proof that, from any state, after
+  one clock `o_btb_update` high means the fields equal registers loaded
+  under finish as before (a wrong reference fails it); two predictors on
+  the same inputs, one with its training fields scrambled in every clock
+  without an update, equal in every output over two million clocks (a
+  scramble during updates fails at clock 54). In the core the W stage's
+  training replaces the fields whole when both train.
+
+Two things about the benches themselves. Verilator kept a stale binary
+when a script was run a second time with another unit under the same
+output folder, so some of the first fault results were another fault's;
+each unit tried now gets a folder of its own, and every result above is
+from such a run. And `$random(seed)`'s low bits repeat from call to call:
+a condition made of them never met another (a predictor clear never met
+an accepted call in three million clocks); the three new benches that
+draw their conditions that way use an xorshift.
+
+**Behaviour, all changes together** (the `rtl/` of `timing/final`):
+- The CPU suite on the build server, 119 tests at three bus latencies, on
+  the generated netlist and on the sources, at the phone's cache sizes and
+  at 32 KB: 357 of 357 in each of the four runs, and all 2,380 result
+  files (logs with their clock and instruction counts, signatures,
+  traces) equal to 631b6a0's, file for file (`diff -rq`; one checksum over
+  both sets, 9b64166749e650aa). The same for the valid-flag changes and
+  the training fields alone, and for the first forms of the return stack
+  and the fetch queue alone.
+- `make -C sim flashcopy` and `dfill` end after 6,455,273 and 3,596,679
+  clocks with the same logs as 631b6a0, for every change to the CPU alone
+  and for the whole.
+- `make cpu-gen-check`, `make lint` and `make -C sim/cpu units` at each
+  of the eight commits, `make -C sim mdi-miter` from the seventh on, and
+  `make test` on the last: all pass.
+- Quartus reports 97 warnings and one critical warning; for 631b6a0 100
+  and the same one (the three that went named the dirty write's signals
+  in the cache without dirty bits).
+- Nothing was run on the board.
+
+**What each change does to its own paths.** Failing endpoints a fit at
+slow 100C. The middle columns are the build server's fits, four seeds a
+tree (5, 9, 13, 20): every tree fitted without the change (631b6a0, its
+copies with an unread register, and the other changes' trees) beside the
+trees with it. The last column is GitHub's twenty seeds of 631b6a0
+beside the forty of the final tree.
+
+    change                its path group                    trees without it     with it        631b6a0 -> final
+    fetch queue           the queue's 900 registers         150 to 743           0              581 -> 0
+    return stack          the stack's 256 registers         0 to 269             0              224 -> 0
+    MMU enable copy       paths that start at the enable    188 to 1,094         53 to 66       850 -> 82
+    MDI running flag      paths that start at the control   6 to 364             0              151 -> 0
+                          word
+    dirty write           the dirty RAM's write side        30 to 39             14 to 17       38 -> 13
+    training fields       the seven fields' 71 registers    0 to 16              0 to 0.2       3 -> 0
+    I-cache valid flags   the flags' retimed registers      26 to 131            8              103 -> 7
+
+The return stack's registers fail by the hundred in nine of the thirteen
+trees without the change and hardly at all in four (0 to 6 a fit): a
+group like that comes and goes with the placement. With the change none
+of them fails in any fit; the stack's top register, which still waits
+for the late decision, fails as before (31 a fit). The queue's registers
+have 0.5 ns or more to spare in every fit with the change, the paths
+from the MDI control word 0.6; 25 endpoints a fit now start at the
+running flag itself, by 0.3 ns on average. The dirty RAM's write side
+fails by 1.4 to 2.3 ns at the worst without the change and by 0.8 to 1.4
+with it. One of the training fields' registers fails once in the final
+tree's forty fits (-0.46 ns).
+
+The D-cache's two valid-flag registers fail in every fit, before and
+after: -2.31 ns on average over 631b6a0's twenty seeds, -1.41 over the
+final tree's forty. Behind the set index the path into them is three LUT
+levels and 3.56 to 4.18 ns with sixteen sets a flag, four levels and
+4.51 to 5.16 ns with four; what stands in front (A's operand select, the
+adder, the index select) is eight nanoseconds by itself. With groups of
+eight, the rival, the multiplexer is four levels in three of four seeds
+and 4.11 ns on average (sixteen: three levels in every seed, 3.83 ns);
+eight costs two M10Ks, sixteen six. Sixteen is kept. Its valid RAM, in
+four blocks a way now, has more failing endpoints than the one block had
+(23 a fit against 9), with less slack missing (-1.5 against -2.3 ns at
+the worst).
+
+At synthesis, against 631b6a0's 54,650 ALUTs and 40,061 registers: the
+D-cache's flags -713 and -350, eight sets -395 and -242, the dirty write
++302 and -26, the return stack +40 and +45, the fetch queue +78 and +89,
+the MMU copy and the running flag a register each. All together 53,750
+and 39,550 (-900, -511), 481 M10Ks instead of 469 (six a cache). Fitted:
+36,514 ALMs and 41,726 registers on average against 36,565 and 42,563
+(a fit's ALM count moves by a thousand with its packing: 37,684 for the
+running flag's one register, 36,400 for the flags by eight).
+
+**The worst slack, and what four seeds are worth.** Each change alone on
+631b6a0, four seeds on the build server, mean of the worse slow corner:
+
+    631b6a0                              -2.765
+    training fields                      -2.579
+    MMU enable copy                      -2.389
+    return stack                         -2.368   (its first form -2.447)
+    MDI running flag                     -2.300
+    D-cache flags by eight               -2.277
+    fetch queue                          -2.225   (its first form -2.180)
+    D-cache flags by sixteen             -2.178
+    dirty write                          -2.175   (without the RAMs' enable -2.099)
+    D- and I-cache flags by sixteen      -1.836
+    all eight                            -1.915   (before the cleanup -1.867)
+
+Every one of them is ahead of 631b6a0, by 0.2 to 0.6 ns, and so is
+631b6a0 itself with one flip-flop more that nothing reads (`preserve,
+noprune`, toggling): -2.577 with the flip-flop in `emu`, -2.330 with it
+in the CPU's core. A renamed register in `upp_mdi` gives 631b6a0's four
+fits to the picosecond. So a netlist is a draw of its own, on top of the
+seed's: four seeds of one netlist cannot rank changes that are worth
+less than about 0.4 ns, and no single change here is shown to move the
+worst slack. (The fitter's physical synthesis reports its combinational
+resynthesis gaining nothing on 631b6a0 and its two copies and 48 to 114
+ps on most of the changed trees, the same at every seed of a tree: one
+visible sign that the netlists differ in more than the change.)
+
+Twenty seeds at a time on GitHub then, all built 261202, with the
+copies again as controls ("+ ff" is the unread flip-flop in the core;
+worse slow corner, slow 100C totals a fit):
+
+    tree                                seeds   mean     best     worst    TNS       endpoints
+    631b6a0                             20      -2.514   -1.947   -3.105   -3,630    6,801
+    all eight, before the cleanup       20      -1.906   -1.628   -2.220   -1,582    3,498
+    all eight, as committed             20      -1.940   -1.384   -2.806   -1,612    3,558
+    all eight, as committed             40      -1.965   -1.384   -2.806   -1,699    3,748
+
+    on the ten seeds 5 to 80:
+    631b6a0                             10      -2.579   -1.947   -3.105   -3,773    7,063
+    631b6a0 + ff in emu                 10      -2.502   -1.925   -2.885   -3,459    6,621
+    631b6a0 + ff in the bus merger      10      -2.400   -2.074   -2.783   -3,537    6,856
+    631b6a0 + ff in the core            10      -2.325   -2.046   -2.587   -2,997    5,852
+    all eight, before the cleanup + ff  10      -2.035   -1.750   -2.266   -1,590    3,688
+    all eight, as committed             10      -1.817   -1.384   -2.105   -1,303    3,150
+    all eight, before the cleanup       10      -1.816   -1.628   -1.981   -1,357    3,136
+
+Seed for seed over the twenty, the final tree is ahead of 631b6a0 on 18
+(as committed) and 19 (before the cleanup), by 0.57 and 0.61 ns on
+average (standard error 0.10 and 0.07). On the ten seeds every netlist
+of the final logic is ahead of every netlist of 631b6a0's: the four
+baselines span -2.33 to -2.58, the three finals -1.82 to -2.04, the
+nearest pair is 0.29 ns apart and the means 0.56. Whichever pair is
+taken, the negative slack is at about half and the failing endpoints at
+half to two thirds. The cleanup (three
+unread signals gone, a function around the stack's bypass) is itself
+another netlist of the same logic: level on average, up to 0.6 ns apart
+either way seed for seed. Of 631b6a0's twenty fits one is above the
+workflow's pass mark of -2.0 ns; of the final tree's forty, 22. The
+least hold slack is 0.004 ns in both trees (seeds 90 and 170), recovery
+and removal 2.8 and 0.3 ns at the least.
+
+The final tree's best fit is seed 80: -1.377 ns at slow 100C, -1.384 at
+slow -40C, hold 0.066, 36,502 ALMs. Its core file is kept from the sweep
+(`build/sweeps/t-gfinal2-s80/NGage.rbf`, md5 d2d22fc6...). Then seeds 3
+(-1.440) and 60 (-1.582). The release of 2026-11-28 is -1.706, the best
+of 631b6a0's twenty -1.947.
+
+The same Quartus version under Wine on the Mac (a build at a time, also
+dated 261202) disagrees: 631b6a0 -2.088 over eight seeds (best -1.718),
+the final tree -2.159 (best -1.877, worst -2.970; two of its seeds from
+before the cleanup), -1,524 against -1,914 ns and 3,609 against 4,124
+failing endpoints a fit. The changes' own groups are gone there too (the
+queue 288 to 0, from the MMU enable 447 to 43, from the MDI control word
+100 to 0, the I-cache's flags 81 to 8). The Mac fits 631b6a0 0.4 ns
+better than Linux does (-2.09 against -2.51) and the final tree 0.2 ns
+worse (-2.16 against -1.96). Why the two hosts place the same netlists
+so differently is not known.
+
+What is measured, then: each change clears or shortens its own path
+group in every fit on either host; on the Linux builds, which are what a
+release is cut from, the final tree is 0.57 ns ahead of 631b6a0 in the
+mean worst slack with half the failing endpoints, and still 0.3 ns
+ahead when 631b6a0 is given its luckiest copy and the final tree its
+unluckiest; on the Mac's builds the worst slack does not move. What is
+not shown: any one change's share of that, and that a sweep on another
+day would repeat it to the tenth.
+
+**Not done, with the reason.**
+- MDI without the bus's error (optional in the task, only if proved
+  redundant): the paths from the bus's error register and the two grants
+  into `upp_mdi` and `upp_pcm` meet timing as they are in all but one fit
+  of each tree (+0.2 to +1.1 ns in the three server fits looked at first;
+  on GitHub one of 631b6a0's twenty fits and one of the final tree's forty
+  has endpoints failing there, by 0.5 and 0.8 ns), so there is next to
+  nothing to gain. From the
+  decode the claim looks true (the bus raises an error only for a write to
+  the ASIC ROM's target; MDI's addresses, 0x0C100000 to 0x0C1003FC, are
+  the peripheral page; a grant changes only at a transaction's end, when
+  the error register is low in the next clock), but it is not proved, and
+  the connection is as it was.
+- Groups of eight for the valid flags: above.
+- The first forms of the two staged writes: replaced by the cheaper ones.
+- `NGage.sdc`, the clocks, the pipeline's stages and every wait state:
+  untouched, as the task required.
+
+**What is left in the fits** (the final tree's forty: 149,907 failing
+endpoints, -67,977 ns, 3,748 and -1,699 a fit; 631b6a0's twenty: 136,017
+and -72,599, 6,801 and -3,630 a fit). By end register:
+
+    endpoints   slack summed   worst    group
+    16,074      -5,933         -1.731   flash store, cache RAM read address
+    10,447      -3,973         -1.776   DMA's four register sets
+     4,857      -3,858         -2.032   memory bus, read-ahead line (128 bits)
+     5,074      -2,844         -1.992   execute's A record
+     3,407      -2,130         -2.493   fetch queue's head register
+     3,522      -2,113         -2.406   decode's D2 record
+     5,323      -1,893         -1.490   flash chip 0, select
+     3,800      -1,754         -1.728   memory bus, SDRAM write data
+     2,767      -1,683         -2.177   dirty RAM: the scan's read address and its group flag
+
+and by start register: the peripheral bus's address (`p_addr`, 21,968
+endpoints, -8,315 ns, into the DMA's registers above all), the CPU's bus
+address (`o_wb_adr`, 8,287, -5,050, into the read-ahead line), the audio
+owner flag (`own_au`, 4,676, -3,277), the NEM-4 profile flag (`nem4`,
+6,066, -2,655: a register that changes only when a firmware is loaded;
+1,703 of them are the copies of the CPU's reset register, three logic
+levels with eight nanoseconds of wire), execute's A record (4,726), the
+flash lookup's registers, W, and MDI's stream registers and pointers.
+The mean path is seven levels with twice as much wire as cells. Counted
+a fit, the groups the changes did not aim at are where they were (the
+read-ahead line 121 against 119, A 127 against 131, D2 88 against 101);
+the flash store's RAM address is at half (402 against 845), for no
+reason these changes give.
+
+**For the next pass**, in the order the fits name them:
+1. The CPU's bus address into the memory bus's first clock: the
+   read-ahead line's compare and enables, the SDRAM write data, the
+   front-end addresses. Whether the compare of an address against the
+   line read ahead can be formed a clock before it is used (the address is
+   a register that holds for the whole request) is the first thing to
+   look at; it must not cost the request's first clock.
+2. The peripheral bus's payload into the peripherals' registers (DMA's
+   above all, then MDI's and the audio owner). They are written no earlier
+   than an access's second clock (`upp_bus.sv`'s header), and
+   `NGage.sdc`'s two-clock set names some such registers and not these.
+   That is a constraint change with a proof, which this pass was not to
+   make.
+3. The NEM-4 profile flag: copies for its consumer groups, as the MMU
+   enable got.
+4. The predictor's top-of-stack register and the fetch queue's head
+   register, which still wait for the late decisions their stores no
+   longer wait for, and the dirty RAM's scan (a clean reads a block,
+   decides on what it read and reads the next in one clock).
+5. Behind all of them, the core's own stages (execute's A record,
+   decode's D2), which the log of 2026-11-16 found to need a deeper
+   pipeline.
+
+And for the method: compare trees on twenty seeds built the same day,
+with a copy that differs by an unread register as the control; read a
+change's own path group before the worst slack; do not judge by the
+Mac's fits what a GitHub build will do, or the other way round.
+
+**To reproduce.** `timing/final` has the eight changes, the tools and
+this entry; `timing/final-steps` the branch as it grew; each change
+alone on 631b6a0 is a branch of its own (`timing/dvalid`, `timing/dvalid8`,
+`timing/ivalid16`, `timing/dirty-select`, `timing/ras-staged`,
+`timing/fetch-queue-staged`, `timing/mmu-en-copy`, `timing/mdi-running`,
+`timing/btb-payload`), the controls are `null/1`, `null/3`, `null/5`,
+`null/6` and `null/final5`. All local. The server's fits:
+`tools/fit_remote.sh start NAME REF 5 9 13 20`, then `tools/fit_remote.sh
+wait NAME 5 9 13 20` (Quartus 17.0.2 Build 602 Lite in
+theypsilon/quartus-lite-c5:17.0.2.docker0, `NGage.qsf` with only the seed
+changed, `NGage.sdc` untouched); `tools/fit_compare.py [--fam] base
+NAME...` and `tools/fit_endpoints.py NAME` read
+`build/sweeps/t-NAME-sSEED/`. GitHub's: the workflow's own build (`CI
+Build`, input `seed`) dispatched on a branch that is origin/master with
+the revision's design files (`NGage.sv`, `NGage.qsf`, `NGage.sdc`,
+`files.qip`, `rtl/`, `sys/`) and the timing-detail step; those branches
+are deleted again. Every figure here is from builds dated 261202:
+another day's build of the same sources fits differently (log,
+2026-11-20). The checks: `make -C sim/cpu units`, `make -C sim
+mdi-miter`, `make test`, `make -C sim flashcopy dfill`, and the CPU suite
+with `make -C sim/cpu bins` and `run` for `RTL=gen` and `RTL=sv`, each
+also with `BENCH=--big-caches`, compared with `diff -rq` against the same
+runs of 631b6a0.

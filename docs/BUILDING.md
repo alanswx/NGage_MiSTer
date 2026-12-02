@@ -22,7 +22,7 @@ and is never in the repository.
   the RTL, each at three bus latencies (arm-none-eabi binutils).
   `make -C sim/cpu qemu diff` compares them with QEMU (qemu-system-arm and
   arm-none-eabi-gdb). `make -C sim/cpu units` runs the unit benches of the
-  pipeline's parts and two proofs.
+  pipeline's parts and the proofs (yosys and sv2v for some).
 - `make cpu-gen-check`: `rtl/cpu/arm925t_gen.v`, the netlist Quartus compiles,
   matches its sources (sv2v 0.0.13). `make cpu-gen` regenerates it.
 - `make scramble-check`: the flash scrambler's three copies agree

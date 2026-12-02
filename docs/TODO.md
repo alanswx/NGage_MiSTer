@@ -65,13 +65,37 @@ needs looking at again under the original NOS before it is worked on.
   2D Image (1.9 % over the phone). Its first step is measurement: which
   stage splits the core needs.
 - [ ] **Held back from the release, to come back with a sweep of their
-  own** (2c7623a, ecd84e1): the predictor's return stack taking its write
-  a clock later, upp_haudio's pos and played in the two-clock set, and
-  the flash store's registers (lookup, DDR3 read channel, cached-copy
-  update). The first two are exact and only fitted badly; the flash
-  store's cost a clock on flash misses and word reads, and FillRate, on
-  the edge of a whole second, read 1.67 instead of 1.73 with them: they
-  need the fill rate off that edge first.
+  own** (2c7623a, ecd84e1): the flash store's registers (lookup, DDR3
+  read channel, cached-copy update). They cost a clock on flash misses
+  and word reads, and FillRate, on the edge of a whole second, read 1.67
+  instead of 1.73 with them: they need the fill rate off that edge first.
+  (The return stack's write a clock later came back on 2026-12-02, below;
+  upp_haudio is gone since pull request 10.)
+- [ ] **The timing pass of 2026-12-02** (branch `timing/final`, not on
+  master; the log of that day): eight exact changes, each taking its own
+  register group out of the failing paths (the fetch queue, the
+  predictor's return stack, the dirty RAM's write side, what starts at
+  the MMU enable and at the MDI control word, the predictor's training
+  fields) or shortening it (the caches' valid flags, by sixteen sets
+  now). No clock changes: the CPU suite's 2,380 result files are
+  631b6a0's. On GitHub's builds, twenty seeds each on the same day, the
+  worst slack is -1.94 ns on average against master's -2.51, with half
+  the failing endpoints; on the Mac's Quartus the worst slack does not
+  move. It waits for the user's word to merge and has not run on the
+  board.
+- [ ] **Timing leads from that pass's fits**, in their order: the CPU's
+  bus address into the memory bus's first clock (the read-ahead line's
+  compare and enables, the SDRAM write data); the peripheral bus's
+  payload into the DMA's registers, which are written no earlier than an
+  access's second clock (a two-clock constraint, with a proof); the NEM-4
+  profile flag, a register that changes only when a firmware loads and
+  starts 150 failing endpoints a fit, a quarter of them the copies of the
+  CPU's reset register (copies for its consumer groups, as the MMU enable
+  got); the return stack's top register and the fetch queue's head
+  register; the dirty RAM's scan. Compare trees on twenty seeds built the
+  same day, with a copy that differs by an unread register as the
+  control: four seeds of one netlist do not rank changes worth less than
+  0.4 ns.
 - [ ] **Benchmark runs**: all nine SPMark04 tests once from a fresh C: for
   each candidate core (no second run of the 3D set, no file checks).
 
@@ -80,10 +104,11 @@ needs looking at again under the original NOS before it is worked on.
 - [ ] "CPU caches: 32 KB" is faster than any phone by design (SPMark04's 3D
   Game 9.69 against 8.98 fps, PolyCount 37.5 against 29.7); the default,
   Real, is the phone's sizes. Built large, the caches cost every build
-  about 0.3 ns of mean slack: the D-cache's valid flags could be grouped
-  by sixteen sets as its dirty bits are (64 flags a way instead of 256),
-  and the storage tests are 2 to 7 % lower at 32 KB (the whole-cache
-  clean's 96 more clocks and four sets for an operation by index).
+  about 0.3 ns of mean slack (their valid flags are by sixteen sets on
+  the branch of 2026-12-02, which shortens that path by a level but does
+  not take it out of the failing ones), and the storage tests are 2 to
+  7 % lower at 32 KB (the whole-cache clean's 96 more clocks and four
+  sets for an operation by index).
 - [x] **The phone's own figures** (2026-11-30): QDProbe ran on a real QD
   and on the released core. Table in docs/CPU.md (Differences from a real
   ARM925T), all of it in the log entry of that day; the entries below
@@ -168,12 +193,14 @@ Found by QDProbe on 2026-11-30. The aim is never below the phone.
   `model/hw/ngage_cbus.c`), the comments in `rtl/upp` and `NGage.sv` that
   speak of the stand-in or its audio device, and `NGage.sdc`'s two-clock
   set, which still names `upp_haudio`'s rate accumulator (it matches
-  nothing now; `upp_pcm`'s `facc` is written from the MDI side, and the
-  paths into it from `upp_mdi|control` and `wb_arb2|gnt` are among the
-  worst of the fits since pull request 10: a register on `pcm_link_up`
-  is the lead). And in the CPU's bench: `sim/cpu/tb/ngage.h` and `main.cpp`'s
-  `--machine ngage`, the October copy of the model's devices, which no
-  target uses any more (low; the CPU suite has to be rerun after it).
+  nothing now; `upp_pcm`'s `facc` is written from the MDI side; the
+  paths from `upp_mdi|control` are gone on the branch of 2026-12-02,
+  where the running flag is a register, and those from the bus's error
+  and the grants into the audio blocks meet timing in all but one fit of
+  twenty or forty). And in the CPU's bench: `sim/cpu/tb/ngage.h` and
+  `main.cpp`'s `--machine ngage`, the October copy of the model's devices,
+  which no target uses any more (low; the CPU suite has to be rerun after
+  it).
 - [ ] What the phone's DSP does with a sound buffer longer than a half
   (docs/UPP_WD2.md, "The DSP's PCM playback"): the core plays it past the
   half's end, into what the other half holds by then (low).
