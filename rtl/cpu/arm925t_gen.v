@@ -10840,6 +10840,12 @@ module arm925t_predict (
 	(* dont_retime *) reg [3:0] count;
 	reg [31:0] stack [0:7];
 	(* dont_retime *) reg [31:0] ras_top;
+	(* dont_retime *) reg push_r_v;
+	(* dont_retime *) reg push_a_v;
+	(* dont_retime *) reg [2:0] push_ptr_r;
+	(* dont_retime *) reg [2:0] push_ptr_a;
+	(* dont_retime *) reg [31:0] push_link_r;
+	(* dont_retime *) reg [31:0] push_link_a;
 	wire [31:0] call_link = (read_pc + (read_thumb ? 32'd2 : 32'd4)) | {31'd0, read_thumb};
 	reg [1:0] update_state;
 	wire write_enable = (i_update && !i_reset) && !i_clear;
@@ -10900,14 +10906,34 @@ module arm925t_predict (
 	assign o_hit = (read_valid_bit && (read_entry[TAG_W + 36-:((TAG_W + 36) >= 37 ? TAG_W + 0 : 38 - (TAG_W + 36))] == read_pc[31:INDEX_W + 1])) && (read_entry[36] == read_thumb);
 	assign o_taken = o_hit && read_entry[3];
 	assign o_target = ((read_entry[1-:2] == RETURN) && (count != 0) ? ras_top : read_entry[35-:32]);
-	assign o_state = (o_hit ? read_entry[3-:2] : 2'b01);
-	assign o_kind = read_entry[1-:2];
-	assign o_pointer = pointer;
-	assign o_count = count;
+	function automatic [31:0] staged_over;
+		input reg [2:0] at;
+		input reg [31:0] entry;
+		staged_over = (push_r_v && (push_ptr_r == at) ? push_link_r : (push_a_v && (push_ptr_a == at) ? push_link_a : entry));
+	endfunction
+	wire [2:0] repair_top = i_repair_pointer - 1'b1;
 	function automatic [2:0] sv2v_cast_3;
 		input reg [2:0] inp;
 		sv2v_cast_3 = inp;
 	endfunction
+	wire [2:0] repair_under = sv2v_cast_3(i_repair_pointer - 2'd2);
+	wire [2:0] under = sv2v_cast_3(pointer - 2'd2);
+	always @(posedge i_clk) begin
+		if (push_r_v)
+			stack[push_ptr_r] <= push_link_r;
+		else if (push_a_v)
+			stack[push_ptr_a] <= push_link_a;
+		push_ptr_r <= i_repair_pointer;
+		push_link_r <= i_repair_link;
+		push_ptr_a <= pointer;
+		push_link_a <= call_link;
+		push_r_v <= (!i_reset && i_repair) && (i_repair_action == CALL);
+		push_a_v <= ((((!i_reset && !i_repair) && !i_clear) && i_accept) && o_taken) && (read_entry[1-:2] == CALL);
+	end
+	assign o_state = (o_hit ? read_entry[3-:2] : 2'b01);
+	assign o_kind = read_entry[1-:2];
+	assign o_pointer = pointer;
+	assign o_count = count;
 	always @(posedge i_clk)
 		if (i_reset) begin
 			pointer <= 0;
@@ -10916,17 +10942,16 @@ module arm925t_predict (
 		else if (i_repair) begin
 			pointer <= i_repair_pointer;
 			count <= i_repair_count;
-			ras_top <= stack[i_repair_pointer - 1'b1];
+			ras_top <= staged_over(repair_top, stack[repair_top]);
 			case (i_repair_action)
 				CALL: begin
-					stack[i_repair_pointer] <= i_repair_link;
 					ras_top <= i_repair_link;
 					pointer <= i_repair_pointer + 1'b1;
 					count <= (i_repair_count == 8 ? 4'd8 : i_repair_count + 1'b1);
 				end
 				RETURN:
 					if (i_repair_count != 0) begin
-						ras_top <= stack[sv2v_cast_3(i_repair_pointer - 2'd2)];
+						ras_top <= staged_over(repair_under, stack[repair_under]);
 						pointer <= i_repair_pointer - 1'b1;
 						count <= i_repair_count - 1'b1;
 					end
@@ -10945,7 +10970,6 @@ module arm925t_predict (
 		else if (i_accept && o_taken)
 			case (read_entry[1-:2])
 				CALL: begin
-					stack[pointer] <= call_link;
 					ras_top <= call_link;
 					pointer <= pointer + 1'b1;
 					if (count != 8)
@@ -10953,7 +10977,7 @@ module arm925t_predict (
 				end
 				RETURN:
 					if (count != 0) begin
-						ras_top <= stack[sv2v_cast_3(pointer - 2'd2)];
+						ras_top <= staged_over(under, stack[under]);
 						pointer <= pointer - 1'b1;
 						count <= count - 1'b1;
 					end

@@ -82,12 +82,14 @@ units: units-frontend units-decode units-execute units-proofs
 # the phone's against the phone's, over arbitrary inputs.
 # The timing changes of 2026-12-02, each against the part before it (the
 # sources of 631b6a0, read from git), in every clock:
-#   the cache unit, with its valid flags by groups of sets and its dirty writes in their new order.
+#   the cache unit, with its valid flags by groups of sets and its dirty writes in their new order;
+#   the predictor, with its return stack written a clock later.
 units-proofs:
 	$(PY) $(HERE)/units/lock_summary.py
 	$(PY) $(HERE)/units/metadata_miter.py
 	$(PY) $(HERE)/units/small_cache_miter.py
 	$(PY) $(HERE)/units/valid_group_miter.py
+	$(PY) $(HERE)/units/return_stack_miter.py
 
 units-execute:
 	$(HERE)/units/execute_leaves.sh
