@@ -92,7 +92,11 @@ needs looking at again under the original NOS before it is worked on.
   starts 150 failing endpoints a fit, a quarter of them the copies of the
   CPU's reset register (copies for its consumer groups, as the MMU enable
   got); the return stack's top register and the fetch queue's head
-  register; the dirty RAM's scan. Compare trees on twenty seeds built the
+  register; the dirty RAM's scan. And one path by itself: the date
+  converter's day number (`pmm_date`, up to 22 logic levels in the one
+  clock of its start), which fails in every fit and is the worst path of
+  all in 11 of that tree's 80 slow-corner reports, the best seed's among
+  them. Compare trees on twenty seeds built the
   same day, with a copy that differs by an unread register as the
   control: four seeds of one netlist do not rank changes worth less than
   0.4 ns.

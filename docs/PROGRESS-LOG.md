@@ -12546,6 +12546,16 @@ reason these changes give.
    decode's D2), which the log of 2026-11-16 found to need a deeper
    pipeline.
 
+One path outside those groups has a line of its own. The date converter
+(`rtl/mister/pmm_date.sv`) forms the day number from the RTC's date
+through 18 to 22 logic levels (8.4 ns of cells, 2.3 of wire) into `mul_a`
+in the one clock of its `start`. It fails in every fit of either tree
+(17 endpoints a corner, by up to 2.3 ns), and in 11 of the final tree's
+80 slow-corner reports it is the worst path of all, the -40C corner of
+the best seed among them (-1.384; the next path there is -1.315). If the
+date is settled a clock before `start`, which has to be shown first, a
+register on the day number is exact.
+
 And for the method: compare trees on twenty seeds built the same day,
 with a copy that differs by an unread register as the control; read a
 change's own path group before the worst slack; do not judge by the
