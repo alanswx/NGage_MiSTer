@@ -84,7 +84,8 @@ units: units-frontend units-decode units-execute units-proofs
 # sources of 631b6a0, read from git), in every clock:
 #   the cache unit, with its valid flags by groups of sets and its dirty writes in their new order;
 #   the predictor, with its return stack written a clock later;
-#   the fetch stage, with its queue written a clock later.
+#   the fetch stage, with its queue written a clock later;
+#   the execute stage's training fields, loaded without A's finish.
 # And CP15's two MMU enable registers against each other.
 units-proofs:
 	$(PY) $(HERE)/units/lock_summary.py
@@ -93,6 +94,7 @@ units-proofs:
 	$(PY) $(HERE)/units/valid_group_miter.py
 	$(PY) $(HERE)/units/return_stack_miter.py
 	$(PY) $(HERE)/units/fetch_queue_miter.py
+	$(PY) $(HERE)/units/btb_payload.py
 	$(PY) $(HERE)/units/mmu_en_copy.py
 
 units-execute:

@@ -7925,6 +7925,15 @@ module arm925t_execute (
 						a[0 + (src * 6)+:6] <= take_of(late_hold[2 * (src * 2)+:4], ((src == 0) && (a[263-:4] == BLOCK)) && !a[253]);
 				end
 			end
+			if (a_valid) begin
+				o_btb_pc <= a[451-:32];
+				o_btb_thumb <= a[255];
+				o_btb_taken <= condition_pass;
+				o_btb_hit <= a[247];
+				o_btb_state <= a[246-:2];
+				o_btb_target <= (a[263-:4] == BX ? {right_a[31:2], right_a[1] & right_a[0], right_a[0]} : {a[355:325], a[255]});
+				o_btb_kind <= ((a[263-:4] == SUFFIX) || ((a[263-:4] == BR) && a[412]) ? 2'd1 : ((a[263-:4] == BX) && (a[391:388] == 14) ? 2'd2 : 2'd0));
+			end
 			if (product_phase)
 				multiply_product_ready <= 1;
 			if (mac_phase) begin
@@ -7937,14 +7946,7 @@ module arm925t_execute (
 				o_serial_continue <= ((((a[263-:4] == MSR) && !a[410]) && a[404]) && msr_same_mode) && !a[254];
 				if ((a[263-:4] == BLOCK) && a[253])
 					block_base <= left_a;
-				o_btb_pc <= a[451-:32];
-				o_btb_thumb <= a[255];
 				o_btb_update <= (((a[263-:4] == BR) || (a[263-:4] == BX)) || ((a[263-:4] == SUFFIX) && a[251])) && !a[254];
-				o_btb_taken <= condition_pass;
-				o_btb_hit <= a[247];
-				o_btb_state <= a[246-:2];
-				o_btb_target <= (a[263-:4] == BX ? {right_a[31:2], right_a[1] & right_a[0], right_a[0]} : {a[355:325], a[255]});
-				o_btb_kind <= ((a[263-:4] == SUFFIX) || ((a[263-:4] == BR) && a[412]) ? 2'd1 : ((a[263-:4] == BX) && (a[391:388] == 14) ? 2'd2 : 2'd0));
 				o_redirect <= wrong_prediction;
 				o_redirect_target <= {actual_target[31:1], 1'b0};
 				o_redirect_thumb <= actual_thumb;
