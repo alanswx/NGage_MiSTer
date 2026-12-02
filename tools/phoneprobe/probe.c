@@ -63,11 +63,20 @@ kernel k_ldr_use4, k_ldr_nouse4, k_ldrb_use4, k_ldrb_nouse4, k_ldrsh_use4, k_str
 kernel k_stmldm, k_call_bx, k_call_mov, k_ldrpc, k_shreg4, k_thumb_loop;
 kernel k_chase4, k_rd_stride, k_wr_stride, k_ldst_stride, k_stld_stride;
 kernel k_wburst, k_wburst_ref, k_sled, k_sum32;
-extern const u32 sled_stub[4];
+extern const u32 sled_stub[4], sled_stub_b[4];
 
 /* ---- state ---- */
 
-#define VERSION "1"
+#define VERSION "2"
+#ifndef APPNAME
+#define APPNAME "QDProbe"	/* build.sh also makes QDQuick: -DQUICK, the open questions only */
+#endif
+#ifdef QUICK
+#define MODE "quick"
+#else
+#define MODE "full"
+#endif
+#define APPDIR "?:\\System\\Apps\\" APPNAME "\\"
 #define KB 1024u
 #define MB (1024u * 1024u)
 #define ROM_BASE 0x50000000u
@@ -83,7 +92,8 @@ struct ctx {
 	u8 *data;		/* data chunk: test area, then SCRATCH */
 	u32 data_size;		/* size of the test area */
 	u8 *scratch;
-	u8 *code;		/* code chunk: the sled */
+	u8 *code;		/* code chunk: the sled, its branch in a stub's third word */
+	u8 *code_b;		/* a second one, the branch in the second word */
 	u32 code_size;
 	u32 rom_size;
 	u32 tests;
@@ -270,6 +280,31 @@ static void chase(struct ctx *x, const char *name, u32 count, u32 stride,
 		ring(x->data, count, stride, wobble, scrambled), 0, 0, 4, target);
 }
 
+/* wait until the phone has stopped doing other things: two readings of the
+   plain loop in a row within 2 % of the fastest seen (at most 90 s) */
+static void settle(struct ctx *x)
+{
+	u32 iters = 1, t, best = 0xffffffffu, prev = 0, n = 0, t0 = User_TickCount();
+
+	for (;;) {
+		t = timed(k_loop, iters, 0, 0, 0);
+		if (t >= 8 || iters >= 0x08000000u)
+			break;
+		iters *= t < 2 ? 8 : 2;
+	}
+	iters = (u32)((u64)iters * 48 / (t ? t : 1));
+	do {
+		t = timed(k_loop, iters, 0, 0, 0);
+		n++;
+		if (t < best)
+			best = t;
+		if (prev && t * 50 <= best * 51 && prev * 50 <= best * 51)
+			break;
+		prev = t;
+	} while (User_TickCount() - t0 < 90 * 64);
+	s(x, "settle"); u(x, n); u(x, best); u(x, t); u(x, User_TickCount() - t0); end(x);
+}
+
 static u32 k_memcpy(u32 iters, u32 to, u32 from, u32 length)
 {
 	while (iters--)
@@ -347,6 +382,26 @@ static void info(struct ctx *x)
 	s(x, "fastcounter"); h(x, f0); h(x, f1); u(x, f1 - f0); end(x);
 }
 
+/* the three loops report.py reads the clock from */
+static void clockloops(struct ctx *x)
+{
+	measure(x, "cpu.loop", 0, 0, k_loop, 0, 0, 0, 1, 128);
+	measure(x, "cpu.loop_add", 4, 0, k_loop_add4, 0, 0, 0, 1, 128);
+	measure(x, "cpu.loop_add", 8, 0, k_loop_add8, 0, 0, 0, 1, 128);
+}
+
+/* multiplies by multipliers of other shapes: p1 is the index into v */
+static void mulx(struct ctx *x)
+{
+	static const u32 v[] = { 0xff, 0xffff, 0xffffff, 0xffffffffu, 0x80000000u, 0x00800000u };
+	u32 i;
+	for (i = 0; i < sizeof v / sizeof *v; i++) {
+		measure(x, "cpu.mul_by", i, 0, k_mul4, 0x12345, v[i], 0, 1, 128);
+		measure(x, "cpu.umull_by", i, 0, k_umull4, 0x12345, v[i], 0, 1, 128);
+		measure(x, "cpu.smull_by", i, 0, k_smull4, 0x12345, v[i], 0, 1, 128);
+	}
+}
+
 static void cpu(struct ctx *x)
 {
 	enum { T = 128 };
@@ -354,9 +409,7 @@ static void cpu(struct ctx *x)
 
 	w[0] = 0x12345678;
 	w[1] = (u32)&w[1];
-	measure(x, "cpu.loop", 0, 0, k_loop, 0, 0, 0, 1, T);
-	measure(x, "cpu.loop_add", 4, 0, k_loop_add4, 0, 0, 0, 1, T);
-	measure(x, "cpu.loop_add", 8, 0, k_loop_add8, 0, 0, 0, 1, T);
+	clockloops(x);
 	measure(x, "cpu.thumb_loop", 0, 0, k_thumb_loop, 0, 0, 0, 1, T);
 	measure(x, "cpu.branch_not_taken", 4, 0, k_nt4, 0, 0, 0, 1, T);
 	measure(x, "cpu.branch_taken", 4, 0, k_tk4, 0, 0, 0, 1, T);
@@ -471,11 +524,13 @@ static void memory(struct ctx *x)
 	measure(x, "m.memcopy", 64, 0, k_memcpy, a, a + 4096, 64, 1, T);
 }
 
-static void sled(struct ctx *x, const char *name, u32 count, u32 stride)
+/* stubs of a sled: code is its chunk, bias the distance from a stub's start
+   to where its branch's PC points (16 for the first sled, 12 for the second) */
+static void sled(struct ctx *x, const char *name, const u8 *code, u32 bias, u32 count, u32 stride)
 {
-	if ((count - 1) * stride + 16 > x->code_size)
+	if (!code || (count - 1) * stride + 16 > x->code_size)
 		return;
-	measure(x, name, stride, count, k_sled, (u32)x->code, count, stride - 16, count, 64);
+	measure(x, name, stride, count, k_sled, (u32)code, count, stride - bias, count, 64);
 }
 
 static void icache(struct ctx *x)
@@ -491,25 +546,100 @@ static void icache(struct ctx *x)
 				    68, 72, 80, 96, 120 };
 	u32 i;
 
-	if (!x->code)
-		return;
 	for (i = 0; i < sizeof strides / sizeof *strides; i++)
-		sled(x, "i.stride", R / strides[i], strides[i]);
+		sled(x, "i.stride", x->code, 16, R / strides[i], strides[i]);
 	for (i = 0; i < sizeof sizes; i++)
-		sled(x, "i.size", sizes[i] * KB / 16, 16);
+		sled(x, "i.size", x->code, 16, sizes[i] * KB / 16, 16);
 	for (i = 0; i < sizeof k8k; i++)
-		sled(x, "i.ways", k8k[i], 8192);
+		sled(x, "i.ways", x->code, 16, k8k[i], 8192);
 	for (i = 0; i < sizeof kfew; i++) {
-		sled(x, "i.ways", kfew[i], 4096);
-		sled(x, "i.ways", kfew[i], 16384);
-		sled(x, "i.ways", kfew[i], 65536);
+		sled(x, "i.ways", x->code, 16, kfew[i], 4096);
+		sled(x, "i.ways", x->code, 16, kfew[i], 16384);
+		sled(x, "i.ways", x->code, 16, kfew[i], 65536);
 	}
 	for (i = 0; i < sizeof k1k; i++)
-		sled(x, "i.ways", k1k[i], 1024);
+		sled(x, "i.ways", x->code, 16, k1k[i], 1024);
 	for (i = 0; i < sizeof k256; i++)
-		sled(x, "i.ways", k256[i], 256);
+		sled(x, "i.ways", x->code, 16, k256[i], 256);
 	for (i = 0; i < sizeof pages; i++)
-		sled(x, "i.tlb", pages[i], 4096 + 16);
+		sled(x, "i.tlb", x->code, 16, pages[i], 4096 + 16);
+}
+
+/*
+ * The code cache's line length. The first sled's stub branches from its
+ * third word, so the two words fetched behind the branch reach into the
+ * next 16 bytes; the second sled's stub ("j") branches from its second word
+ * and they stay inside the stub. With 32-byte lines a stub every 32 bytes
+ * costs twice a stub every 16 in both sleds; with 16-byte lines it costs
+ * the same in the second.
+ */
+static void iline(struct ctx *x)
+{
+	enum { R = 128 * KB };
+	static const u16 strides[] = { 16, 32, 48, 64, 128, 256 };
+	static const u16 n16[] = { 512, 1024, 1152, 1280, 1536, 2048 };
+	static const u16 n32[] = { 256, 512, 576, 640, 768, 1024 };
+	static const u8 k[] = { 1, 2, 3, 4, 5, 8 };
+	u32 i;
+
+	if (!x->code || !x->code_b)
+		return;
+	/* after this the code cache holds lines of the first sled only: nothing
+	   stale can stand at the second sled's addresses */
+	k_sled(4, (u32)x->code, 2048, 0);
+	sled(x, "i.stride", x->code, 16, R / 16, 16);
+	sled(x, "i.stride", x->code, 16, R / 32, 32);
+	sled(x, "i.ways", x->code, 16, 3, 8192);
+	sled(x, "i.ways", x->code, 16, 4, 8192);
+	for (i = 0; i < sizeof strides / sizeof *strides; i++)
+		sled(x, "j.stride", x->code_b, 12, R / strides[i], strides[i]);
+	for (i = 0; i < sizeof n16 / sizeof *n16; i++)
+		sled(x, "j.size", x->code_b, 12, n16[i], 16);
+	for (i = 0; i < sizeof n32 / sizeof *n32; i++)
+		sled(x, "j.size", x->code_b, 12, n32[i], 32);
+	for (i = 0; i < sizeof k; i++)
+		sled(x, "j.ways", x->code_b, 12, k[i], 8192);
+	sled(x, "j.ways", x->code_b, 12, 3, 16384);
+	sled(x, "j.ways", x->code_b, 12, 4, 16384);
+}
+
+/* three loads that share a set, at other distances and other places: on the
+   phone they cost 39 clocks each 4 KB apart and 30 from 8 KB on */
+static void dscan(struct ctx *x)
+{
+	static const u8 pages[] = { 1, 2, 3, 4, 5, 6, 7, 15, 16, 17 };
+	u32 i;
+	for (i = 0; i < sizeof pages; i++)
+		chase(x, "d.three", 3, pages[i] * 4096u, 0, 0, 64);
+	for (i = 1; i <= 3; i++)
+		if (i * 256 * KB + 3 * 4096 <= x->data_size)
+			measure(x, "d.three_at", i * 256, 4096, k_chase4,
+				ring(x->data + i * 256 * KB, 3, 4096, 0, 0), 0, 0, 4, 64);
+}
+
+/* what a call costs when the code cache holds none of its code: 2048 stubs
+   of the first sled (32 KB, every line of the cache twice over), then
+   nothing (0), User::TickCount (1) or Mem::Copy of 64 bytes (2), whose code
+   is in the ROM, in flash */
+static u32 k_cold(u32 iters, u32 entry, u32 what, u32 scratch)
+{
+	while (iters--) {
+		k_sled(1, entry, 2048, 0);
+		if (what == 1)
+			User_TickCount();
+		else if (what == 2)
+			Mem_Copy((void *)scratch, (const void *)(scratch + 256), 64);
+	}
+	return 0;
+}
+
+static void cold(struct ctx *x)
+{
+	u32 i;
+	if (!x->code)
+		return;
+	for (i = 0; i < 3; i++)
+		measure(x, "i.cold", i, 0, k_cold, (u32)x->code, i, (u32)x->scratch + 1024, 1, 256);
 }
 
 /* write, read back and delete a file of length bytes; ticks and wrong bytes */
@@ -581,10 +711,37 @@ static void romsums(struct ctx *x)
 	end(x);
 }
 
+/* a chunk of copies of a 16-byte stub; 0 when there is no memory for it */
+static u8 *make_sled(struct ctx *x, const char *label, const u32 *stub, u32 size)
+{
+	struct RHandle c;
+	u32 *p, i;
+	int r = RChunk_CreateLocalCode(&c, (int)size, (int)size, 0);
+
+	s(x, label); d(x, r);
+	if (r != 0) {
+		r = RChunk_CreateLocal(&c, (int)size, (int)size, 0);
+		d(x, r);
+	}
+	if (r != 0) {
+		end(x);
+		return 0;
+	}
+	p = (u32 *)RChunk_Base(&c);
+	for (i = 0; i < size / 4; i++)
+		p[i] = stub[i & 3];
+	User_IMB_Range(p, p + size / 4);
+	/* and push what the data cache still holds of it out to memory */
+	for (i = 0; i < 4; i++)
+		k_rd_stride(1, (u32)x->data, x->data_size / 16, 16);
+	h(x, (u32)p); end(x);
+	return (u8 *)p;
+}
+
 void probe_main(void)
 {
 	struct ctx x;
-	struct RHandle dchunk, cchunk;
+	struct RHandle dchunk;
 	struct TPtrC16 des;
 	u16 nm[64];
 	u32 t0, size, i;
@@ -595,19 +752,19 @@ void probe_main(void)
 	if (RFs_Connect(&x.fs, -1) != 0)
 		return;
 	for (x.drive = 'E'; x.drive >= 'C' && !x.out_ok; x.drive -= 2) {
-		path(&des, nm, x.drive, "?:\\System\\Apps\\QDProbe\\");
+		path(&des, nm, x.drive, APPDIR);
 		RFs_MkDirAll(&x.fs, &des);
-		path(&des, nm, x.drive, "?:\\System\\Apps\\QDProbe\\result.txt");
+		path(&des, nm, x.drive, APPDIR "result.txt");
 		if (RFile_Replace(&x.out, &x.fs, &des, EFileWrite) == 0)
 			x.out_ok = 1;
 	}
 	x.drive += 2;
 	if (!x.out_ok) {
-		show("QDProbe: no result file");
+		show(APPNAME ": no result file");
 		return;
 	}
-	show("QDProbe started");
-	s(&x, "qdprobe " VERSION); end(&x);
+	show(APPNAME " started");
+	s(&x, "qdprobe " VERSION " " MODE); end(&x);
 	UserHal_TickPeriod(&us);
 	x.tick_us = us > 0 ? (u32)us : 15625;
 
@@ -628,56 +785,56 @@ void probe_main(void)
 	}
 	end(&x);
 	if (!x.data) {
-		show("QDProbe: no memory");
+		show(APPNAME ": no memory");
 		RFsBase_Close(&x.out);
 		return;
 	}
 
-	/* the code chunk: 512 KB of the 16-byte stub */
-	size = 512 * KB;
-	r = RChunk_CreateLocalCode(&cchunk, (int)size, (int)size, 0);
-	s(&x, "codechunk"); d(&x, r);
-	if (r != 0) {
-		r = RChunk_CreateLocal(&cchunk, (int)size, (int)size, 0);
-		d(&x, r);
-	}
-	if (r == 0) {
-		u32 *p = (u32 *)RChunk_Base(&cchunk);
-		for (i = 0; i < size / 4; i++)
-			p[i] = sled_stub[i & 3];
-		User_IMB_Range(p, p + size / 4);
-		/* and push what the data cache still holds of it out to memory */
-		for (r = 0; r < 4; r++)
-			k_rd_stride(1, (u32)x.data, x.data_size / 16, 16);
-		x.code = (u8 *)p;
-		x.code_size = size;
-		h(&x, (u32)p);
-	}
-	end(&x);
+	/* the two sleds: 512 KB of a 16-byte stub each */
+	x.code_size = 512 * KB;
+	x.code = make_sled(&x, "codechunk", sled_stub, x.code_size);
+	x.code_b = make_sled(&x, "codechunk_b", sled_stub_b, x.code_size);
 
 	info(&x);
-	show("QDProbe 1/7: processor");
-	User_After(3000000);	/* the phone is still busy with the start of the application */
+	settle(&x);
+#ifdef QUICK
+	clockloops(&x);
+	mulx(&x);
+	show(APPNAME " 1/3: code cache");
+	iline(&x);
+	show(APPNAME " 2/3: data cache");
+	dscan(&x);
+	show(APPNAME " 3/3: cold calls");
+	cold(&x);
+	clockloops(&x);
+#else
+	show(APPNAME " 1/7: processor");
 	cpu(&x);
-	show("QDProbe 2/7: data cache");
+	mulx(&x);
+	show(APPNAME " 2/7: data cache");
 	dcache(&x);
-	show("QDProbe 3/7: code cache");
+	dscan(&x);
+	show(APPNAME " 3/7: code cache");
 	icache(&x);
-	show("QDProbe 4/7: data TLB");
+	iline(&x);
+	cold(&x);
+	show(APPNAME " 4/7: data TLB");
 	dtlb(&x);
-	show("QDProbe 5/7: memory");
+	show(APPNAME " 5/7: memory");
 	memory(&x);
 	/* the processor's figures once more: another thread's work only ever adds
 	   time, so the smaller of two readings taken minutes apart is the loop's */
 	cpu(&x);
-	show("QDProbe 6/7: files");
-	storage(&x, x.drive, "?:\\System\\Apps\\QDProbe\\io.tmp", 128 * KB);
+	mulx(&x);
+	show(APPNAME " 6/7: files");
+	storage(&x, x.drive, APPDIR "io.tmp", 128 * KB);
 	if (x.drive != 'C')
 		storage(&x, 'C', "?:\\qdprobe.tmp", 64 * KB);
-	show("QDProbe 7/7: ROM");
+#endif
+	show(APPNAME ": ROM");
 	romsums(&x);
 	s(&x, "done"); u(&x, x.tests); u(&x, User_TickCount() - t0); end(&x);
 	RFsBase_Close(&x.out);
-	show("QDProbe finished");
+	show(APPNAME " finished");
 	User_After(1500000);
 }

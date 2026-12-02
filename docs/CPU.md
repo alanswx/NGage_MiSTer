@@ -364,14 +364,15 @@ Functional:
   queue drains in order ahead of any later fill, table walk or
   maintenance write, c7,c10,4 waits for it, and a bus error on a posted
   write is dropped. Still unlike the part: four entries instead of 17
-  words; an uncached SWP stays synchronous; a store miss whose victim is
+  words (the phone measures 16 to 17); an uncached SWP stays synchronous; a store miss whose victim is
   a dirty copy of the same physical line cleans and fills as before; with
   W clear a store miss allocates, as every store miss did until this
   change ([the write-allocation analysis](consults/2026-10-23-codex-walloc-report.md)).
   Tests: walloc_posted_rtl.S, buffer_modes.S; the allocation tests
   (walloc, dstore, dcsize, dhold, dhum) run with W clear.
 - The TLBs are a buffer per page size instead of the ARM925T's 64-entry
-  fully associative TLBs: sections, large and tiny pages direct-mapped,
+  fully associative TLBs (measured on the phone: 64 entries on each
+  side): sections, large and tiny pages direct-mapped,
   small pages set-associative (since 2026-11-15). With one way, two small
   pages 1 MB apart evicted each other at every access, a two-level walk
   each time, and EKA1's chunks start on megabyte boundaries, so pages at
@@ -417,6 +418,58 @@ ARM9TDMI's; see The pipeline above for where the exact counts are kept):
   not the ARM9TDMI's one or two interlock cycles.
 - A line is fetched in full on a miss; a store that is not posted (W
   clear, or C=0 B=0) waits until the bus acknowledges it.
+
+Measured on a real N-Gage QD (2026-11-30). `tools/phoneprobe` builds
+QDProbe, a program for the phone's menu that times loops against the
+64 Hz tick; the same file ran on the core (NGage_20261128.rbf, CPU caches
+Real). The results are in `tools/phoneprobe/results`, and
+`report.py PHONE CORE` prints them side by side. In clocks, the loop's
+own instructions taken off; the full table and the method are in
+docs/PROGRESS-LOG.md (2026-11-30):
+
+| | phone | core |
+|---|---|---|
+| Taken branch | 3 | 1 predicted, 7 mispredicted |
+| bl and return | 6 | 2 |
+| ldr pc | 5 | 3 |
+| add pc, pc, register | 3 | 10 (rarely predicted) |
+| MUL | 2 + m, m = 1 to 4 by the multiplier's significant bytes | 2 |
+| UMULL, SMULL | 3 + m | 2 |
+| ldr and an add that uses it | 3 | 3.75 |
+| ldr and an add that does not | 2 | 3.5 |
+| ldrb or ldrsh and an add that uses it | 4 | 3.75 |
+| stm of 8 and ldm of 8 | 17 | 16 |
+| I line fill | 16.3 | 8 to 9 after the line before it, 21 to 22 otherwise |
+| D line fill from SDRAM, same row | 20.4 to 20.9 | 13.6 to 17.5 |
+| D line fill from SDRAM after a row change | 28.5 | 22.9 |
+| D line fill from flash | 46 | 10.8 |
+| Store to SDRAM, sustained | 6.1 a word | 3.1 a word |
+| Write buffer | 16 to 17 words | 4 to 6 words |
+| Dirty line's write-back | 32 | 8.5 to 13.6 |
+| TLB entries, data and code | 64 and 64 | no miss up to 384 and 120 pages |
+| TLB miss | about 30 (the data side 45 in one of two runs) | not measured |
+| User::TickCount in a loop | 57.7 | 74.0 |
+| Mem::Copy of 64 bytes | 116.5 | 195.0 |
+
+What the phone showed beyond the table:
+
+- The cache geometry is the ARM925T's in every figure (8 KB and 16 KB,
+  2 ways, 16-byte lines), and the clock is 104 MHz.
+- A store allocates no line, and a load after it still misses, as here
+  with W set.
+- The phone completes the fill of a line it fetched behind a taken
+  branch. This CPU does not.
+- Three lines in one D set miss every time on the phone, as with this
+  CPU's LRU. Three lines in one I set miss two times in three on the
+  phone (random replacement gives that) and every time here.
+- The TLBs behave as 64 entries with random replacement: no miss up to
+  64 pages, a gradual rise after.
+
+Open in the core's own figures (not traced yet): 17 and 24 loads 1 KB
+apart cost 31.7 and 56.9 clocks a load where 16 and 32 cost 25.1; a load
+followed by an add that does not use it costs 1.5 clocks more than the
+two instructions; the jump by a register is predicted in one layout
+only.
 - CP15 operations wait for older instructions to retire.
 - Memory is the MiSTer's: SDRAM and flash-in-DDR3 timing, not the
   phone's (docs/UPP_WD2.md).
@@ -691,8 +744,10 @@ The goal is ARM9TDMI cycle counts at 104 MHz, without changing behaviour.
    shift, +2 when it writes the PC; loads 1 plus the load-use interlock;
    LDM/STM by register count; multiplies by operand size; branches 3;
    exception entry), plus the ARM925T's memory side: cache misses with
-   16-byte line fills at the UPP_WD2 memory timing, and the write buffer
-   (depth and drain rules from the ARM925T TRM, to be confirmed).
+   16-byte line fills at the UPP_WD2 memory timing, and the write buffer.
+   The phone's own figures for all of these were measured on 2026-11-30
+   (the table under Differences from a real ARM925T): they are the
+   model's numbers, in place of the manuals'.
 2. Clock-enable throttling: a cycle accountant beside the writeback stage
    adds up the ARM9TDMI cost of each retired instruction, and the core
    runs with a clock enable that holds it (all stages, and the bus
@@ -704,8 +759,9 @@ The goal is ARM9TDMI cycle counts at 104 MHz, without changing behaviour.
    rates (and so the time between bus accesses) match and the index
    operations address real ways. Still unlike the part: a cache turned off loses its contents (a
    store miss no longer allocates when W is set, see above).
-4. Measure against the model and known firmware timing loops (the boot's
-   delay loops, the kernel's tick calibration), then tune.
+4. Measure with QDProbe against the phone's result
+   (`tools/phoneprobe/results`) and against known firmware timing loops
+   (the boot's delay loops, the kernel's tick calibration), then tune.
 
 ## Remaining gaps
 

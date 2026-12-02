@@ -84,19 +84,56 @@ needs looking at again under the original NOS before it is worked on.
   by sixteen sets as its dirty bits are (64 flags a way instead of 256),
   and the storage tests are 2 to 7 % lower at 32 KB (the whole-cache
   clean's 96 more clocks and four sets for an operation by index).
+- [x] **The phone's own figures** (2026-11-30): QDProbe ran on a real QD
+  and on the released core. Table in docs/CPU.md (Differences from a real
+  ARM925T), all of it in the log entry of that day; the entries below
+  carry its numbers, in clocks.
 - [ ] Flash and SDRAM bus timing: the memory controller's registers are
-  storage and flash reads come at the core's own speed; the phone's flash
-  runs at a third of the CPU clock (medium).
+  storage and flash reads come at the core's own speed. Measured: a D
+  line from flash 46 on the phone, 10.8 here; from SDRAM 20.4 to 20.9
+  (28.5 after a row change) against 13.6 to 17.5 (22.9); a store to
+  SDRAM 6.1 a word against 3.1; a dirty line's write-back 32 against 8.5
+  to 13.6; system calls whose code is not in the cache 804 and 1,286
+  against 358 and 841 (medium).
+- [ ] The write buffer holds 16 to 17 words on the phone, 4 to 6 here
+  (low to medium).
 - [ ] Flash program and erase times (assumed values) and the MMC clock
   (26 MHz against 8.66 MHz, `MMC_DIV`): Contacts, Calendar and Disk Access
   run 1.3 to 5.8 times the phone (low).
-- [ ] CPU cycle timing: no branch predictor on the phone, multiplies of 3
-  to 7 cycles (high; the plan is in docs/CPU.md).
+- [ ] CPU cycle timing: no branch predictor on the phone (a taken branch
+  3, bl and return 6, here 1 and 2), MUL of 3 to 6 and long multiplies of
+  4 to 7 (here 2) (high; the plan is in docs/CPU.md).
 - [ ] The instruction side walks a page twice after a TLB miss (found
   2026-11-15; low to medium).
 - [ ] Section, large-page and tiny-page TLBs are still one way; whether to
   model the phone's 64-entry fully associative TLBs outright (open
-  question, see the log).
+  question, see the log). Measured: the phone misses from 65 pages on
+  either side, about 30 clocks a miss (the data side 45 in one of two
+  runs); the core does not miss up to 384 data pages and 120 code pages.
+- [ ] The phone completes the fill of a line it fetched behind a taken
+  branch, and its I-cache replaces at random (three lines in a set miss
+  two times in three, here every time). Neither is modelled (medium).
+
+## Speed fidelity (the core is slower than the phone here)
+
+Found by QDProbe on 2026-11-30. The aim is never below the phone.
+
+- [ ] A mispredicted branch costs 7 clocks, the phone's taken branch 3: a
+  branch taken every other time makes its loop 11.5 clocks against 7.5.
+- [ ] A jump by a register (add pc, pc, register) costs 10 clocks against
+  3. It is predicted in one layout only (stubs 4,112 bytes apart, at most
+  32 of them); why is not traced.
+- [ ] A load followed by an add costs 3.75 clocks when the add uses the
+  value and 3.5 when it does not; the phone 3 and 2. The 1.5 clocks of
+  the second case are not explained.
+- [ ] Small system calls in a loop: User::TickCount 74.0 against 57.7,
+  Mem::Copy of 64 bytes 195.0 against 116.5. Probably the three above
+  together; not traced.
+- [ ] A jump to a code line that is not in the cache and does not follow
+  the last one filled: a sled stub costs 32.9 against 20.6.
+- [ ] 17 and 24 loads 1 KB apart cost 31.7 and 56.9 clocks a load, where
+  16 and 32 cost 25.1 (the phone: 31.3 for all). Not explained; first
+  step is the CPU simulation.
 
 ## Things a player can run into
 

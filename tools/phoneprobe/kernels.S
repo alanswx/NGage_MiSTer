@@ -352,6 +352,16 @@ sled_stub:
 	add	pc, pc, r2		@ to this stub + 16 + r2
 	nop
 
+@ The second sled's stub: the branch is its second word, so the two words the
+@ pipeline fetches behind a taken branch are still inside the stub's 16 bytes.
+	.balign 16
+	.global sled_stub_b
+sled_stub_b:
+	subs	r1, r1, #1
+	addne	pc, pc, r2		@ to this stub + 12 + r2
+	bx	lr
+	nop
+
 @ word sum of a range: a = base, b = words (iters is 1)
 KERNEL k_sum32
 	mov	r0, #0

@@ -11895,3 +11895,185 @@ same day, 0.08 ns better and without sound in Tony Hawk. `NGage.qsf`
 names seed 90. The file ran on the board on the 28th (first start,
 SPMark04 in both cache settings, Tony Hawk into play); its sound has
 still not been listened to.
+
+## 2026-11-30: the real phone measured, and the same program on the core
+
+QDProbe ran twice on the user's N-Gage QD and once on the released core.
+The phone's `*#0000#` says "V 04.10 09-09-2004 RH-29", and every megabyte
+of its ROM but the first sums as our 4.10 image's does (in the first the
+header's time stamp and checksum words differ, offsets 0x84 and 0xA8): it
+runs the firmware the core and the model run.
+
+Result files, in `tools/phoneprobe/results`:
+`phone-rh29-4.10-20261130.txt` (version 1 of the program),
+`phone-rh29-4.10-20261130-v2.txt` (version 2),
+`core-NGage_20261128-real-20261130.txt` (the core, version 2) and the
+model's two. `report.py FILE [OTHER]` prints one or two of them in
+processor clocks; every figure below is from it. Per-instruction figures
+have the loop's own subs and bne taken off (4 clocks on the phone, 2 on
+the core).
+
+**Version 2 of the program** (`build.sh` makes `QDProbe.app`, about
+eleven minutes, and `QDQuick.app`, the new tests only): a second code
+sled whose stubs branch from their second word ("j" tests, against "i"
+whose branch is the third word), multiplies by six multiplier shapes,
+three loads in one D set at ten spacings and four places, two system
+calls made with nothing of theirs in the code cache, and a wait at the
+start until two readings of one loop agree. The first run's first dozen
+processor loops ran 30 to 45 % slow while the phone was still listing the
+card's programs; the report keeps the faster of the two passes.
+
+**The processor is the TI ARM925T at 104 MHz.** Not the ARM920T: the
+caches are the 925T's.
+- Clock: subs and a taken bne cost 4.00 clocks; the add loops give
+  103.7 MHz (102.6 in the first run), and the HAL says 104,000 kHz.
+- D-cache 8 KB, I-cache 16 KB, each 2 ways, 16-byte lines in both. A load
+  every 16 bytes hits up to 8 KB and always misses from 12 KB; two lines
+  4 KB apart stay, three do not; 32 lines 256 bytes apart stay, 33 do
+  not. Code hits up to 16 KB, and two stubs 8 KB apart stay.
+- The I-cache's line length took the second sled. In the first run a stub
+  every 32 bytes cost twice a stub every 16 (40.6 against 20.6 clocks).
+  With the branch in the stub's second word both cost the same (20.6 and
+  20.3). So the lines are 16 bytes, and **the phone completes the fill of
+  a line it fetched behind a taken branch**: the first sled's jump is
+  its stub's third word, and the second of the two words fetched behind
+  it is the next line's first. One I-line fill is 16.3 clocks.
+- Replacement: three lines in one D set miss every time (LRU or
+  round-robin). Three lines in one I set miss two times in three, which
+  is what random replacement gives. TI's manual says LRU for both
+  caches; the I side is not explained.
+
+**Cycle counts are the ARM9TDMI's, with no branch prediction.**
+- Taken branch 3, not taken 1; bl and bx lr together 6; ldr pc 5; a
+  register-specified shift 2; stm of 8 and ldm of 8 together 17.
+- A load whose value the next instruction uses: 1 clock more for ldr, 2
+  for ldrb and ldrsh.
+- MUL takes 2 + m clocks and the long multiplies 3 + m, where m is 1 to 4
+  by the multiplier's significant bytes (MLA as MUL, SMLAL as the long
+  ones). MUL and SMULL also end early on leading ones (by 0xFFFFFFFF: 3
+  and 4 clocks), UMULL only on leading zeros (7).
+- User::TickCount, called in a loop: 57.7 clocks. Mem::Copy of 64 bytes:
+  116.5.
+
+**Memory.**
+- A D line from SDRAM: 20.4 to 20.9 clocks when the fill before it was in
+  the same SDRAM row, 28.5 after a row change. From flash (the ROM read
+  as data): 46 clocks, 2.25 times the SDRAM's.
+- A store allocates no line. It goes out as a single SDRAM write, 6.1
+  clocks each when stores keep coming, and a load after it still misses.
+  The write buffer takes 16 to 17 words before a store waits (16 in a
+  burst cost 1.1 clocks each, the following ones 6.1).
+- A load and then a store into each line costs 57.5 clocks a line against
+  25.5 for the load alone: the dirty line's write-back, 32 clocks.
+- Both TLBs hold 64 entries, fully associative, replaced at random: no
+  miss up to 64 pages, 3 % at 65, 22 % at 72. A miss costs about 30
+  clocks on the code side in both runs and 29 on the data side in the
+  second run (384 pages, every load a miss: 28.7 over a hit). The data
+  side's first run read 45 at every page count. Why the two runs differ
+  there is open (two SDRAM row changes would fit, if the page tables lay
+  differently; not checked).
+- With nothing of theirs in the code cache, User::TickCount costs 804
+  clocks and Mem::Copy of 64 bytes 1,286: their code is fetched from
+  flash.
+- Mem::Copy of a 73,216-byte picture: 265,500 clocks (2.6 ms, 28 MB/s).
+- Files, second run: 128 KB to the card in 4 KB writes with a flush
+  3.45 s, read back 0.64 s; 64 KB to C: 1.11 s, read back 0.09 s. Nothing
+  read back wrong. Free RAM 7.8 MB.
+
+**The core, same program.** `releases/NGage_20261128.rbf` (seed 90), CPU
+caches Real, the phone's own `QDProbe.app` byte for byte, 383 tests in
+672 s, both passes agreeing. Phone first, core second:
+
+| | phone | core |
+|---|---|---|
+| Clock from the add loops | 103.7 MHz | 103.9 MHz |
+| add; branch not taken; register shift | 1; 1; 2 | 1; 1; 2 |
+| Taken branch, predictable | 3 | 1 |
+| Branch taken every other time, the whole pass with its loop | 7.5 | 11.5 |
+| Branch on a random bit, the whole pass with its loop | 8.5 | 9.0 |
+| bl and return | 6 | 2 |
+| ldr pc | 5 | 3 |
+| add pc, pc, register (the sled's jump) | 3 | 10 |
+| MUL; UMULL and SMULL | 3 to 6; 4 to 7 | 2; 2 |
+| MLA; SMLAL by 32 bits | 3 to 6; 7 | 3; 3 |
+| ldr and an add that uses it | 3 | 3.75 |
+| ldr and an add that does not | 2 | 3.5 |
+| ldrb or ldrsh and an add that uses it | 4 | 3.75 |
+| Four loads, each the next one's address | 7 | 7 |
+| stm of 8 and ldm of 8 | 17 | 16 |
+| Sled stub in the cache (subs, addne pc) | 4.05 | 11.2 |
+| The same, each stub a new line, the lines in sequence | 20.3 | 20.0 |
+| The same, each stub a new line, a line skipped between | 20.6 | 32.9 |
+| User::TickCount in a loop | 57.7 | 74.0 |
+| Mem::Copy of 64 bytes | 116.5 | 195.0 |
+| User::TickCount, cold | 804 | 358 |
+| Mem::Copy of 64 bytes, cold | 1,286 | 841 |
+| D line from SDRAM, same row | 20.4 to 20.9 | 13.6 to 14.7 after the line before it, 15.2 to 17.5 otherwise |
+| D line from SDRAM, after a row change | 28.5 | 22.9 |
+| D line from flash | 46 | 10.8 |
+| Store to SDRAM, sustained | 6.1 a word | 3.1 a word |
+| Words in a burst before a store waits | 16 to 17 | 4 to 6 |
+| Load, then store, into each line | 57.5 | 26 to 33 |
+| D-TLB | misses from 65 pages | none up to 384 pages |
+| I-TLB | misses from 64 pages | none up to 120 pages |
+| Mem::Copy of 73,216 bytes | 265,500 | 176,100 |
+
+- Equal: the clock, the one-clock instructions, chained loads, the cache
+  sizes, ways and line lengths, three lines in a D set always missing.
+- The core is faster in everything the predictor, the flat multiplier,
+  the SDRAM and flash models and the larger TLBs touch. Flash is the
+  largest gap: a line read as data comes 4 times as fast as on the phone.
+- The core is slower where a branch is mispredicted (7 clocks; the phone
+  pays 3 for any taken branch), in a jump by a register (add pc: 10
+  clocks against 3), in a load followed by an add, and in the two small
+  system calls when they are warm (TickCount x1.28, Mem::Copy of 64
+  bytes x1.67). These are the places where the core is under the phone.
+- Different in kind: the core does not complete the fill behind a taken
+  branch (its "i" and "j" sleds cost the same), and three lines in one I
+  set miss every time on the core.
+- The file times are not comparable: on the core the card and C: were
+  images in the MiSTer's RAM.
+
+Not explained, and not traced in simulation yet:
+- 17 and 24 loads 1 KB apart cost the core 31.7 and 56.9 clocks a load,
+  where 16 and 32 cost 25.1 (the phone: 31.3 for all four).
+- Why a load followed by an add that does not use it costs 1.5 clocks
+  more than the two instructions.
+- The sled's jump (add pc, pc, register) is predicted only with the
+  stubs 4,112 bytes apart and at most 32 of them (3.2 clocks a stub; from
+  40 stubs the cost climbs to 12.2). In every other layout it costs the
+  10 clocks. The predictor has 256 entries, direct-mapped.
+
+**How the core was run.** Everything from the MiSTer's RAM, nothing
+written to its SD card: the rbf in `/tmp`, a tmpfs with the stock boot
+files, a blank C:, the first-start PMM and a 16 MB card holding only the
+probe, a launcher in `/tmp`. First start through the Time dialog, second
+start to the idle screen, a minute's rest, Menu, the card's one program;
+the "done" line is looked for in the card image on the board, then the
+card is fetched and `result.txt` taken out with mtools. The kit is
+`build/qdprobe-core-20261130/qdprobe_board.py` (untracked).
+
+**The phone's card.** It came with a reseller's preload (13 N-Gage games,
+about 80 Series 60 programs, console ROMs). Of its 13 games ten are byte
+for byte ours; King of Fighters and FIFA 2005 are patched builds, and
+Pathway to Glory is the six-language build. At the user's word the card
+now carries our copies: 54 games, SPMark04, QDProbe and QDQuick (8,022
+files, 903 MB), in the format it came with.
+
+Writing a card on this Mac (macOS 27, the FSKit FAT driver) went wrong
+twice, and the rules from it:
+- Whole files written in one call time out from about 20 MB, and the
+  first copy left folder clusters unwritten: garbage folder entries in
+  six games, found only after the phone had run from the card. Copy with
+  `rsync -r --inplace --whole-file`.
+- A `diff -rq` straight after a copy reads the Mac's cache (960 MB in one
+  second). Unmount and mount the card, then compare.
+- An rsync that ended without an error still left three small files
+  reading back as zeros. They were copied again and the next full
+  read-back was clean. Compare, copy what differs, compare again.
+- `diskutil verifyVolume` needs the card unmounted. A failed check right
+  after a copy was real, not a quirk of the tool.
+- The other card (no-name, 1 GB) was judged faulty from file copies made
+  the same way, so that verdict is in doubt; only the raw write and
+  read-back that failed between 728 and 836 MiB speaks against the card
+  itself.
