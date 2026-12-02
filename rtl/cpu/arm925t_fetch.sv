@@ -10,6 +10,15 @@
 // a pop, the pushed packet when the push lands at the head, the pending
 // and fault bits updated by a finishing fill), so decode reads it straight
 // from flops instead of through the eight-entry select.
+// QUEUE_STAGED: a push is decided late in its clock (the cache's answer for
+// the fetch in F2), and the eight entries' 900 flip-flops sat behind that
+// decision and the tail's decode. The pushed packet is registered whole in
+// every clock with a flag and the tail it goes to, and the entry takes it
+// in the next clock. The queue with that write in is what the queue was in
+// every clock, and every read takes it so: the staged packet stands in for
+// its entry behind the read's own select (the next entry for the head, entry
+// 0 at a redirect) and in the two bits a finishing fill changes. The entries
+// then load from registers alone, but for those two bits.
 module arm925t_fetch #(
     parameter logic [31:0] RESET_VECTOR = 0
 ) (
@@ -67,6 +76,10 @@ module arm925t_fetch #(
     (* dont_retime *) logic [7:0] head_select;
     (* dont_retime *) logic [3:0] count;
     packet_t queue [0:7];
+    // QUEUE_STAGED: the push decided in the clock before, and the queue with it.
+    (* dont_retime *) logic push_v;
+    (* dont_retime *) logic [2:0] push_tail;
+    (* dont_retime *) packet_t push_pkt;
     prediction_t prediction;
     logic predicted, advance, push, pop, retry, launch_thumb;
     logic [31:0] launch_pc;
@@ -114,6 +127,9 @@ module arm925t_fetch #(
             head_select_packet |= queue[q] & {$bits(packet_t){head_select[q]}};
             next_packet |= queue[q] & {$bits(packet_t){next_select[q]}};
         end
+        // QUEUE_STAGED: the push of the clock before, where a read selects its entry.
+        if (push_v && head_select[push_tail]) head_select_packet = push_pkt;
+        if (push_v && next_select[push_tail]) next_packet = push_pkt;
     end
     // The packet a push writes (the queue entries' own write below).
     always_comb begin
@@ -127,7 +143,7 @@ module arm925t_fetch #(
     end
     // HEAD_FF: the entry at the head after this edge, with this edge's writes.
     always_comb begin
-        head_next = i_redirect ? queue[0] : pop ? next_packet : head_ff;
+        head_next = i_redirect ? (push_v && push_tail == 3'd0 ? push_pkt : queue[0]) : pop ? next_packet : head_ff;
         if (!i_redirect && push && (pop ? next_select[tail] : head_select[tail])) head_next = pushed;
         else if (i_fill_done) begin
             if (head_next.pending) head_next.fault = head_next.fault || i_fill_fault;
@@ -170,15 +186,25 @@ module arm925t_fetch #(
 
     // Separate entry registers prevent the queue from inferring a synchronous
     // RAM and putting its read address behind the decode backpressure chain.
+    // QUEUE_STAGED: an entry takes the push of the clock before; a finishing
+    // fill updates the entry as it stands in this clock, which is that push
+    // where one is on its way. This clock's push goes to the stage.
     for (genvar q=0; q<8; q++) begin : g_queue
+        wire staged = push_v && push_tail == q;
+        wire entry_pending = staged ? push_pkt.pending : queue[q].pending;
+        wire entry_fault = staged ? push_pkt.fault : queue[q].fault;
         always_ff @(posedge i_clk) begin
-            if (push && tail == q) begin
-                queue[q] <= pushed;
-            end else if (i_fill_done) begin
+            if (staged) queue[q] <= push_pkt;
+            if (i_fill_done) begin
                 queue[q].pending <= 0;
-                if (queue[q].pending) queue[q].fault <= queue[q].fault || i_fill_fault;
+                if (entry_pending) queue[q].fault <= entry_fault || i_fill_fault;
             end
         end
+    end
+    always_ff @(posedge i_clk) begin
+        push_v <= push;
+        push_tail <= tail;
+        push_pkt <= pushed;
     end
     always_ff @(posedge i_clk) begin
         if (i_reset) begin

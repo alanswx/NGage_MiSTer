@@ -8184,6 +8184,9 @@ module arm925t_fetch (
 	(* dont_retime *) reg [7:0] head_select;
 	(* dont_retime *) reg [3:0] count;
 	reg [113:0] queue [0:7];
+	(* dont_retime *) reg push_v;
+	(* dont_retime *) reg [2:0] push_tail;
+	(* dont_retime *) reg [113:0] push_pkt;
 	wire [44:0] prediction;
 	wire predicted;
 	wire advance;
@@ -8228,6 +8231,10 @@ module arm925t_fetch (
 					next_packet = next_packet | (queue[q] & {114 {next_select[q]}});
 				end
 		end
+		if (push_v && head_select[push_tail])
+			head_select_packet = push_pkt;
+		if (push_v && next_select[push_tail])
+			next_packet = push_pkt;
 	end
 	always @(*) begin
 		if (_sv2v_0)
@@ -8243,7 +8250,7 @@ module arm925t_fetch (
 	always @(*) begin
 		if (_sv2v_0)
 			;
-		head_next = (i_redirect ? queue[0] : (pop ? next_packet : head_ff));
+		head_next = (i_redirect ? (push_v && (push_tail == 3'd0) ? push_pkt : queue[0]) : (pop ? next_packet : head_ff));
 		if ((!i_redirect && push) && (pop ? next_select[tail] : head_select[tail]))
 			head_next = pushed;
 		else if (i_fill_done) begin
@@ -8303,16 +8310,25 @@ module arm925t_fetch (
 	generate
 		for (_gv_q_1 = 0; _gv_q_1 < 8; _gv_q_1 = _gv_q_1 + 1) begin : g_queue
 			localparam q = _gv_q_1;
-			always @(posedge i_clk)
-				if (push && (tail == q))
-					queue[q] <= pushed;
-				else if (i_fill_done) begin
+			wire staged = push_v && (push_tail == q);
+			wire entry_pending = (staged ? push_pkt[47] : queue[q][47]);
+			wire entry_fault = (staged ? push_pkt[48] : queue[q][48]);
+			always @(posedge i_clk) begin
+				if (staged)
+					queue[q] <= push_pkt;
+				if (i_fill_done) begin
 					queue[q][47] <= 0;
-					if (queue[q][47])
-						queue[q][48] <= queue[q][48] || i_fill_fault;
+					if (entry_pending)
+						queue[q][48] <= entry_fault || i_fill_fault;
 				end
+			end
 		end
 	endgenerate
+	always @(posedge i_clk) begin
+		push_v <= push;
+		push_tail <= tail;
+		push_pkt <= pushed;
+	end
 	always @(posedge i_clk)
 		if (i_reset) begin
 			f1 <= 36'd0;
