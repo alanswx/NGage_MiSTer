@@ -146,10 +146,9 @@ Found by QDProbe on 2026-11-30. The aim is never below the phone.
   so a time set in the phone is never stored as set; the date comes from
   MiSTer's clock at each start instead (`rtl/mister/pmm_date.sv`), and a
   time set in the phone lasts until the next start (medium).
-- [ ] Game audio with the original NOS: PCM now goes through MDI to the
-  DSP peer (`rtl/upp/upp_dsp_pcm.v`, `upp_pcm.v`). The bench covers the
-  path; it has not been listened to on a board in this repository (low to
-  test).
+- [x] Game audio with the original NOS: PCM goes through MDI to the DSP
+  peer (`rtl/upp/upp_dsp_pcm.v`, `upp_pcm.v`). Listened to on a MiSTer on
+  2026-12-01 with the release NGage_20261128.rbf: it works.
 - [ ] The original N-Gage's firmware 4.03 in this core: not run through on
   a MiSTer (docs/FIRMWARE-PROFILES.md, "Remaining validation").
 - [ ] A boot of the whole core against the reference model, now that both

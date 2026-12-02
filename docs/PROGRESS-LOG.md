@@ -12077,3 +12077,43 @@ twice, and the rules from it:
   the same way, so that verdict is in doubt; only the raw write and
   read-back that failed between 728 and 836 MiB speaks against the card
   itself.
+
+## 2026-12-01: sound heard on the board; no messages on a start that goes well
+
+**Sound.** The user listened to the release NGage_20261128.rbf (seed 90,
+the build with the sound stream's first buffer taken) on their MiSTer:
+"i tried sound and it works great". That was the last thing nobody had
+checked on this release; the TODO entry is ticked. The board's only
+N-Gage core is that file (`_Console/NGage_20261128.rbf`, 4,434,404
+bytes, the release's size).
+
+**Messages.** The user: "we can get rid of those top left corner mister
+notification messages on boot". Every start showed up to four of them,
+one after the other: "C: save mounted", "PMM save mounted", "Booting the
+phone..." and "Phone kernel is up". They are gone from the config
+string's list and from the queue in NGage.sv, and with them the register
+that marked the first LCD frame, which only the last message used. Seven
+remain, numbered again from 1, none of which a good start shows:
+
+1. C: save file must be 4 or 8 MB
+2. C: read-only: no saves
+3. C: saved
+4. PMM save must be 64 KiB
+5. PMM read-only
+6. PMM saved
+7. Firmware files not valid: see the README
+
+3 and 6 answer the OSD's "Save C: and PMM now". `flash_save` still
+pulses its note 1 on a mount; the core no longer shows it.
+
+Checks: the top bench (`make -C sim top`) now asserts that no message
+comes on a start with both firmware files, on a C: save's mount, on the
+first frame and after the OSD's reset, and takes each of the seven at
+its number (the two saved messages, a read-only and a wrong-size file in
+either slot, a boot0.rom of the wrong size). `make lint`, the lint with
+NGAGE_DEBUG and `make test` pass.
+
+**QDProbe at 32 KB.** `tools/phoneprobe/results/core-NGage_20261128-32k-20261201.txt`
+is the probe on the release core with CPU caches set to 32 KB, run from
+the MiSTer's RAM disk (383 tests). It reads 32 KB for both caches where
+the Real setting and the phone read 8 KB and 16 KB.

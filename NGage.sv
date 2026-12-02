@@ -100,7 +100,7 @@ localparam CONF_STR = {
 	"R[0],Reset and close OSD;",
 	"J,5,7,OK,Left soft,Right soft,Menu,Call,End,*,#,Clear,Edit,Power,0,1,2,3,4,6,8,9;",
 	"jn,A,B,X,L,R,Start,Select,,,,,,,Y;",
-	"I,C: save mounted,C: save file must be 4 or 8 MB,C: read-only: no saves,C: saved,Booting the phone...,Phone kernel is up,PMM save mounted,PMM save must be 64 KiB,PMM read-only,PMM saved,Firmware files not valid: see the README;",
+	"I,C: save file must be 4 or 8 MB,C: read-only: no saves,C: saved,PMM save must be 64 KiB,PMM read-only,PMM saved,Firmware files not valid: see the README;",
 	"V,v",`BUILD_DATE
 };
 
@@ -863,33 +863,24 @@ assign wb_sel   = cpu_be;
 assign wb_cti   = cpu_burst ? 3'b010 : 3'b111;
 assign wb_bte   = cpu_bte;
 
-// The firmware's first LCD frame is a cheap boot milestone.
-reg         cpu_reset_q = 1'b1;
-reg         boot_done /* verilator public_flat_rd */ = 1'b0;
-wire        boot_start = cpu_reset_q && !cpu_reset;
-wire        boot_up = !cpu_reset && !boot_done && lcd_frame_ev;
-always @(posedge clk_sys) begin
-	cpu_reset_q <= cpu_reset;
-	if (cpu_reset) boot_done <= 1'b0;
-	else if (boot_up) boot_done <= 1'b1;
-end
-
-// Queue info events, with a low cycle between pulses: a mounted or save
-// event must not swallow a boot message (or vice versa) on the same clock.
-wire [10:0] info_events = {flash_size_error, pm_saved, pm_note == 2'd3, pm_note == 2'd2, pm_note == 2'd1,
-                           boot_up, boot_start, fs_saved, fs_note == 2'd3, fs_note == 2'd2, fs_note == 2'd1};
-reg  [10:0] info_pending = 0;
+// On-screen messages: only for a file the core cannot use and for the
+// answer to "Save C: and PMM now". A start that goes well shows none.
+// Queued, with a low cycle between pulses, so that two events on the same
+// clock both get shown.
+wire  [6:0] info_events = {flash_size_error, pm_saved, pm_note == 2'd3, pm_note == 2'd2,
+                           fs_saved, fs_note == 2'd3, fs_note == 2'd2};
+reg   [6:0] info_pending = 0;
 reg   [7:0] info_q = 0;
 reg         info_req_q = 0;
 reg   [7:0] info_next;
-reg  [10:0] info_mask;
+reg   [6:0] info_mask;
 always @* begin
 	info_next = 0;
 	info_mask = 0;
-	for (int i = 10; i >= 0; i--) begin
+	for (int i = 6; i >= 0; i--) begin
 		if (info_pending[i]) begin
 			info_next = 8'(i + 1);
-			info_mask = 11'(1 << i);
+			info_mask = 7'(1 << i);
 		end
 	end
 end
@@ -901,7 +892,6 @@ always @(posedge clk_sys) begin
 		info_req_q <= 1'b1;
 		info_pending <= (info_pending & ~info_mask) | info_events;
 	end
-	if (cpu_reset) info_pending[5:4] <= 2'b00;
 	if (sys_reset) begin
 		info_pending <= 0;
 		info_req_q <= 1'b0;
@@ -1384,7 +1374,7 @@ wire [15:0] dbg_rgb = 16'h0000;
 assign dbg_trig = 1'b0;
 wire unused_dbg = &{1'b0, cpu_dbg_pc, cpu_dbg_stall, cpu_dbg_dcache, cpu_dbg_icache, dbg_dma_owner, cpu_dbg_wfi, dbg_src0, dbg_en0_irq,
                     dbg_en0_fiq, tr_trig_pc, tr_dumps, tr_triggers, tr_dumping, kt_count, kt_dropped,
-                    lcd_pix_ev, lcd_pix_y, status[8], fs_present};
+                    lcd_frame_ev, lcd_pix_ev, lcd_pix_y, status[8], fs_present};
 `endif
 assign scan_rgb = (dbg_on && (dbg_pcrow_q || dbg_strow_q || dbg_wrow_q)) ? dbg_rgb : panel_rgb;
 
