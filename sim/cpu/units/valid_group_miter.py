@@ -15,7 +15,7 @@ Pairs: the D-cache's configuration (32 KB built, 8 KB as the phone's, dirty
 bits, the collision register, the accepted-hit LRU update, the reported 8 KB
 index) with groups of sixteen, eight and four, each as the phone's cache
 (i_small high) and at 32 KB; and the I-cache's (16 KB in 32 KB, read-only)
-with its four.
+with sixteen and four.
 
 What the grouping could break is counted and must occur: an install into a
 dead group (which rewrites the group's other lanes), a lookup whose tag
@@ -176,7 +176,7 @@ initial begin
 end
 endmodule
 module group_miter;
-wire [6:0] done;
+wire [8:0] done;
 test #(.CFG(0),.SMALL(1),.VG(16)) d_phone_16(done[0]);
 test #(.CFG(0),.SMALL(0),.VG(16)) d_32k_16(done[1]);
 test #(.CFG(0),.SMALL(1),.VG(8))  d_phone_8(done[2]);
@@ -184,6 +184,8 @@ test #(.CFG(0),.SMALL(0),.VG(8))  d_32k_8(done[3]);
 test #(.CFG(0),.SMALL(0),.VG(4))  d_32k_4(done[4]);
 test #(.CFG(1),.SMALL(1),.VG(4))  i_phone_4(done[5]);
 test #(.CFG(1),.SMALL(0),.VG(4))  i_32k_4(done[6]);
+test #(.CFG(1),.SMALL(1),.VG(16)) i_phone_16(done[7]);
+test #(.CFG(1),.SMALL(0),.VG(16)) i_32k_16(done[8]);
 initial begin wait(&done); $display("PASS: valid flags by groups of sixteen, eight and four sets against the unit of ''' + GOLD + ''': every output and the registered metadata, as the phone's cache and at 32 KB"); $finish; end
 endmodule
 '''

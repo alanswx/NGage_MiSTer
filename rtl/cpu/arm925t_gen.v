@@ -10049,7 +10049,8 @@ module arm925t_icache (
 		.SMALL_SIZE(SMALL_SIZE),
 		.CACHE_LINE(CACHE_LINE),
 		.WAYS(WAYS),
-		.TRACK_DIRTY(1'b0)
+		.TRACK_DIRTY(1'b0),
+		.VALID_GROUP(32'd16)
 	) u_cache_tag_ram(
 		.i_clk(i_clk),
 		.i_accepted_hit(1'b0),
