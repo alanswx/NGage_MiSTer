@@ -80,10 +80,14 @@ units: units-frontend units-decode units-execute units-proofs
 # The lock summary against its definition, the cache metadata against its
 # last reviewed implementation (9037af9), and the 32 KB cache told to be
 # the phone's against the phone's, over arbitrary inputs.
+# The timing changes of 2026-12-02, each against the part before it (the
+# sources of 631b6a0, read from git), in every clock:
+#   the cache unit, with its valid flags by groups of sets and its dirty writes in their new order.
 units-proofs:
 	$(PY) $(HERE)/units/lock_summary.py
 	$(PY) $(HERE)/units/metadata_miter.py
 	$(PY) $(HERE)/units/small_cache_miter.py
+	$(PY) $(HERE)/units/valid_group_miter.py
 
 units-execute:
 	$(HERE)/units/execute_leaves.sh

@@ -324,6 +324,7 @@ module arm925t_cache_tag_ram (
 	parameter [31:0] WAYS = 32'd2;
 	parameter [31:0] INDEX_SIZE = CACHE_SIZE;
 	parameter [31:0] SMALL_SIZE = CACHE_SIZE;
+	parameter [31:0] VALID_GROUP = 32'd4;
 	localparam [0:0] DATA_PACK = TRACK_DIRTY;
 	input wire i_clk;
 	input wire i_reset;
@@ -566,6 +567,7 @@ module arm925t_cache_tag_ram (
 	localparam [31:0] SET_W = $clog2(LINES);
 	localparam [31:0] WAY_W = (WAYS > 1 ? $clog2(WAYS) : 32'd1);
 	localparam [31:0] FLAT_W = $clog2(LINES_ALL);
+	localparam [31:0] VG_W = $clog2(VALID_GROUP);
 	localparam [31:0] NUMBER_OF_DIRTY_BLOCKS = LINES_ALL / 16;
 	localparam [31:0] SMALL_LINES = (SMALL_SIZE / WAYS) / CACHE_LINE;
 	localparam [31:0] SMALL_SET_W = $clog2(SMALL_LINES);
@@ -1065,47 +1067,47 @@ module arm925t_cache_tag_ram (
 	generate
 		for (_gv_w_2 = 0; _gv_w_2 < WAYS; _gv_w_2 = _gv_w_2 + 1) begin : g_metadata
 			localparam w = _gv_w_2;
-			reg [(LINES / 4) - 1:0] valid_live;
+			reg [(LINES / VALID_GROUP) - 1:0] valid_live;
 			reg valid_live_q;
-			wire [3:0] valid_group_q;
-			reg [1:0] valid_read_bit;
+			wire [VALID_GROUP - 1:0] valid_group_q;
+			reg [VG_W - 1:0] valid_read_bit;
 			always @(posedge i_clk) begin
 				if ((i_reset || tag_ram_clear) || !i_cache_en)
 					valid_live <= 1'sb0;
 				else if (pend_en && pend_sel[w])
-					valid_live[pend_addr[SET_W - 1:2]] <= 1'b1;
+					valid_live[pend_addr[SET_W - 1:VG_W]] <= 1'b1;
 				if ((!i_hold || tag_ram_clear) || line_clear) begin
-					valid_read_bit <= rd_set[1:0];
-					valid_live_q <= valid_live[rd_set[SET_W - 1:2]];
+					valid_read_bit <= rd_set[VG_W - 1:0];
+					valid_live_q <= valid_live[rd_set[SET_W - 1:VG_W]];
 				end
 				if (i_reset)
 					valid_live_q <= 1'b0;
 			end
-			wire [3:0] valid_lane_we;
-			wire [3:0] valid_lane_wd;
-			wire [3:0] valid_lane_q;
+			wire [VALID_GROUP - 1:0] valid_lane_we;
+			wire [VALID_GROUP - 1:0] valid_lane_wd;
+			wire [VALID_GROUP - 1:0] valid_lane_q;
 			if (1) begin : g_valid_lanes
 				arm925t_cache_metadata_lanes #(
-					.DEPTH(LINES / 4),
-					.LANES(4)
+					.DEPTH(LINES / VALID_GROUP),
+					.LANES(VALID_GROUP)
 				) valid_rams(
 					.i_clk(i_clk),
 					.i_read_en((!i_hold || tag_ram_clear) || line_clear),
 					.i_write_en(valid_lane_we),
 					.i_write_data(valid_lane_wd),
-					.i_read_address(rd_set[SET_W - 1:2]),
-					.i_write_address(valid_write_set[SET_W - 1:2]),
+					.i_read_address(rd_set[SET_W - 1:VG_W]),
+					.i_write_address(valid_write_set[SET_W - 1:VG_W]),
 					.o_data(valid_lane_q)
 				);
 			end
 			genvar _gv_b_2;
-			for (_gv_b_2 = 0; _gv_b_2 < 4; _gv_b_2 = _gv_b_2 + 1) begin : g_valid_bank
+			for (_gv_b_2 = 0; _gv_b_2 < VALID_GROUP; _gv_b_2 = _gv_b_2 + 1) begin : g_valid_bank
 				localparam b = _gv_b_2;
 				wire read_bit;
 				reg collision;
 				reg forward_bit;
-				wire write_bank = (valid_write_en && valid_write_way[w]) && ((!valid_live[valid_write_set[SET_W - 1:2]] && valid_write_data) || (valid_write_set[1:0] == b[1:0]));
-				wire write_bit = (valid_write_set[1:0] == b[1:0]) && valid_write_data;
+				wire write_bank = (valid_write_en && valid_write_way[w]) && ((!valid_live[valid_write_set[SET_W - 1:VG_W]] && valid_write_data) || (valid_write_set[VG_W - 1:0] == b[VG_W - 1:0]));
+				wire write_bit = (valid_write_set[VG_W - 1:0] == b[VG_W - 1:0]) && valid_write_data;
 				if (1) begin : g_packed
 					assign valid_lane_we[b] = write_bank;
 					assign valid_lane_wd[b] = write_bit;
@@ -1116,9 +1118,9 @@ module arm925t_cache_tag_ram (
 						collision <= write_bank;
 						forward_bit <= write_bit;
 					end
-				assign valid_group_q[b] = (collision && (meta_v_write[SET_W - 1:2] == meta_v_read[SET_W - 1:2]) ? forward_bit : read_bit);
+				assign valid_group_q[b] = (collision && (meta_v_write[SET_W - 1:VG_W] == meta_v_read[SET_W - 1:VG_W]) ? forward_bit : read_bit);
 			end
-			assign valid_s1_raw[w] = (valid_live_q || (meta_pending_en[w] && (meta_v_pending[SET_W - 1:2] == meta_v_read[SET_W - 1:2]))) && valid_group_q[valid_read_bit];
+			assign valid_s1_raw[w] = (valid_live_q || (meta_pending_en[w] && (meta_v_pending[SET_W - 1:VG_W] == meta_v_read[SET_W - 1:VG_W]))) && valid_group_q[valid_read_bit];
 			if (TRACK_DIRTY) begin : g_dirty
 				reg [(LINES / 16) - 1:0] dirty_initialized;
 				reg dirty_initialized_q;
@@ -5592,6 +5594,7 @@ module arm925t_dcache (
 		.WAYS(WAYS),
 		.REG_COLLISION(1'b1),
 		.ACCEPTED_HIT_UPDATE(1'b1),
+		.VALID_GROUP(32'd16),
 		.INDEX_SIZE(((WAYS == 2) && (CACHE_SIZE > 8192) ? 32'd8192 : CACHE_SIZE))
 	) u_cache_tag_ram(
 		.i_clk(i_clk),

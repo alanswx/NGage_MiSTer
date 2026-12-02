@@ -49,9 +49,10 @@
 // fixed LRU (TI SPRU671), updated on hits and fills; it is read with the
 // set, pipelined and forwarded like the valid bits, so that the way of
 // interest is one level of logic past the tag compares. Metadata lives in
-// synchronous M10Ks: four valid banks and sixteen dirty banks per way, plus
-// one LRU RAM. Valid groups have a live flag, cleared atomically on invalidate;
-// the first install rewrites the whole four-set group, without epoch rollover.
+// synchronous M10Ks: VALID_GROUP valid banks and sixteen dirty banks per way,
+// plus one LRU RAM. A group of VALID_GROUP sets has a live flag, cleared
+// atomically on invalidate; the first install rewrites the whole group,
+// without epoch rollover.
 // Dirty banking retains the original 16-line-per-clock maintenance scan.
 // The RAMs are read on the first edge (ZAP's short read) with their collision
 // bypass; ZAP's three-stage forwarding form was removed on 2026-10-25.
@@ -84,6 +85,12 @@ parameter logic [31:0] INDEX_SIZE = CACHE_SIZE,
 // the small cache's in either setting (arm925t_defines.svh). i_small may
 // change only under reset. CACHE_SIZE: no such setting, i_small is unused.
 parameter logic [31:0] SMALL_SIZE = CACHE_SIZE,
+// ARM925T: the sets of a way that share a live flag and a word of the valid
+// RAM (a lane each): a power of two. The flags are read through a
+// multiplexer from the set index before the RAMs' read edge, LINES /
+// VALID_GROUP wide, and the lanes through one VALID_GROUP wide behind the
+// RAM; the D-cache's lookup address is the later of the two.
+parameter logic [31:0] VALID_GROUP = 32'd4,
 // ARM925T: the valid and dirty banks of a way in one byte-lane RAM each
 // group (a bank per byte lane, byte enables): the banks share their read
 // and write addresses, so the RAM ports are the same; one M10K holds four
@@ -194,6 +201,7 @@ localparam [31:0] INDEX_MASK = INDEX_LINES - 32'd1;
 localparam [31:0] SET_W     = $clog2(LINES);
 localparam [31:0] WAY_W     = WAYS > 1 ? $clog2(WAYS) : 32'd1;
 localparam [31:0] FLAT_W    = $clog2(LINES_ALL);      // A line of any way: {way, set}.
+localparam [31:0] VG_W      = $clog2(VALID_GROUP);    // A set's lane in its valid group.
 
 localparam [31:0] NUMBER_OF_DIRTY_BLOCKS = LINES_ALL/16; // Keep cache size > 16 bytes.
 
@@ -318,6 +326,8 @@ initial
 begin
         assert ( WAYS == 1 || WAYS == 2 ) else
         $fatal(2, "arm925t_cache_tag_ram: WAYS must be 1 or 2.");
+        assert ( VALID_GROUP == (32'd1 << VG_W) && VALID_GROUP >= 2 && VALID_GROUP < LINES ) else
+        $fatal(2, "arm925t_cache_tag_ram: VALID_GROUP must be a power of two below the sets of a way.");
 end
 
 assign cache_unused0 = |{i_address[31: $clog2(CACHE_LINE)+SET_W], i_address[$clog2(CACHE_LINE)-1:0],
@@ -608,11 +618,12 @@ begin
         pend_dirty <= i_cache_tag_dirty;
 end
 
-// ARM925T: valid bits are four interleaved RAM banks per way. One live
-// flag per four-set group acts as a non-wrapping generation: invalidate
-// clears those flags in the original single clock. The next install in a
-// dead group writes all four bank entries, setting only the installed line.
-// No stale RAM bit can become live again; there is no epoch rollover.
+// ARM925T: valid bits are VALID_GROUP interleaved RAM banks per way. One
+// live flag per group of VALID_GROUP sets acts as a non-wrapping generation:
+// invalidate clears those flags in the original single clock. The next
+// install in a dead group writes all the group's bank entries, setting only
+// the installed line. No stale RAM bit can become live again; there is no
+// epoch rollover.
 always_comb begin
         valid_write_en = pend_en || line_clear;
         valid_write_set = pend_addr;
@@ -670,34 +681,34 @@ if (1) begin : g_short_descriptors
 end : g_short_descriptors
 
 for (genvar w=0; w<WAYS; w++) begin : g_metadata
-        logic [LINES/4-1:0] valid_live;
+        logic [LINES/VALID_GROUP-1:0] valid_live;
         logic valid_live_q;
-        logic [3:0] valid_group_q;
-        logic [1:0] valid_read_bit;
+        logic [VALID_GROUP-1:0] valid_group_q;
+        logic [VG_W-1:0] valid_read_bit;
         always_ff @(posedge i_clk) begin
                 if (i_reset || tag_ram_clear || !i_cache_en) valid_live <= '0;
-                else if (pend_en && pend_sel[w]) valid_live[pend_addr[SET_W-1:2]] <= 1'b1;
+                else if (pend_en && pend_sel[w]) valid_live[pend_addr[SET_W-1:VG_W]] <= 1'b1;
                 if (!i_hold || tag_ram_clear || line_clear) begin
-                        valid_read_bit <= rd_set[1:0];
-                        valid_live_q <= valid_live[rd_set[SET_W-1:2]];
+                        valid_read_bit <= rd_set[VG_W-1:0];
+                        valid_live_q <= valid_live[rd_set[SET_W-1:VG_W]];
                 end
                 if (i_reset) valid_live_q <= 1'b0;
         end
-        logic [3:0] valid_lane_we, valid_lane_wd, valid_lane_q;
+        logic [VALID_GROUP-1:0] valid_lane_we, valid_lane_wd, valid_lane_q;
         if (1) begin : g_valid_lanes
-                arm925t_cache_metadata_lanes #(.DEPTH(LINES/4), .LANES(4)) valid_rams (
+                arm925t_cache_metadata_lanes #(.DEPTH(LINES/VALID_GROUP), .LANES(VALID_GROUP)) valid_rams (
                         .i_clk(i_clk), .i_read_en(!i_hold || tag_ram_clear || line_clear),
                         .i_write_en(valid_lane_we), .i_write_data(valid_lane_wd),
-                        .i_read_address(rd_set[SET_W-1:2]),
-                        .i_write_address(valid_write_set[SET_W-1:2]), .o_data(valid_lane_q)
+                        .i_read_address(rd_set[SET_W-1:VG_W]),
+                        .i_write_address(valid_write_set[SET_W-1:VG_W]), .o_data(valid_lane_q)
                 );
         end : g_valid_lanes
-        for (genvar b=0; b<4; b++) begin : g_valid_bank
+        for (genvar b=0; b<VALID_GROUP; b++) begin : g_valid_bank
                 logic read_bit, collision, forward_bit;
                 wire write_bank = valid_write_en && valid_write_way[w] &&
-                    ((!valid_live[valid_write_set[SET_W-1:2]] && valid_write_data) ||
-                     valid_write_set[1:0] == b[1:0]);
-                wire write_bit = valid_write_set[1:0] == b[1:0] && valid_write_data;
+                    ((!valid_live[valid_write_set[SET_W-1:VG_W]] && valid_write_data) ||
+                     valid_write_set[VG_W-1:0] == b[VG_W-1:0]);
+                wire write_bit = valid_write_set[VG_W-1:0] == b[VG_W-1:0] && valid_write_data;
                 if (1) begin : g_packed
                         assign valid_lane_we[b] = write_bank; assign valid_lane_wd[b] = write_bit;
                         assign read_bit = valid_lane_q[b];
@@ -708,9 +719,9 @@ for (genvar w=0; w<WAYS; w++) begin : g_metadata
                                 forward_bit <= write_bit;
                         end
                 end
-                assign valid_group_q[b] = collision && meta_v_write[SET_W-1:2]==meta_v_read[SET_W-1:2] ? forward_bit : read_bit;
+                assign valid_group_q[b] = collision && meta_v_write[SET_W-1:VG_W]==meta_v_read[SET_W-1:VG_W] ? forward_bit : read_bit;
         end
-        assign valid_s1_raw[w] = (valid_live_q || (meta_pending_en[w] && meta_v_pending[SET_W-1:2]==meta_v_read[SET_W-1:2])) && valid_group_q[valid_read_bit];
+        assign valid_s1_raw[w] = (valid_live_q || (meta_pending_en[w] && meta_v_pending[SET_W-1:VG_W]==meta_v_read[SET_W-1:VG_W])) && valid_group_q[valid_read_bit];
 
         // Sixteen banks preserve the old 16-line-per-clock clean scanner.
         // No serial walk is introduced for clean/test-and-clean. Each bank

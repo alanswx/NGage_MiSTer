@@ -366,9 +366,12 @@ arm925t_store_queue u_post (
 // Cache Tag RAM - As a manager - this performs cache clean - manager 1.
 // ARM925T: enlarged two-way D-caches retain the reported 8 KB geometry
 // for index maintenance. The tag manager visits all physical set colours.
+// Valid flags by sixteen sets: the lookup address comes late from execute,
+// and a flag's read multiplexer stands between it and the RAMs' read edge.
 arm925t_cache_tag_ram #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE_LINE(CACHE_LINE), .WAYS(WAYS),
                    .REG_COLLISION(1'b1),
                    .ACCEPTED_HIT_UPDATE(1'b1),
+                   .VALID_GROUP(32'd16),
                    .INDEX_SIZE((WAYS == 2 && CACHE_SIZE > 8192) ? 32'd8192 : CACHE_SIZE)) u_cache_tag_ram (
         .i_clk                  (i_clk),
         .i_reset                (i_reset),
