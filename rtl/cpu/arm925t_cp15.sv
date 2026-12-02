@@ -113,6 +113,13 @@ module arm925t_cp15
 
         // MMU enable.
         output logic                              o_mmu_en,
+        // ARM925T: the same register again, for the data side (the D-cache
+        // with its TLB and store queue); o_mmu_en serves the instruction
+        // side. One register reached both from beside the pipeline, and its
+        // first wire into the D-cache's state machine was the longest hop
+        // of the paths it starts (43 of the 600 worst in the fits of
+        // 2026-11-28, 1.9 ns a hop). Kept apart from o_mmu_en (preserve).
+        (* preserve *) output logic               o_mmu_en_d,
         output logic                              o_wfi,       // ARM925T: waiting for an interrupt (debug)
 
         // SR register.
@@ -380,6 +387,7 @@ begin
                 o_dcache_en <= 1'd0;
                 o_icache_en <= 1'd0;
                 o_mmu_en    <= 1'd0;
+                o_mmu_en_d  <= 1'd0;
                 o_pid       <= 8'd0;
                 o_l4_enable <= 1'd1;
                 o_hivecs    <= 1'b0;
@@ -391,6 +399,7 @@ begin
                 o_dcache_en <= r[1][2];              // Data cache enable.
                 o_icache_en <= r[1][12];             // Instruction cache enable.
                 o_mmu_en    <= r[1][0];              // MMU enable.
+                o_mmu_en_d  <= r[1][0];              // ARM925T: and its copy.
                 o_pid       <= {1'd0, r[13][31:25]}; // PID register.
 
                 // ARM925T: ARMv4T interworking is fixed with V4T (no L4 bit).

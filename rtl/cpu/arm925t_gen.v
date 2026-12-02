@@ -1555,6 +1555,7 @@ module arm925t_core (
 	o_dac,
 	o_baddr,
 	o_mmu_en,
+	o_mmu_en_d,
 	o_sr,
 	o_pid,
 	o_dcache_inv,
@@ -1676,6 +1677,7 @@ module arm925t_core (
 	output wire [31:0] o_dac;
 	output wire [31:0] o_baddr;
 	output wire o_mmu_en;
+	output wire o_mmu_en_d;
 	output wire [1:0] o_sr;
 	output wire [7:0] o_pid;
 	output wire o_dcache_inv;
@@ -2868,6 +2870,7 @@ module arm925t_core (
 		.o_dac(o_dac),
 		.o_baddr(o_baddr),
 		.o_mmu_en(o_mmu_en),
+		.o_mmu_en_d(o_mmu_en_d),
 		.o_wfi(o_dbg_wfi),
 		.o_sr(o_sr),
 		.o_pid(o_pid),
@@ -2916,6 +2919,7 @@ module arm925t_cp15 (
 	o_dac,
 	o_baddr,
 	o_mmu_en,
+	o_mmu_en_d,
 	o_wfi,
 	o_sr,
 	o_pid,
@@ -2970,6 +2974,7 @@ module arm925t_cp15 (
 	output reg [31:0] o_dac;
 	output reg [31:0] o_baddr;
 	output reg o_mmu_en;
+	(* preserve *) output reg o_mmu_en_d;
 	output wire o_wfi;
 	output reg [1:0] o_sr;
 	output reg [7:0] o_pid;
@@ -3401,7 +3406,7 @@ module arm925t_cp15 (
 			65536: xCACHE_TYPE_WORD[8-:3] = 3'd7;
 			default: begin
 				xCACHE_TYPE_WORD[8-:3] = {3 {1'bx}};
-				$display("Fatal [%0t] rtl/cpu/arm925t_cp15.sv:286:17 - arm925t_cp15.<unnamed_block>.<unnamed_block>\n msg: ", $time, "Code cache size not in range.");
+				$display("Fatal [%0t] rtl/cpu/arm925t_cp15.sv:293:17 - arm925t_cp15.<unnamed_block>.<unnamed_block>\n msg: ", $time, "Code cache size not in range.");
 				$finish(2);
 			end
 		endcase
@@ -3432,7 +3437,7 @@ module arm925t_cp15 (
 			65536: xCACHE_TYPE_WORD[20-:3] = 3'd7;
 			default: begin
 				xCACHE_TYPE_WORD[20-:3] = {3 {1'bx}};
-				$display("Fatal [%0t] rtl/cpu/arm925t_cp15.sv:315:17 - arm925t_cp15.<unnamed_block>.<unnamed_block>\n msg: ", $time, "Data cache size not in range.");
+				$display("Fatal [%0t] rtl/cpu/arm925t_cp15.sv:322:17 - arm925t_cp15.<unnamed_block>.<unnamed_block>\n msg: ", $time, "Data cache size not in range.");
 				$finish(2);
 			end
 		endcase
@@ -3472,6 +3477,7 @@ module arm925t_cp15 (
 			o_dcache_en <= 1'd0;
 			o_icache_en <= 1'd0;
 			o_mmu_en <= 1'd0;
+			o_mmu_en_d <= 1'd0;
 			o_pid <= 8'd0;
 			o_l4_enable <= 1'd1;
 			o_hivecs <= 1'b0;
@@ -3482,6 +3488,7 @@ module arm925t_cp15 (
 			o_dcache_en <= r[1][2];
 			o_icache_en <= r[1][12];
 			o_mmu_en <= r[1][0];
+			o_mmu_en_d <= r[1][0];
 			o_pid <= {1'd0, r[13][31:25]};
 			o_l4_enable <= 1'd1;
 			o_hivecs <= r[1][13];
@@ -13675,6 +13682,7 @@ module arm925t_top (
 	wire wb_ack;
 	wire wb_err;
 	wire cpu_mmu_en;
+	wire cpu_mmu_en_d;
 	wire [ARM925T_CPSR_MODE:0] cpu_cpsr;
 	wire cpu_mem_translate;
 	wire [ARM925T_CPSR_MODE:0] cpu_mem_cpsr;
@@ -13878,6 +13886,7 @@ module arm925t_top (
 		.o_dac(cpu_dac_reg),
 		.o_baddr(cpu_baddr),
 		.o_mmu_en(cpu_mmu_en),
+		.o_mmu_en_d(cpu_mmu_en_d),
 		.o_sr(cpu_sr),
 		.o_dcache_inv(cpu_dc_inv),
 		.o_icache_inv(cpu_ic_inv),
@@ -14023,7 +14032,7 @@ module arm925t_top (
 		.o_far(dc_far),
 		.o_cache_inv_done(dc_inv_done),
 		.o_cache_clean_done(dc_clean_done),
-		.i_mmu_en(cpu_mmu_en),
+		.i_mmu_en(cpu_mmu_en_d),
 		.i_writebuffer_en(cpu_writebuffer_en),
 		.i_swp(cpu_dc_swp),
 		.i_cache_en(cpu_dc_en),
