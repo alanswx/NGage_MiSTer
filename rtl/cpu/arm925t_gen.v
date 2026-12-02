@@ -582,10 +582,7 @@ module arm925t_cache_tag_ram (
 	reg [SET_W - 1:0] valid_write_set;
 	reg [WAYS - 1:0] valid_write_way;
 	reg valid_write_data;
-	reg dirty_write_en;
-	reg dirty_write_data;
 	reg [SET_W - 1:0] dirty_write_set;
-	reg [WAYS - 1:0] dirty_write_way;
 	reg [SET_W - 5:0] dirty_read_group;
 	reg [3:0] dirty_read_bit_ff;
 	wire [WAYS - 1:0] dirty_s1_raw;
@@ -677,7 +674,7 @@ module arm925t_cache_tag_ram (
 	wire [((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? (WAYS * (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1)) - 1 : (WAYS * (1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))) + (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) - 1)):((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? 0 : ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0)] w_dummy_1;
 	assign cache_unused0 = |{i_address[31:$clog2(CACHE_LINE) + SET_W], i_address[$clog2(CACHE_LINE) - 1:0], i_lookup_address[$clog2(CACHE_LINE) - 1:0]};
 	assign cache_unused1 = |{i_address_nxt[31:$clog2(CACHE_LINE) + SET_W], i_address_nxt[$clog2(CACHE_LINE) - 1:0]};
-	assign unused = |{dummy, line_dummy, i_wb_dat, cache_unused0, cache_unused1, w_dummy, w_dummy_1};
+	assign unused = |{dummy, line_dummy, i_wb_dat, cache_unused0, cache_unused1, w_dummy, w_dummy_1, pend_dirty};
 	function automatic [FLAT_W - 1:0] sv2v_cast_50C4F;
 		input reg [FLAT_W - 1:0] inp;
 		sv2v_cast_50C4F = inp;
@@ -968,19 +965,9 @@ module arm925t_cache_tag_ram (
 			end
 			valid_write_data = 1'b0;
 		end
-		dirty_write_en = (pend_en || tag_ram_clean) || line_clear;
 		dirty_write_set = pend_addr;
-		dirty_write_way = pend_sel;
-		dirty_write_data = pend_dirty;
-		if (tag_ram_clean || line_clear) begin
+		if (tag_ram_clean || line_clear)
 			dirty_write_set = rd_flat_ff[SET_W - 1:0];
-			begin : sv2v_autoblock_6
-				reg signed [31:0] w;
-				for (w = 0; w < WAYS; w = w + 1)
-					dirty_write_way[w] = rd_way == sv2v_cast_4BDF2_signed(w);
-			end
-			dirty_write_data = 1'b0;
-		end
 		dirty_read_group = rd_set[SET_W - 1:4];
 		if ((state_ff == 13'b0000000000001) && i_cache_clean_req)
 			dirty_read_group = 1'sb0;
@@ -1093,6 +1080,7 @@ module arm925t_cache_tag_ram (
 				) valid_rams(
 					.i_clk(i_clk),
 					.i_read_en((!i_hold || tag_ram_clear) || line_clear),
+					.i_write(valid_write_en && valid_write_way[w]),
 					.i_write_en(valid_lane_we),
 					.i_write_data(valid_lane_wd),
 					.i_read_address(rd_set[SET_W - 1:VG_W]),
@@ -1125,15 +1113,25 @@ module arm925t_cache_tag_ram (
 				reg [(LINES / 16) - 1:0] dirty_initialized;
 				reg dirty_initialized_q;
 				reg dirty_update_q;
+				wire dirty_walk = tag_ram_clean || line_clear;
+				wire pend_here = pend_en && pend_sel[w];
+				wire walk_here = rd_way == sv2v_cast_4BDF2_signed(w);
+				wire pend_initialized = dirty_initialized[pend_addr[SET_W - 1:4]];
+				wire walk_initialized = dirty_initialized[rd_flat_ff[SET_W - 1:4]];
+				wire dirty_write_here = (dirty_walk ? walk_here : pend_here);
 				always @(posedge i_clk) begin
 					if (i_reset)
 						dirty_initialized <= 1'sb0;
-					else if (dirty_write_en && dirty_write_way[w])
-						dirty_initialized[dirty_write_set[SET_W - 1:4]] <= 1'b1;
+					else if (dirty_walk) begin
+						if (walk_here)
+							dirty_initialized[rd_flat_ff[SET_W - 1:4]] <= 1'b1;
+					end
+					else if (pend_here)
+						dirty_initialized[pend_addr[SET_W - 1:4]] <= 1'b1;
 					if ((!i_hold || tag_ram_clean) || line_clear)
 						dirty_initialized_q <= dirty_initialized[dirty_read_group];
 					if ((!i_hold || tag_ram_clean) || line_clear)
-						dirty_update_q <= dirty_write_en && dirty_write_way[w];
+						dirty_update_q <= dirty_write_here;
 					if (i_reset)
 						dirty_update_q <= 0;
 					if (i_reset)
@@ -1149,6 +1147,7 @@ module arm925t_cache_tag_ram (
 					) dirty_rams(
 						.i_clk(i_clk),
 						.i_read_en((!i_hold || tag_ram_clean) || line_clear),
+						.i_write(dirty_write_here),
 						.i_write_en(dirty_lane_we),
 						.i_write_data(dirty_lane_wd),
 						.i_read_address(dirty_read_group),
@@ -1162,8 +1161,10 @@ module arm925t_cache_tag_ram (
 					wire read_bit;
 					reg collision;
 					reg forward_bit;
-					wire write_bank = (dirty_write_en && dirty_write_way[w]) && (!dirty_initialized[dirty_write_set[SET_W - 1:4]] || (dirty_write_set[3:0] == b[3:0]));
-					wire write_bit = (dirty_write_set[3:0] == b[3:0]) && dirty_write_data;
+					wire pend_bank = pend_here && (!pend_initialized || (pend_addr[3:0] == b[3:0]));
+					wire walk_bank = walk_here && (!walk_initialized || (rd_flat_ff[3:0] == b[3:0]));
+					wire write_bank = (dirty_walk ? walk_bank : pend_bank);
+					wire write_bit = (!dirty_walk && (pend_addr[3:0] == b[3:0])) && pend_dirty;
 					if (1) begin : g_packed
 						assign dirty_lane_we[b] = write_bank;
 						assign dirty_lane_wd[b] = write_bit;
@@ -1317,7 +1318,7 @@ module arm925t_cache_tag_ram (
 			13'b0100000000000: begin
 				rd_flat_nxt = rd_flat_ff;
 				line_hit_nxt = 1'd0;
-				begin : sv2v_autoblock_7
+				begin : sv2v_autoblock_6
 					reg signed [31:0] w;
 					for (w = 0; w < WAYS; w = w + 1)
 						if (valid_q[w] && (i_line_va ? !(|((tag_va[w * TAG_W+:TAG_W] ^ line_tag) & tag_mask)) : sv2v_cast_4BDF2_signed(w) == rd_way)) begin
@@ -1421,6 +1422,7 @@ endmodule
 module arm925t_cache_metadata_lanes (
 	i_clk,
 	i_read_en,
+	i_write,
 	i_write_en,
 	i_write_data,
 	i_read_address,
@@ -1432,6 +1434,7 @@ module arm925t_cache_metadata_lanes (
 	parameter integer LANES = 4;
 	input wire i_clk;
 	input wire i_read_en;
+	input wire i_write;
 	input wire [LANES - 1:0] i_write_en;
 	input wire [LANES - 1:0] i_write_data;
 	input wire [$clog2(DEPTH) - 1:0] i_read_address;
@@ -1481,7 +1484,7 @@ module arm925t_cache_metadata_lanes (
 	) u_ram(
 		.clock0(i_clk),
 		.clocken0(1'b1),
-		.wren_a(|i_write_en),
+		.wren_a(i_write),
 		.address_a(i_write_address),
 		.data_a(wdata),
 		.byteena_a(i_write_en),
