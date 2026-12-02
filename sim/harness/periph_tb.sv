@@ -138,6 +138,16 @@ module periph_tb #(
 		.sdram_dqmh(sdram_dqmh), .sdram_dq_o(sdram_dq_o), .sdram_dq_oe(sdram_dq_oe), .sdram_dq_i(sdram_dq_i)
 	);
 
+	// upp_mdi keeps "the link runs" (control[15:0] == 0x0500) as a register,
+	// written with the control word: here against the compare it stands
+	// for, in every clock after the first reset
+	logic mdi_reset_seen = 1'b0;
+	always_ff @(posedge clk) begin
+		if (reset) mdi_reset_seen <= 1'b1;
+		if (mdi_reset_seen && periph.mdi.running_q != (periph.mdi.control[15:0] == 16'h0500))
+			$fatal(1, "upp_mdi: running_q is %b with the control word %h", periph.mdi.running_q, periph.mdi.control);
+	end
+
 	logic       lcd_csx, lcd_dcx, lcd_rdx, lcd_resx, lcd_d_oe, panel_d_oe;
 	logic [7:0] lcd_d_o, panel_d;
 	logic        nem4_lcd_valid, nem4_lcd_header, nem4_lcd_ready;

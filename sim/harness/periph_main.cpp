@@ -604,6 +604,77 @@ void test_mdi(Bench &b) {
 	b.wr(INTC + 0x0C, 1u << 25);
 }
 
+// The link runs while the control word's low half is 0x0500; upp_mdi keeps
+// that as a register written with the word (periph_tb.sv holds the register
+// against the compare in every clock). Here the writes that make and break
+// the value a byte at a time, two writes one after the other, and a reset
+// while a stream plays. A request in the ring is taken only while the link
+// runs: the consumer pointer tells.
+void test_mdi_running(Bench &b) {
+	printf("MDI link control a byte at a time\n");
+	constexpr uint32_t m2d = 0x0C100000, m2d_ptr = 0x0C1003E8, d2m_ptr = 0x0C1003EC, control = 0x0C14B004;
+	unsigned head = 0;
+	auto put = [&](std::initializer_list<uint16_t> words) {
+		for (uint16_t word : words) {
+			b.wr16(m2d + 2 * head, word);
+			head = (head + 1) % 250;
+		}
+		b.wr16(m2d_ptr, head);
+	};
+	auto taken = [&]() { b.run(2048); return b.rd16(m2d_ptr + 2) == head; };
+	auto request = [&]() { put({0x127C, 0x00F1, 0x0006, 0x2600, 0x20A0, 0x0200}); return taken(); };
+	b.wr(m2d_ptr, 0);
+	b.wr(d2m_ptr, 0);
+	CHECK_EQ(b.rd(control), 0, "the control word is clear");
+	CHECK(!request(), "a request waits while the link is down");
+	b.wr8(control + 1, 0x05);
+	CHECK_EQ(b.rd16(control), 0x0500, "the high byte completes the running value");
+	CHECK(taken(), "the high byte alone brings the link up");
+	b.wr16(control + 2, 0xFFFF);
+	CHECK(request(), "the word's high half does not count");
+	b.wr8(control, 0x01);
+	CHECK(!request(), "the low byte takes the link down");
+	b.wr8(control, 0x00);
+	CHECK(taken(), "the low byte alone brings the link back");
+	b.wr8(control + 1, 0x04);
+	CHECK(!request(), "the high byte takes the link down");
+	b.wr8(control + 1, 0x05);
+	CHECK(taken(), "and brings it back");
+	b.wr16(control, 0x0000);
+	b.wr16(control, 0x0500);
+	CHECK(request(), "down and up in two writes one after the other: up");
+	b.wr16(control, 0x0500);
+	b.wr16(control, 0x0005);
+	CHECK(!request(), "up and down in two writes one after the other: down");
+	b.wr8(control, 0x00);
+	b.wr8(control + 1, 0x05);
+	CHECK(taken(), "the two bytes one after the other: up");
+
+	// a stream as test_mdi starts it (its samples are still in SDRAM), then a
+	// reset while it plays
+	put({0x127C, 0x00E8, 0x0012, 0x014C, 0x0020, 0x8202, 32, 0x0A06, 0x1000, 0x0A06, 0x3BC0, 0x0046});
+	CHECK(taken(), "the stream's open is taken");
+	put({0x127C, 0x00E8, 0x0008, 0x014C, 0x0023, 0x0002, 32});
+	CHECK(taken(), "its first buffer is taken");
+	put({0x127C, 0x00E8, 0x0008, 0x014C, 0x0027, 0x0001, 16});
+	CHECK(taken(), "its second buffer is taken");
+	b.run(65000);
+	CHECK_EQ((int16_t)b.t->audio_l, 0x2000, "the stream plays");
+	b.t->reset = 1;
+	b.run(1);
+	CHECK_EQ(b.t->audio_l, 0, "a reset silences the stream at its first edge");
+	b.reset_core();
+	CHECK_EQ(b.rd(control), 0, "the reset clears the control word");
+	CHECK_EQ(b.rd(m2d_ptr), 0, "and the ring pointers");
+	b.wr(m2d_ptr, 0);
+	b.wr(d2m_ptr, 0);
+	head = 0;
+	CHECK(!request(), "the link is down after the reset");
+	b.run(65000);
+	CHECK_EQ(b.t->audio_l, 0, "nothing plays after the reset");
+	b.reset_core();
+}
+
 // model/.out/regs.log: "W|R <block> <address> size=<n> val=<v> pc=<pc>"
 void test_regs_log(Bench &b, const std::string &dir) {
 	std::ifstream f(dir + "/regs.log");
@@ -2064,6 +2135,7 @@ int main(int argc, char **argv) {
 	test_storage(b);
 	test_ctsi_calibration(b);
 	test_mdi(b);
+	test_mdi_running(b);
 	test_regs_log(b, model_out);
 	test_timers(b);
 	test_keypad(b);

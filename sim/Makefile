@@ -18,11 +18,13 @@ VFLAGS := --cc --exe --build -j 4 -O3 --x-assign unique --x-initial unique \
           -CFLAGS "-O2 -std=c++17 -I$(ROOT)/sim/harness"
 # Whole-core compile options (Verilator defines or parameters).
 VEXTRA ?=
+# Bench-only sources bound into periph's or top's design (sim/harness/mdi_miter.py --bench).
+VBIND ?=
 RUNFLAGS := +verilator+seed+$(SEED) +verilator+rand+reset+2
 
 BENCHES := lcd video keypad flash mmc bt sdram sdram-faults ddrflash trace upp intc timers periph save pmm-save pmm-date top
 
-.PHONY: test $(BENCHES) coreboot flashcopy hps-read-test clean
+.PHONY: test $(BENCHES) coreboot flashcopy hps-read-test mdi-miter clean
 
 test:
 	@for b in $(BENCHES); do $(MAKE) --no-print-directory $$b || exit 1; done
@@ -186,12 +188,19 @@ PERIPH_RTL := $(ROOT)/rtl/board/sdp_ram.sv $(ROOT)/rtl/board/tdp_ram.sv $(ROOT)/
 $(BUILD)/periph/Vperiph_tb: $(PERIPH_RTL) $(ROOT)/sim/harness/periph_main.cpp $(ROOT)/sim/harness/common.h \
                             $(ROOT)/sim/harness/sdram_model.h $(ROOT)/sim/harness/ddram_model.h
 	mkdir -p $(BUILD)/periph && $(VERILATOR) $(VFLAGS) --top-module periph_tb --Mdir $(BUILD)/periph -o Vperiph_tb \
-		$(PERIPH_RTL) $(ROOT)/sim/harness/periph_main.cpp
+		$(PERIPH_RTL) $(VBIND) $(ROOT)/sim/harness/periph_main.cpp
 # a real game card's image (tools/mkcard.py; local data, never committed): the
 # bench reads its first sectors when the file is there
 MMC_CARD ?= $(ROOT)/model/.out/cards/sonicn.mmc
 periph: $(BUILD)/periph/Vperiph_tb | $(OUT)
 	$< $(RUNFLAGS) --seed $(SEED) --out $(OUT) --model-out $(ROOT)/model/.out --card $(MMC_CARD)
+
+# upp_mdi against its form before its running flag was a register, read from
+# git (sim/harness/mdi_miter.py): the two alone under random stimulus. Not in
+# `make test`; `mdi_miter.py --bench periph` and `--bench top` run those
+# benches with the same comparison inside them.
+mdi-miter:
+	python3 -I $(ROOT)/sim/harness/mdi_miter.py
 
 # The CS1 save file (rtl/mister/flash_save.sv) with the memory system: mount,
 # marks, write-back (sim/harness/save_tb.sv)
@@ -225,7 +234,7 @@ $(BUILD)/top/Vemu: $(TOP_RTL) $(ROOT)/files.qip $(ROOT)/sim/harness/top_main.cpp
                    $(ROOT)/sim/harness/sdram_model.h $(ROOT)/sim/harness/ddram_model.h
 	mkdir -p $(BUILD)/top && cd $(ROOT) && $(VERILATOR) $(VFLAGS) $(VEXTRA) --timescale 1ns/1ps --pins-inout-enables \
 		--top-module emu -DNGAGE_DEBUG=1 --Mdir $(BUILD)/top -o Vemu -I$(ROOT) -I$(ROOT)/sim/stubs \
-		$(TOP_RTL) $(ROOT)/sim/harness/top_main.cpp
+		$(TOP_RTL) $(VBIND) $(ROOT)/sim/harness/top_main.cpp
 top: $(BUILD)/top/Vemu | $(OUT)
 	cd $(ROOT) && $< $(RUNFLAGS) --out $(OUT)
 	cd $(ROOT) && sim/harness/hps_read_test.sh $(BUILD)/top
