@@ -44,9 +44,9 @@ part of the core, see below).
 
 - **The core does not meet its 104 MHz constraint yet.** Quartus finishes the
   compile without errors and with the critical warning "Timing requirements
-  not met". The released build of 2026-11-20 has a worst setup slack of
-  -1.32 ns with the fitter seed in `NGage.qsf` (`SEED`), the best of sixteen
-  seeds, which gave -1.3 to -2.0 ns. The released core runs on the board.
+  not met". The released build of 2026-12-02 has a worst setup slack of
+  -1.38 ns with the fitter seed in `NGage.qsf` (`SEED`), the best of forty
+  seeds, which gave -1.4 to -2.8 ns. The released core runs on the board.
 - A build is reproducible: the same source, seed and date give the same RBF.
   The date (UTC) is the core's version string and part of the logic, so
   another day's build is another file and can fit differently: the release

@@ -760,31 +760,35 @@ every time; the date is the core's version string, and another day's
 build of the same source and seed can fit differently (0.2 ns in the one
 case measured, 2026-11-20).
 
-- The timing pass of 2026-12-02 (branch `timing/final`, not released;
-  docs/PROGRESS-LOG.md): eight exact changes, each of which takes a group
-  of registers out of the failing paths or shortens its path. GitHub's
-  builds of that day, worse of the two slow corners: master 631b6a0 -2.51
-  ns on average over twenty seeds (best -1.95); with the changes -1.94
-  over the same twenty and -1.97 over forty (best -1.38, seed 80: -1.377
-  at 100C, -1.384 at -40C, hold 0.066 ns). Failing endpoints at slow 100C
-  6,801 a fit against 3,748, total negative slack -3,630 ns against
-  -1,699. 36,514 ALMs (36,565 before), 41,726 registers (42,563), 481 of
-  553 M10Ks (469: the caches' valid RAMs). A copy of either tree with one
-  unread register more, another netlist of the same logic, moves its mean
-  by up to 0.25 ns; every copy of the changed tree stays ahead of every
-  copy of master's, by 0.3 ns at the least. The same Quartus under Wine
+- The release, NGage_20261202.rbf (seed 80 of forty, GitHub's build of
+  2026-12-02, with that day's timing pass: eight exact changes, each of
+  which takes a group of registers out of the failing paths or shortens
+  its path; docs/PROGRESS-LOG.md): worst setup slack -1.377 ns at the
+  slow 100C corner and -1.384 ns at slow -40C against 104 MHz, with
+  2,355 and 1,546 failing endpoints. Hold slack is positive at every
+  corner (0.066 ns at the least). 36,502 ALMs (87 %), 41,744 registers,
+  481 of 553 M10Ks.
+- Its sources' forty seeds, worse of the two slow corners: -1.97 ns on
+  average (-1.38 to -2.81), 3,748 failing endpoints and -1,699 ns of
+  negative slack a fit at slow 100C. The sources before the pass
+  (631b6a0), twenty seeds built the same day: -2.51 (-1.95 to -3.11),
+  6,801 and -3,630; on the twenty seeds both have, -1.94 against -2.51.
+  36,514 ALMs (36,565 before), 41,726 registers (42,563), 481 M10Ks
+  (469: the caches' valid RAMs). A copy of either tree with one unread
+  register more, another netlist of the same logic, moves its mean by up
+  to 0.25 ns; every copy of the changed tree stays ahead of every copy
+  of the one before, by 0.3 ns at the least. The same Quartus under Wine
   on a Mac puts the two trees level (-2.16 against -2.09 over eight
   seeds), with the changes' own path groups gone there too.
-- The release, since 2026-11-30 (seed 90 of forty, GitHub's build of
-  b81f6bb on 2026-11-28, with the sound stream's first buffer taken):
-  worst setup slack -1.706 ns at the slow 100C corner and -1.533 ns at
-  slow -40C against 104 MHz. Hold slack is positive at every corner
-  (0.012 ns at the least). 37,482 ALMs for the whole core.
-- The release it replaced under the same name (seed 160, GitHub's build
+- The release before, NGage_20261128.rbf since 2026-11-30 (seed 90 of
+  forty, GitHub's build of b81f6bb on 2026-11-28, with the sound stream's
+  first buffer taken): -1.706 ns at the slow 100C corner and -1.533 ns
+  at slow -40C, hold 0.012 ns at the least, 37,482 ALMs.
+- The file it had replaced under the same name (seed 160, GitHub's build
   of bf506ab on 2026-11-28, without the sound fix): -1.600 ns and
   -1.629 ns, hold 0.115 ns at the least, 37,270 ALMs (89 %), 469 of 553
   M10Ks.
-- The release before, of 2026-11-20 (seed 31337, before pull request 10
+- The release of 2026-11-20 (seed 31337, before pull request 10
   and the cache setting): -1.148 ns and -1.321 ns; sixteen seeds of its
   sources lay between that and -1.988 ns. 33,938 ALMs.
 - With pull request 10 (2026-11-27, sixteen seeds): -1.621 to -2.148 ns at

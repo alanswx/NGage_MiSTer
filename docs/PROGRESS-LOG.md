@@ -12445,8 +12445,8 @@ taken, the negative slack is at about half and the failing endpoints at
 half to two thirds. The cleanup (three
 unread signals gone, a function around the stack's bypass) is itself
 another netlist of the same logic: level on average, up to 0.6 ns apart
-either way seed for seed. Of 631b6a0's twenty fits one is above the
-workflow's pass mark of -2.0 ns; of the final tree's forty, 22. The
+either way seed for seed. Of 631b6a0's twenty fits one is above -2.0
+ns; of the final tree's forty, 22. The
 least hold slack is 0.004 ns in both trees (seeds 90 and 170), recovery
 and removal 2.8 and 0.3 ns at the least.
 
@@ -12584,3 +12584,47 @@ mdi-miter`, `make test`, `make -C sim flashcopy dfill`, and the CPU suite
 with `make -C sim/cpu bins` and `run` for `RTL=gen` and `RTL=sv`, each
 also with `BENCH=--big-caches`, compared with `diff -rq` against the same
 runs of 631b6a0.
+
+## 2026-12-02: the release NGage_20261202.rbf: the timing pass's best seed, after a run on the board
+
+**Release**, at the user's word ("test out the timing/final build on the
+mister and if looks good make it the release on main").
+`releases/NGage_20261202.rbf` is seed 80 of the forty GitHub builds of
+the timing pass's sources (the entry before this one; run 46947999943,
+built 2026-12-02): -1.377 ns at slow 100C and -1.384 ns at slow -40C,
+hold 0.066 ns at the least, 2,355 failing endpoints and -784 ns of
+negative slack at slow 100C, 36,502 ALMs, 481 of 553 M10Ks; md5
+d2d22fc6..., sha256 8b40d0f5.... It is the sweep's own file, not a
+rebuild. It replaces NGage_20261128.rbf (-1.706 / -1.533 ns);
+`NGage.qsf` names seed 80. master is `timing/final` fast-forwarded, with
+this commit on top.
+
+**On the board first**, from the MiSTer's RAM as the release before was
+tried: the core in `/tmp`, the stock boot files, a blank C: and the card
+in a games folder on a tmpfs, an empty tmpfs over the settings folder,
+nothing written to the SD card (kit, log and captures in
+`build/timing-20261202`). First start: the Time dialog 108 s after the
+load, then the idle screen. SPMark04, all nine tests once at each cache
+setting, beside the release of 2026-11-28 run the same way on its day:
+
+    test                      Real    release    32 KB    release
+    3D Game (fps)             8.99    8.98       9.68     9.68
+    3D FillRate (Mtexels/s)   1.73    1.73       1.80     1.80
+    3D PolyCount (Ktri/s)     29.67   29.67      37.50    37.54
+    2D Image (fps)            38.05   38.05      38.18    38.18
+    Image Scaling (bitmaps/s) 1.90    1.90       1.96     1.96
+    JPEG Encoding (Kpixels/s) 169.49  169.71     172.16   172.09
+    Contacts (/s)             3.48    3.47       3.23     3.24
+    Calendar (events/s)       7.25    7.25       6.99     6.99
+    Disk Access (files/s)     22.15   22.15      21.77    21.84
+
+The same figures to the last digit or one off it, as a core with the
+same clocks should read. Then Tony Hawk from its card: the title, the
+menus, Free Skate in the Warehouse, six pictures of play, all clean.
+Sound was not listened to. Afterwards the menu core, both tmpfs mounts
+off and the files in `/tmp` gone.
+
+**Checks** on the release tree: `make lint`, `make cpu-gen-check`,
+`make pmm-check`, `make scramble-check`. `make test`, the units at each
+commit and the CPU suite ran on these sources earlier the same day (the
+entry before).

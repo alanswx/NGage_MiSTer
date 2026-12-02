@@ -71,18 +71,18 @@ needs looking at again under the original NOS before it is worked on.
   instead of 1.73 with them: they need the fill rate off that edge first.
   (The return stack's write a clock later came back on 2026-12-02, below;
   upp_haudio is gone since pull request 10.)
-- [ ] **The timing pass of 2026-12-02** (branch `timing/final`, not on
-  master; the log of that day): eight exact changes, each taking its own
-  register group out of the failing paths (the fetch queue, the
+- [x] **The timing pass of 2026-12-02** (the log of that day), merged and
+  released as NGage_20261202.rbf: eight exact changes, each taking its
+  own register group out of the failing paths (the fetch queue, the
   predictor's return stack, the dirty RAM's write side, what starts at
   the MMU enable and at the MDI control word, the predictor's training
   fields) or shortening it (the caches' valid flags, by sixteen sets
-  now). No clock changes: the CPU suite's 2,380 result files are
-  631b6a0's. On GitHub's builds, twenty seeds each on the same day, the
-  worst slack is -1.94 ns on average against master's -2.51, with half
-  the failing endpoints; on the Mac's Quartus the worst slack does not
-  move. It waits for the user's word to merge and has not run on the
-  board.
+  now). No clock changes: the CPU suite's 2,380 result files are those
+  of the sources before, and SPMark04 on the board reads what the
+  release before read. On GitHub's builds, twenty seeds each on the same
+  day, the worst slack is -1.94 ns on average against -2.51, with half
+  the failing endpoints; the released seed has -1.38. On the Mac's
+  Quartus the worst slack does not move.
 - [ ] **Timing leads from that pass's fits**, in their order: the CPU's
   bus address into the memory bus's first clock (the read-ahead line's
   compare and enables, the SDRAM write data); the peripheral bus's
@@ -108,9 +108,9 @@ needs looking at again under the original NOS before it is worked on.
 - [ ] "CPU caches: 32 KB" is faster than any phone by design (SPMark04's 3D
   Game 9.69 against 8.98 fps, PolyCount 37.5 against 29.7); the default,
   Real, is the phone's sizes. Built large, the caches cost every build
-  about 0.3 ns of mean slack (their valid flags are by sixteen sets on
-  the branch of 2026-12-02, which shortens that path by a level but does
-  not take it out of the failing ones), and the storage tests are 2 to
+  about 0.3 ns of mean slack (their valid flags are by sixteen sets
+  since 2026-12-02, which shortens that path by a level but does not
+  take it out of the failing ones), and the storage tests are 2 to
   7 % lower at 32 KB (the whole-cache clean's 96 more clocks and four
   sets for an operation by index).
 - [x] **The phone's own figures** (2026-11-30): QDProbe ran on a real QD
@@ -198,8 +198,8 @@ Found by QDProbe on 2026-11-30. The aim is never below the phone.
   speak of the stand-in or its audio device, and `NGage.sdc`'s two-clock
   set, which still names `upp_haudio`'s rate accumulator (it matches
   nothing now; `upp_pcm`'s `facc` is written from the MDI side; the
-  paths from `upp_mdi|control` are gone on the branch of 2026-12-02,
-  where the running flag is a register, and those from the bus's error
+  paths from `upp_mdi|control` are gone since 2026-12-02, when the
+  running flag became a register, and those from the bus's error
   and the grants into the audio blocks meet timing in all but one fit of
   twenty or forty). And in the CPU's bench: `sim/cpu/tb/ngage.h` and
   `main.cpp`'s `--machine ngage`, the October copy of the model's devices,
