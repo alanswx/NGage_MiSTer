@@ -1,0 +1,23 @@
+# A data-processing write of the PC without S, warmed 0:0: the window is
+# the jump and the instruction it lands on. Name, last visit predictor
+# on/off, penultimate visit on/off.
+# stable: the target the predictor holds (checked at retirement for ADD, in
+#   execute for MOV).
+# change: the predictor holds the other target. A MOV is redirected from
+#   execute (9, and 10 with the instruction more on the longer path); an
+#   ADD is found at retirement (11 and 12).
+# cold: nothing predicted (a branch 1 KB away has taken the entry):
+#   redirected from execute, 9. Before 2026-12-03 every wrong or missing
+#   prediction of these waited for retirement: 11 (12).
+add_stable 2 2 2 2
+add_change 11 11 12 12
+add_cold 9 9 9 9
+mov_stable 2 2 2 2
+mov_change 9 9 10 10
+mov_cold 9 9 9 9
+thumb_add_stable 2 2 2 2
+thumb_add_change 11 11 12 12
+thumb_add_cold 9 9 9 9
+thumb_mov_stable 2 2 2 2
+thumb_mov_change 9 9 10 10
+thumb_mov_cold 9 9 9 9

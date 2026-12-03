@@ -168,8 +168,13 @@ Found by QDProbe on 2026-11-30. The aim is never below the phone.
 - [ ] A jump by a register (add pc, pc, register) costs 10 clocks against
   3. It is predicted from the 512-entry table like any branch, and the
   probe's sled has more jump sites than the table tells apart (hence
-  one layout only). Unpredicted it redirects at retirement, 11 clocks
-  (bx 9, b 6): an earlier redirect for it is the lever (medium).
+  one layout only). Since 2026-12-03 (branch `accuracy/pc-early`, not
+  merged, not yet on the board) an unpredicted one and a `mov pc`
+  with the wrong target are redirected from A, 9 clocks in place of
+  11; a predicted `add pc` with the wrong target and a load into the PC
+  still wait for retirement. What is left is the pipeline's length (the
+  mispredicted branch above): any redirect from A costs 7 clocks more
+  than a right prediction.
 - [ ] A load followed by an add costs 3.75 clocks when the add uses the
   value and 3.5 when it does not; the phone 3 and 2. Traced 2026-12-03:
   the probe loads one register four times, and a younger writer of a

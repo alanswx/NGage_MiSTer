@@ -297,7 +297,7 @@ output logic [1:0] o_dbg_fetch
     logic [1:0][31:0] a_result;
     logic [1:0] a_write;
     logic a_write_flags;
-    logic a_pc_write;
+    logic a_pc_write,a_pc_resolved;
     logic a_memory;
     logic a_store;
     logic [31:0] a_data_address;
@@ -330,7 +330,7 @@ output logic [1:0] o_dbg_fetch
     localparam logic [3:0] DP=0,MRS=1,MSR=2,BR=3,BX=4,MEM=5,BLOCK=6,
         CP=7,UND=8,SWI=9,PREFIX=10,SUFFIX=11,SWP=12,MUL=13,MULL=14;
     typedef struct packed {
-        logic valid,pass,thumb,fault,first,last,memory,store,pc_write,predicted;
+        logic valid,pass,thumb,fault,first,last,memory,store,pc_write,pc_resolved,predicted;
         logic irq,fiq,align_fault,user_access,load_writer;
         logic [31:0] pc,ins,flags,next_flags,address,fcse_address,store_data,original_base;
         logic [31:0] psr_source,saved_psr,next_pc,pred_target,resolved_target;
@@ -604,6 +604,7 @@ output logic [1:0] o_dbg_fetch
         input_record.pc=a_pc;input_record.ins=a_instruction;input_record.kind=a_kind;
         input_record.pass=a_condition_pass;input_record.thumb=a_thumb;input_record.fault=a_fault;
         input_record.first=a_first;input_record.last=a_last;input_record.pc_write=a_pc_write;
+        input_record.pc_resolved=a_pc_resolved;
         input_record.flags=a_cpsr;input_record.next_flags=a_cpsr_next;
         input_record.dest=a_dest;input_record.result=a_result;
         input_record.writes=a_write&{2{input_record.valid}};
@@ -831,7 +832,7 @@ output logic [1:0] o_dbg_fetch
             w.pred_target[1]!=(return_thumb&&target_raw_bit1)||w.pred_target[0]!=return_thumb;
         return_kind=(w.kind==BLOCK&&w.dest[0]==15)||((w.ins&32'h0fffffff)==32'h01a0f00e);
         wb_redirect=wb_complete&&(wb_exception||w_serial||scalar_replay||
-            (return_event&&(!w.predicted||target_mismatch||
+            (return_event&&!w.pc_resolved&&(!w.predicted||target_mismatch||
              (w.kind==DP&&w.ins[20])||(w.kind==BLOCK&&w.ins[22])))||
             (w.pass&&w.kind==SWP));
     end
@@ -1075,6 +1076,7 @@ output logic [1:0] o_dbg_fetch
         .o_write(a_write),
         .o_write_flags(a_write_flags),
         .o_pc_write(a_pc_write),
+        .o_pc_resolved(a_pc_resolved),
         .o_memory(a_memory),
         .o_store(a_store),
         .o_address(a_data_address),

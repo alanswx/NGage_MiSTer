@@ -84,7 +84,7 @@ module execute_tb;
     logic [1:0][5:0] o_dest;
     logic [1:0][31:0] o_result;
     logic [1:0] o_write;
-    logic o_write_flags,o_pc_write,o_memory,o_store;
+    logic o_write_flags,o_pc_write,o_pc_resolved,o_memory,o_store;
     logic [31:0] o_address,o_store_data;
     logic [3:0] o_flags;
     logic o_redirect,o_redirect_thumb;
@@ -137,6 +137,7 @@ module execute_tb;
     logic [$bits(o_write)-1:0] raw_o_write;
     logic [$bits(o_write_flags)-1:0] raw_o_write_flags;
     logic [$bits(o_pc_write)-1:0] raw_o_pc_write;
+    logic raw_o_pc_resolved;
     logic [$bits(o_memory)-1:0] raw_o_memory;
     logic [$bits(o_store)-1:0] raw_o_store;
     logic [$bits(o_address)-1:0] raw_o_address;
@@ -198,6 +199,7 @@ module execute_tb;
             o_write<=0;
             o_write_flags<=0;
             o_pc_write<=0;
+            o_pc_resolved<=0;
             o_memory<=0;
             o_store<=0;
             o_address<=0;
@@ -228,6 +230,7 @@ module execute_tb;
                 o_write<=raw_o_write;
                 o_write_flags<=raw_o_write_flags;
                 o_pc_write<=raw_o_pc_write;
+                o_pc_resolved<=raw_o_pc_resolved;
                 o_memory<=raw_o_memory;
                 o_store<=raw_o_store;
                 o_address<=raw_o_address;
@@ -245,7 +248,7 @@ module execute_tb;
     arm925t_execute dut(.i_flags_refresh(1'b0),.o_serial_continue(unused_serial_continue),.i_advance_tag('0),.i_next_advance(1'b0),.i_advance_a_tag('0),.i_advance_skid_tag('0),.i_advance_skid(1'b0),.i_w_load_data(real_value[1][0]),.i_w_alu_data(real_value[1][0]),.i_pending(i_pending),.i_load_owner(i_load_owner),.i_next_load_owner(i_next_load_owner),.i_load_hit(i_load_hit),.i_return_select(i_return_select[1]),.i_return_data({i_return_data[1],normal_return_data}),
         .i_return_next_valid(|i_return_select[0]),.i_return_next_tag(normal_return_tag),
         .i_return_ready(1'b1),.i_return_s_match(normal_s_match),.i_load_wait(1'b0),.i_ready(ready_m),.i_mw_tag(real_tag),.i_mw_value(real_value),.i_mw_valid(real_write),
-.o_valid(raw_o_valid),.o_pc(raw_o_pc),.o_instruction(raw_o_instruction),.o_cpsr(raw_o_cpsr),.o_cpsr_next(raw_o_cpsr_next),.o_kind(raw_o_kind),.o_thumb(raw_o_thumb),.o_fault(raw_o_fault),.o_first(raw_o_first),.o_last(raw_o_last),.o_condition_pass(raw_o_condition_pass),.o_dest(raw_o_dest),.o_result(raw_o_result),.o_write(raw_o_write),.o_write_flags(raw_o_write_flags),.o_pc_write(raw_o_pc_write),.o_memory(raw_o_memory),.o_store(raw_o_store),.o_address(raw_o_address),.o_store_data(raw_o_store_data),.o_psr_source(raw_o_psr_source),.o_saved_psr(raw_o_saved_psr),.o_original_base(raw_o_original_base),.o_next_pc(raw_o_next_pc),.o_prediction_target(raw_o_prediction_target),.o_spsr_tag(raw_o_spsr_tag),.o_predicted(raw_o_predicted),.*);
+.o_valid(raw_o_valid),.o_pc(raw_o_pc),.o_instruction(raw_o_instruction),.o_cpsr(raw_o_cpsr),.o_cpsr_next(raw_o_cpsr_next),.o_kind(raw_o_kind),.o_thumb(raw_o_thumb),.o_fault(raw_o_fault),.o_first(raw_o_first),.o_last(raw_o_last),.o_condition_pass(raw_o_condition_pass),.o_dest(raw_o_dest),.o_result(raw_o_result),.o_write(raw_o_write),.o_write_flags(raw_o_write_flags),.o_pc_write(raw_o_pc_write),.o_pc_resolved(raw_o_pc_resolved),.o_memory(raw_o_memory),.o_store(raw_o_store),.o_address(raw_o_address),.o_store_data(raw_o_store_data),.o_psr_source(raw_o_psr_source),.o_saved_psr(raw_o_saved_psr),.o_original_base(raw_o_original_base),.o_next_pc(raw_o_next_pc),.o_prediction_target(raw_o_prediction_target),.o_spsr_tag(raw_o_spsr_tag),.o_predicted(raw_o_predicted),.*);
     wire unused=&{1'b0,o_ready_payload,o_btb_pc,o_btb_thumb,o_record_pointer,o_record_count,o_record_pred_hit,o_record_thumb,o_record_pred_state,i_mw_tag[1],i_mw_value[1],o_a_load,o_predicted,o_psr_source,o_saved_psr,o_original_base,o_next_pc,o_prediction_target,o_spsr_tag,o_btb_update,o_btb_taken,o_btb_hit,o_btb_target,o_btb_state,o_btb_kind,o_a_can_finish,o_a_can_finish_nohit,o_s_write,o_ready,o_valid,o_pc,o_instruction,o_cpsr,o_cpsr_next,o_kind,o_thumb,o_fault,o_first,o_last,o_condition_pass,o_dest,o_result,o_write,o_write_flags,o_pc_write,o_memory,o_store,o_address,o_store_data,o_flags,o_redirect,o_redirect_thumb,o_redirect_target,o_redirect_link,o_redirect_pointer,o_redirect_count,o_redirect_action,o_a_valid,o_a_dest,o_a_write,o_shift_wait,o_multiply_wait};
     int checks=0,cycles=0;
     logic [31:0] random_state=32'h315d97af;
@@ -537,6 +540,41 @@ module execute_tb;
         i_predicted=1;i_pred_target=32'h9000;send();receive();
         check(o_redirect&&o_redirect_target==32'h1004&&!o_pc_write&&o_write==0,
               "condition-failed PC write repairs fallthrough in A");
+        check(!o_pc_resolved,"a condition-failed PC write is not a settled jump");
+        // PC_EARLY: a data-processing write of the PC without S is settled
+        // in A when it is a MOV (its operand checked as BX's is) or when
+        // nothing was predicted for it; a predicted ADD and every S form
+        // are left to retirement.
+        for(int thumb=0;thumb<2;thumb++)for(int predicted=0;predicted<2;predicted++)for(int match=0;match<2;match++)begin
+            reset_case();i_instruction=32'he1a0f001;i_used=2;i_dest[0]=15;
+            i_thumb=1'(thumb);i_cpsr=thumb!=0?32'h33:32'h13;i_value[1]=32'h8003;
+            i_ras_pointer=5;i_ras_count=6;i_predicted=1'(predicted);
+            i_pred_target=match==0?32'h9000:thumb!=0?32'h8003:32'h8000;
+            send();receive();
+            check(o_pc_write&&o_pc_resolved&&o_write==0,"MOV PC is settled in A");
+            check(o_redirect==!(predicted!=0&&match!=0),"MOV PC redirects unless its prediction was exact");
+            check(o_redirect_target==(thumb!=0?32'h8002:32'h8000)&&o_redirect_thumb==1'(thumb)&&
+                o_redirect_action==0&&o_redirect_pointer==5&&o_redirect_count==6,
+                "MOV PC target keeps the state and aligns to it");
+        end
+        reset_case();i_instruction=32'he1a0f00e;i_used=2;i_dest[0]=15;i_value[1]=32'h8000;
+        i_ras_pointer=5;i_ras_count=6;send();receive();
+        check(o_redirect&&o_pc_resolved&&o_redirect_target==32'h8000&&o_redirect_action==2&&
+            o_redirect_pointer==5&&o_redirect_count==6,"MOV PC,LR repairs the return stack as a return");
+        for(int predicted=0;predicted<2;predicted++)begin
+            reset_case();i_instruction=32'he08ff001;i_used=3;i_tag[0]=15;i_dest[0]=15;i_value[1]=32'h22;
+            i_predicted=1'(predicted);i_pred_target=32'h1028;send();receive();
+            check(o_pc_write&&o_result[0]==32'h102a,"ADD PC result");
+            check(o_redirect==!1'(predicted)&&o_pc_resolved==!1'(predicted),
+                "ADD PC is settled in A only when nothing was predicted");
+            if(predicted==0)check(o_redirect_target==32'h1028&&!o_redirect_thumb&&o_redirect_action==0,
+                "ADD PC redirects to the aligned sum");
+        end
+        for(int predicted=0;predicted<2;predicted++)begin
+            reset_case();i_instruction=32'he1b0f00e;i_used=2;i_dest[0]=15;i_value[1]=32'h8000;
+            i_predicted=1'(predicted);i_pred_target=32'h8000;send();receive();
+            check(o_pc_write&&!o_redirect&&!o_pc_resolved,"MOVS PC waits for retirement");
+        end
         // Prediction belongs to the architectural block, not each transfer.
         // LDM PC validation is deferred to M/W; a final STM PC is a store.
         reset_case();i_kind=6;i_instruction=32'he8908003;i_used=1;i_value[0]=32'h3000;

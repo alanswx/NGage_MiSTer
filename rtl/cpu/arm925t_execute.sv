@@ -100,6 +100,9 @@ module arm925t_execute  (
     output logic [1:0][31:0] o_result,
     (* dont_retime *) output logic [1:0] o_write,
     output logic o_write_flags,o_pc_write,o_memory,o_store,
+    // PC_EARLY: this PC write is settled here (redirected or found as
+    // predicted); retirement does not check its target again.
+    output logic o_pc_resolved,
     output logic [31:0] o_address,o_store_data,
     output logic [3:0] o_flags,
     // maxfan: A's redirect reaches A's record, S and fetch across the core
@@ -235,6 +238,7 @@ module arm925t_execute  (
     logic [63:0] product,mac_result,mult_result;
     logic [31:0] actual_target;
     logic actual_thumb,wrong_prediction;
+    logic dp_pc,dp_pc_alu,pc_resolved;
     wire unused=&{1'b0,i_cpsr[27:0],i_used[2],i_mw_tag,i_mw_valid,CP,UND,SWI,actual_target[0]};
     arm925t_forward u_forward(.i_value(holding?held:i_value),.i_grant(i_forward_grant),
         .i_producer_value(i_mw_value),.o_value(forwarded));
@@ -401,7 +405,26 @@ module arm925t_execute  (
         if(condition_pass&&a.dest[0]==15&&
            (a.writes[0]||((a.kind==MEM||a.kind==BLOCK)&&a.ins[20])))
             wrong_prediction=0;
-        if(a.fault)wrong_prediction=0;
+        // PC_EARLY: a data-processing write of the PC without S changes
+        // neither mode nor state, so it need not wait for retirement.
+        // A MOV's result is its operand: checked against the prediction
+        // as BX's target is. Any other operation is redirected here only
+        // when nothing was predicted for it (no compare behind the
+        // adder); a predicted one is still checked at retirement.
+        dp_pc=condition_pass&&a.kind==DP&&a.writes[0]&&a.dest[0]==15&&!a.ins[20];
+        dp_pc_alu=0;pc_resolved=0;
+        if(dp_pc)begin
+            actual_thumb=a.cpsr_low[5];
+            if(a.op==4'hd)begin
+                actual_target={right_a[31:2],right_a[1]&a.cpsr_low[5],1'b0};
+                wrong_prediction=!a.predicted||
+                    a.pred_target!={right_a[31:2],right_a[1]&a.cpsr_low[5],a.cpsr_low[5]};
+                pc_resolved=1;
+            end else if(!a.predicted)begin
+                wrong_prediction=1;dp_pc_alu=1;pc_resolved=1;
+            end
+        end
+        if(a.fault)begin wrong_prediction=0;pc_resolved=0;end
     end
     always_comb begin
                 o_pc=a.pc;o_instruction=a.ins;o_kind=a.kind;
@@ -418,6 +441,7 @@ module arm925t_execute  (
                 o_memory=(a.kind==MEM||a.kind==BLOCK||a.kind==SWP)&&condition_pass&&!a.fault;
                 o_store=(a.kind==SWP||((a.kind==MEM||a.kind==BLOCK)&&!a.ins[20]))&&condition_pass&&!a.fault;
                 o_pc_write=((a.writes[0]&&a.dest[0]==15)||(a.kind==SUFFIX&&!a.direct))&&condition_pass&&!a.fault;
+                o_pc_resolved=pc_resolved;
                 for(int lane=0;lane<2;lane++)if(a.dest[lane]==15)o_write[lane]=0;
                 case(a.kind)
                     MRS:o_result[0]=a.cpsr_read?{flags,special_a[27:0]}:special_a;
@@ -532,11 +556,14 @@ module arm925t_execute  (
                 if(a.kind==BLOCK&&a.first)block_base<=left_a;
                 o_btb_update<=(a.kind==BR||a.kind==BX||(a.kind==SUFFIX&&a.direct))&&!a.fault;
                 o_redirect<=wrong_prediction;
-                o_redirect_target<={actual_target[31:1],1'b0};o_redirect_thumb<=actual_thumb;
+                o_redirect_target<=dp_pc_alu?{alu_result[31:2],alu_result[1]&a.cpsr_low[5],1'b0}:
+                    {actual_target[31:1],1'b0};
+                o_redirect_thumb<=actual_thumb;
                 o_redirect_link<={a.next_pc[31:1],a.thumb};
                 o_redirect_pointer<=a.ras_pointer;o_redirect_count<=a.ras_count;
                 o_redirect_action<=condition_pass&&a.kind==BR&&a.ins[24]?2'd1:
-                    condition_pass&&a.kind==BX&&a.ins[3:0]==14?2'd2:2'd0;
+                    condition_pass&&a.kind==BX&&a.ins[3:0]==14?2'd2:
+                    (dp_pc&&(a.ins&32'h0fffffff)==32'h01a0f00e)?2'd2:2'd0;
             end
             if(accept)begin
                 a_valid<=1;holding<=0;prepared<=0;s_pending<=0;multiply_accumulate<=0;multiply_product_ready<=0;

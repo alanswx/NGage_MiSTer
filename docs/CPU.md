@@ -184,10 +184,23 @@ none) and a fetch queue between F2 and D1. A correctly predicted branch
 loses no fetch slot. CP15 operations are carried out in order while the
 pipeline waits.
 
+A branch that was predicted wrongly, or not at all, is redirected from A
+when A has its target as a register: a conditional branch, BX, and (since
+2026-12-03, PC_EARLY in `arm925t_execute`) a data-processing write of the
+PC without S. Of those, a MOV is checked against the prediction as BX is,
+its result being its operand; any other operation (add pc, pc, register)
+is redirected from A only when nothing was predicted for it, because a
+compare behind the adder would be the longest path into the front end. A
+predicted one with the wrong target, a load into the PC and every S form
+are found at retirement, two clocks later. In clocks, the jump and the
+instruction it lands on: 2 when the prediction is right, 9 from A, 11
+from retirement (`arm9_pcjump`).
+
 The cycle shapes are pinned by tests with exact counts (`arm9_cycles`,
-`arm9_slots`, `arm9_branch_slots`, `arm9_predict`, `arm9_stream_timing`,
-`arm9_tail`; the counts are the `*-cycles.txt` files in `sim/cpu/units`),
-and the stages have unit benches there (`make -C sim/cpu units`).
+`arm9_slots`, `arm9_branch_slots`, `arm9_predict`, `arm9_pcjump`,
+`arm9_stream_timing`, `arm9_tail`; the counts are the `*-cycles.txt` files
+in `sim/cpu/units`), and the stages have unit benches there (`make -C
+sim/cpu units`).
 
 Three sets of registers in the front of the pipeline used to load under a
 decision that comes late in its clock; since 2026-12-02 they load without
@@ -505,8 +518,9 @@ The core's own figures, traced on 2026-12-03 (docs/PROGRESS-LOG.md):
   the distance in clocks. Loads into different registers do not pay it.
 - The jump by a register is predicted from the 512-entry table like any
   branch; the probe's sled has more jump sites than the table tells
-  apart. Unpredicted it costs 11 clocks (redirect at retirement; bx 9,
-  b 6).
+  apart. Unpredicted it cost 11 clocks (redirect at retirement; bx 9,
+  b 6); since 2026-12-03 it is redirected from A like BX, 9 (The
+  pipeline, above).
 - CP15 operations wait for older instructions to retire.
 - Memory is the MiSTer's: SDRAM and flash-in-DDR3 timing, not the
   phone's (docs/UPP_WD2.md).
