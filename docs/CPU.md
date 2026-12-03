@@ -381,14 +381,18 @@ Functional:
   off without cleaning it first; the ARM925T keeps them.
 - Store misses and the write buffer (since 2026-11-09, `arm925t_store_queue.sv`):
   with control bit W set and the MMU on, a write-back store miss is posted
-  to a four-entry queue of permission-checked physical writes and
+  to a sixteen-entry queue of permission-checked physical writes (four
+  entries until 2026-12-03) and
   allocates no line, as on the TI925T (read-allocate: TI SPRU671,
   Table 1). Write-through stores (hits update their line as well) and
   bufferable uncached stores (C=0, B=1) are posted too (Table 2). The
   queue drains in order ahead of any later fill, table walk or
   maintenance write, c7,c10,4 waits for it, and a bus error on a posted
-  write is dropped. Still unlike the part: four entries instead of 17
-  words (the phone measures 16 to 17); an uncached SWP stays synchronous; a store miss whose victim is
+  write is dropped. Still unlike the part: sixteen entries where TI gives
+  17 words (the phone measures 16 to 17), and they drain at the SDRAM's
+  speed here (3.1 clocks a word against the phone's 6.1), so a burst
+  first waits after about 24 stores, not 17; an uncached SWP stays
+  synchronous; a store miss whose victim is
   a dirty copy of the same physical line cleans and fills as before; with
   W clear a store miss allocates, as every store miss did until this
   change ([the write-allocation analysis](consults/2026-10-23-codex-walloc-report.md)).
@@ -468,12 +472,12 @@ docs/PROGRESS-LOG.md (2026-11-30):
 | D line fill from SDRAM after a row change | 28.5 | 22.9 |
 | D line fill from flash | 46 | 10.8 |
 | Store to SDRAM, sustained | 6.1 a word | 3.1 a word |
-| Write buffer | 16 to 17 words | 4 to 6 words |
+| Write buffer | 16 to 17 words | 4 to 6 words; since 2026-12-03 sixteen entries, a burst first waits after about 24 |
 | Dirty line's write-back | 32 | 8.5 to 13.6 |
 | TLB entries, data and code | 64 and 64 | no miss up to 384 and 120 pages |
 | TLB miss | about 30 (the data side 45 in one of two runs) | not measured |
 | User::TickCount in a loop | 57.7 | 74.0 |
-| Mem::Copy of 64 bytes | 116.5 | 195.0 |
+| Mem::Copy of 64 bytes | 116.5 | 195.0; 181.1 with the sixteen-entry write buffer |
 
 What the phone showed beyond the table:
 
@@ -489,11 +493,20 @@ What the phone showed beyond the table:
 - The TLBs behave as 64 entries with random replacement: no miss up to
   64 pages, a gradual rise after.
 
-Open in the core's own figures (not traced yet): 17 and 24 loads 1 KB
-apart cost 31.7 and 56.9 clocks a load where 16 and 32 cost 25.1; a load
-followed by an add that does not use it costs 1.5 clocks more than the
-two instructions; the jump by a register is predicted in one layout
-only.
+The core's own figures, traced on 2026-12-03 (docs/PROGRESS-LOG.md):
+- 17 and 24 loads 1 KB apart cost 31.7 and 56.9 clocks a load where 16
+  and 32 cost 25.1: gone with the sixteen-entry write buffer (25.1 for
+  all four; the phone 31.3).
+- A load followed by an add that does not use it costs 1.5 clocks more
+  than the two instructions only when the next load writes the same
+  register: an independent younger writer of a pending load's
+  destination waits in D2 until the load is known to have hit (it must
+  not be overwritten by a load that misses and returns late), 4 minus
+  the distance in clocks. Loads into different registers do not pay it.
+- The jump by a register is predicted from the 512-entry table like any
+  branch; the probe's sled has more jump sites than the table tells
+  apart. Unpredicted it costs 11 clocks (redirect at retirement; bx 9,
+  b 6).
 - CP15 operations wait for older instructions to retire.
 - Memory is the MiSTer's: SDRAM and flash-in-DDR3 timing, not the
   phone's (docs/UPP_WD2.md).

@@ -12628,3 +12628,101 @@ off and the files in `/tmp` gone.
 `make pmm-check`, `make scramble-check`. `make test`, the units at each
 commit and the CPU suite ran on these sources earlier the same day (the
 entry before).
+
+## 2026-12-03: what the extra Quartus reports show; the write buffer at sixteen entries
+
+**The scaler's downscale filter is off** (`MISTER_DOWNSCALE_NN=1` in
+`NGage.qsf`, at the user's word: "any space helps"). The phone's picture
+is only ever enlarged, so nothing on a screen changes. Synthesis: 460
+ALUTs, 82 registers and 6 DSP blocks fewer; fitted about 790 ALMs fewer.
+The released file was built before it.
+
+**What the menu's 32 KB caches cost**, measured: the release's sources
+with the caches built at 16 KB and 8 KB only (emu's size parameters),
+twenty seeds on the release's build date. Worst slack -1.956 ns on
+average against -1.940 with the option (no difference), best -1.497
+against -1.384; negative slack -1,352 ns against -1,612 a fit, failing
+endpoints 3,137 against 3,558, 435 M10Ks against 481, about 200 ALMs.
+The option stays.
+
+**Tools.** `tools/timing_insight.tcl` (in the workflow after the timing
+detail) writes the worst path of every failing endpoint with its clock
+skew and, point by point, delay, fanout and location; the clock skew of
+the 20,000 worst register pairs; `report_bottleneck`'s tables; every
+cell's location. `tools/fit_insight.py` reads a tree's fits. What they
+showed, on forty fits of the day (the macro tree) and in Chip Planner:
+
+- *Spine clock regions.* The device's global clock tree is split into
+  twelve regions (Chip Planner's spine clock report lists them): columns
+  1-24, 25-44, 45-66 and 67-89 in rows 1-18 and 19-36, columns 1-24 and
+  25-50 in rows 37-58 and 59-81 (the HPS has the rest), about 3,400 ALMs
+  each. The analyzer removes clock pessimism only as far as two
+  registers' clock paths are common: 1.325 ns for a pair in one region,
+  0.960 ns for a pair in two, which is then charged about -0.5 ns of
+  skew instead of -0.1. None of 69,614 low-skew pairs straddles a
+  boundary. 80 % of the failing register pairs cross one (2,740 of 3,425
+  a fit); the CPU lies in six regions, execute at the corner of four in
+  the day's best fit. If no failing pair crossed, the first twenty of
+  those fits would have 3,692 failing endpoints instead of 4,967 and 0.2
+  ns more worst slack:
+  the ceiling of any placement by region, which was not tried (two
+  what-ifs are on branches `whatif/region-light` and `-exec`).
+- *Funnels* (the combinational nodes most failing endpoints' worst paths
+  pass, a fit): the flash store's lookup (`ddram_flash|Equal6` 676,
+  `Selector0/1` 470 to 490, the chips' `mem_lreq` 440) and the
+  peripherals' access decode (`upp_periph|comb` 568, the DMA's `w_go`
+  320).
+- *Routing.* 46 % of the interconnect is used on average, but the peak
+  is 79 % (84 % vertical) at the execute / D-cache border, and Chip
+  Planner's hotspot map (95 %) covers the CPU's area. Wire is 66 % of
+  the failing paths' delay; a path runs 1.44 times the straight distance.
+
+A change for the peripherals' funnel (the access's `done` and the
+strobes behind it read decodes registered a clock after the payload,
+exact under the bus's protocol) is on branch `timing/periph-held` with
+its miter, checked in part and not fitted; timing work is on hold for
+accuracy work at the user's word.
+
+**The day's seeds** (macro on, built 261203): 46 seeds, worse corner
+-2.23 ns on average, best -1.676 (seed 130). The release's own sources
+gave -2.17 over ten seeds that day where they had given -1.82 the day
+before on the same ten: the date is a draw of its own.
+
+**The write buffer at sixteen entries** (branch `accuracy/write-buffer`,
+eda25ee). The phone takes 16 to 17 words into its write buffer; the
+core's queue of posted stores had four entries. `arm925t_store_queue`'s
+depth parameter is 4 now, its entries LUT RAM (66 MLAB cells; about 90
+ALMs more in all). No read-during-write check is needed: the slot a
+push writes is read in that clock only when nothing beyond the entry
+being taken is queued, and the word is not used then.
+
+- CPU suite, the four runs: 357 of 357, with three pinned store windows
+  changed (a window of eight stores takes nine clocks on every visit;
+  12, and 20 or 21 against a full queue, before). `make test` passes.
+  flashcopy ends after 6,453,740 clocks (6,455,273), dfill after
+  3,596,679 as before.
+- Twenty seeds: -2.26 ns on average, best -1.764 (seed 40): a draw like
+  the day's others.
+- On the board (seed 40, from RAM): SPMark04 as the release (Real: 3D
+  Game 8.99 fps, FillRate 1.73, PolyCount 29.67, 2D Image 38.05, JPEG
+  168.98, Calendar 7.27, Disk Access 22.22; 32 KB: 9.69, 1.80, 37.54,
+  38.22), Tony Hawk into play. QDProbe
+  (`tools/phoneprobe/results/core-wb16-eda25ee-real-20261203.txt`)
+  against the release's run: a burst of stores costs its frame up to 16
+  (181.5 -> 157.6 clocks for 16, 207.7 -> 167.0 for 24, 233.3 -> 194.1
+  for 32), so the first wait comes after about 24 stores where it came
+  after 6; the phone's comes after 17, its buffer draining at 6.1
+  clocks a word against 3.1 here. Mem::Copy of 64 bytes 181.1 clocks
+  (195.0; the phone 116.5). And 17 and 24 loads 1 KB apart cost 25.1
+  clocks a load like 16 and 32 (31.7 and 56.9 before): that open figure
+  was the four-entry queue's.
+
+**Two open figures traced** in the CPU simulation. A load followed by an
+add that does not use it costs 1.5 clocks more only when the next load
+writes the same register: decode holds an independent younger writer of
+a pending load's destination until the load has hit (the guard from the
+two board failures of October), 4 minus the distance in clocks. Eight
+instructions of four pairs: 14.5 clocks with one register, 8.6 with
+four. The jump by a register is predicted like any branch from the
+512-entry table; the probe's sled has more sites than that. Both are
+changes to the pipeline, not small ones (docs/TODO.md).

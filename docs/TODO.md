@@ -124,8 +124,12 @@ needs looking at again under the original NOS before it is worked on.
   SDRAM 6.1 a word against 3.1; a dirty line's write-back 32 against 8.5
   to 13.6; system calls whose code is not in the cache 804 and 1,286
   against 358 and 841 (medium).
-- [ ] The write buffer holds 16 to 17 words on the phone, 4 to 6 here
-  (low to medium).
+- [x] The write buffer: sixteen entries since 2026-12-03 (the phone 16 to
+  17 words, four entries before). QDProbe on the board: a burst first
+  waits after about 24 stores (6 before, the phone 17: the entries drain
+  at 3.1 clocks a word here against 6.1, which is the bus timing entry
+  above), Mem::Copy of 64 bytes 181 clocks (195), and the 17 and 24
+  loads 1 KB apart cost what 16 and 32 do.
 - [ ] Flash program and erase times (assumed values) and the MMC clock
   (26 MHz against 8.66 MHz, `MMC_DIV`): Contacts, Calendar and Disk Access
   run 1.3 to 5.8 times the phone (low).
@@ -150,19 +154,26 @@ Found by QDProbe on 2026-11-30. The aim is never below the phone.
 - [ ] A mispredicted branch costs 7 clocks, the phone's taken branch 3: a
   branch taken every other time makes its loop 11.5 clocks against 7.5.
 - [ ] A jump by a register (add pc, pc, register) costs 10 clocks against
-  3. It is predicted in one layout only (stubs 4,112 bytes apart, at most
-  32 of them); why is not traced.
+  3. It is predicted from the 512-entry table like any branch, and the
+  probe's sled has more jump sites than the table tells apart (hence
+  one layout only). Unpredicted it redirects at retirement, 11 clocks
+  (bx 9, b 6): an earlier redirect for it is the lever (medium).
 - [ ] A load followed by an add costs 3.75 clocks when the add uses the
-  value and 3.5 when it does not; the phone 3 and 2. The 1.5 clocks of
-  the second case are not explained.
+  value and 3.5 when it does not; the phone 3 and 2. Traced 2026-12-03:
+  the probe loads one register four times, and a younger writer of a
+  pending load's destination that does not read it waits in D2 until the
+  load has hit (`arm925t_decode`'s producer_hazard; the guard against a
+  missed load's late return overwriting it). It costs 4 minus the
+  distance in clocks (1.6 at two instructions, 0.9 at three, 0.2 at
+  four; nothing with different registers) and copy loops pay it at
+  every load. Lifting it means cancelling the older load's write when a
+  younger writer has passed (medium to high).
 - [ ] Small system calls in a loop: User::TickCount 74.0 against 57.7,
-  Mem::Copy of 64 bytes 195.0 against 116.5. Probably the three above
-  together; not traced.
+  Mem::Copy of 64 bytes 195.0 against 116.5 (181.1 since the write
+  buffer has sixteen entries). Probably the three above together, the
+  reloaded register most of all; not traced.
 - [ ] A jump to a code line that is not in the cache and does not follow
   the last one filled: a sled stub costs 32.9 against 20.6.
-- [ ] 17 and 24 loads 1 KB apart cost 31.7 and 56.9 clocks a load, where
-  16 and 32 cost 25.1 (the phone: 31.3 for all). Not explained; first
-  step is the CPU simulation.
 
 ## Things a player can run into
 
