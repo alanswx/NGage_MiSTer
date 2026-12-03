@@ -18,6 +18,18 @@ needs looking at again under the original NOS before it is worked on.
 
 ## In progress
 
+- [ ] **Every difference QDProbe found, then timing** (the user's plan,
+  2026-12-03): the entries of the two "Speed fidelity" sections are
+  worked through first; the 104 MHz closure is worked back from the
+  result afterwards if it has to be. The MMC clock stays at 26 MHz for
+  now (games load fast; the user's choice). Order: the places where the
+  core is slower than the phone (so that nothing falls under it), then
+  the flash and SDRAM bus timing, then the TLBs, then the cycle counts.
+  Baseline every step is measured against: master with the scaler's
+  switch and the sixteen-entry write buffer, seed 40 built 261203
+  (-1.764 / -1.543 ns, md5 2894af02, kept in `build/write-buffer-20261203`,
+  not released), its SPMark04 figures in the log of 2026-12-03 and its
+  QDProbe run `tools/phoneprobe/results/core-wb16-eda25ee-real-20261203.txt`.
 - [x] **Small-page TLB with two ways** and **caches of 16 KB and 16 KB**:
   released as NGage_20261116.rbf (2D Image 38.0 fps against the phone's
   37.33, 3D score 522 against 485, nothing under the phone).

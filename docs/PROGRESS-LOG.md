@@ -12726,3 +12726,14 @@ instructions of four pairs: 14.5 clocks with one register, 8.6 with
 four. The jump by a register is predicted like any branch from the
 512-entry table; the probe's sled has more sites than that. Both are
 changes to the pipeline, not small ones (docs/TODO.md).
+
+**Merged; the baseline for what comes next.** The write buffer went into
+master at the user's word the same night. Their plan from here: every
+difference QDProbe found is closed first, and the 104 MHz closure is
+worked back from the result afterwards if it has to be; the card clock
+stays at 26 MHz for now (games load fast). One build is the reference
+for all of it: master with the scaler's switch and the write buffer,
+seed 40 built 261203 (-1.764 ns at slow 100C, -1.543 at slow -40C; md5
+2894af02, `build/write-buffer-20261203`), with the board figures above.
+It is not a release: the released file is still NGage_20261202.rbf
+(-1.384 ns, without either change).
