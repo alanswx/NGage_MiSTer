@@ -4,8 +4,12 @@
 # 2026-11-09, with posted stores and S_AGU = 0: a store miss no longer
 # allocates its line, so the warmed visits of the store windows still miss
 # and drain through the four-entry store queue.
-stores_same 12 12 20 12
-stores_sets 12 12
+# 2026-12-03, with the write buffer at sixteen entries (the phone's): the
+# eight stores of a window no longer fill the queue, so a store window
+# takes the stream's own nine clocks on every visit (before: 12, and 20 or
+# 21 on the visit that met the queue full).
+stores_same 9 9
+stores_sets 9 9
 loads_same 9 9
 loads_sets 9 9
 stores_index 9 9
