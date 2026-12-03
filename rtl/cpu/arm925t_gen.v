@@ -11540,7 +11540,7 @@ module arm925t_store_queue (
 	o_ben_nxt
 );
 	reg _sv2v_0;
-	parameter integer AW = 2;
+	parameter integer AW = 4;
 	input wire i_clk;
 	input wire i_reset;
 	input wire i_push;
@@ -11555,7 +11555,7 @@ module arm925t_store_queue (
 	output wire [31:0] o_data_nxt;
 	output wire [3:0] o_ben_nxt;
 	localparam integer DEPTH = 1 << AW;
-	reg [67:0] entries [0:DEPTH - 1];
+	(* ramstyle = "MLAB, no_rw_check" *) reg [67:0] entries [0:DEPTH - 1];
 	reg [AW - 1:0] head;
 	reg [AW - 1:0] tail;
 	wire [AW - 1:0] read_index;
