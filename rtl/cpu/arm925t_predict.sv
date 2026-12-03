@@ -10,6 +10,14 @@
 // the valid bit of each launch candidate (redirect, predicted target,
 // sequential) selected as fetch selects the launch PC, so o_hit does not
 // read the bitmap through read_pc (a 256:1 mux).
+// STACK_STAGED: a write of the return stack is decided late in its clock (a
+// repair's action, or the fetch accepted and predicted taken), and the
+// stack's 256 flip-flops sat behind that decision. Both possible writes are
+// registered whole in every clock, the decision leaves a flag for each, and
+// the stack takes the write a clock later; staged_over gives an entry read
+// from the stack with that write in, which is what the stack was in every
+// clock, and every read goes through it (the staged write chosen behind the
+// read's own multiplexer, not in front of it eight times).
 module arm925t_predict #(
     parameter integer ENTRIES = 256,
     localparam integer INDEX_W = $clog2(ENTRIES),
@@ -55,7 +63,11 @@ module arm925t_predict #(
     (* dont_retime *) logic [2:0] pointer;
     (* dont_retime *) logic [3:0] count;
     logic [31:0] stack [0:7];
-    (* dont_retime *) logic [31:0] ras_top;   // RAS_TOP_FF: stack[pointer - 1]
+    (* dont_retime *) logic [31:0] ras_top;   // RAS_TOP_FF: the stack's entry at pointer - 1
+    // STACK_STAGED: the write decided in the clock before, a repair's or an accepted call's.
+    (* dont_retime *) logic push_r_v, push_a_v;
+    (* dont_retime *) logic [2:0] push_ptr_r, push_ptr_a;
+    (* dont_retime *) logic [31:0] push_link_r, push_link_a;
     wire [31:0] call_link = (read_pc + (read_thumb ? 32'd2 : 32'd4)) | {31'd0,read_thumb};
     logic [1:0] update_state;
     // Upper PC bits spread word-aligned ARM branches across the whole table.
@@ -119,6 +131,22 @@ module arm925t_predict #(
     assign o_taken = o_hit && read_entry.state[1];
     assign o_target = read_entry.kind == RETURN && count != 0 ?
                       ras_top : read_entry.target;
+    function automatic logic [31:0] staged_over(input logic [2:0] at, input logic [31:0] entry);
+        staged_over = (push_r_v && push_ptr_r == at) ? push_link_r :
+                      (push_a_v && push_ptr_a == at) ? push_link_a : entry;
+    endfunction
+    wire [2:0] repair_top = 3'(i_repair_pointer - 1'b1), repair_under = 3'(i_repair_pointer - 2'd2),
+               under = 3'(pointer - 2'd2);
+    always_ff @(posedge i_clk) begin
+        if (push_r_v) stack[push_ptr_r] <= push_link_r;
+        else if (push_a_v) stack[push_ptr_a] <= push_link_a;
+        push_ptr_r  <= i_repair_pointer;
+        push_link_r <= i_repair_link;
+        push_ptr_a  <= pointer;
+        push_link_a <= call_link;
+        push_r_v <= !i_reset && i_repair && i_repair_action == CALL;
+        push_a_v <= !i_reset && !i_repair && !i_clear && i_accept && o_taken && read_entry.kind == CALL;
+    end
     assign o_state = o_hit ? read_entry.state : 2'b01;
     assign o_kind = read_entry.kind;
     assign o_pointer = pointer;
@@ -134,16 +162,15 @@ module arm925t_predict #(
         end else if (i_repair) begin
             pointer <= i_repair_pointer;
             count <= i_repair_count;
-            ras_top <= stack[3'(i_repair_pointer - 1'b1)];
+            ras_top <= staged_over(repair_top, stack[repair_top]);
             case (i_repair_action)
                 CALL: begin
-                    stack[i_repair_pointer] <= i_repair_link;
                     ras_top <= i_repair_link;
                     pointer <= i_repair_pointer + 1'b1;
                     count <= i_repair_count == 8 ? 4'd8 : i_repair_count + 1'b1;
                 end
                 RETURN: if (i_repair_count != 0) begin
-                    ras_top <= stack[3'(i_repair_pointer - 2'd2)];
+                    ras_top <= staged_over(repair_under, stack[repair_under]);
                     pointer <= i_repair_pointer - 1'b1;
                     count <= i_repair_count - 1'b1;
                 end
@@ -155,13 +182,12 @@ module arm925t_predict #(
         end else if (i_accept && o_taken) begin
             case (read_entry.kind)
                 CALL: begin
-                    stack[pointer] <= call_link;
                     ras_top <= call_link;
                     pointer <= pointer + 1'b1;
                     if (count != 8) count <= count + 1'b1;
                 end
                 RETURN: if (count != 0) begin
-                    ras_top <= stack[3'(pointer - 2'd2)];
+                    ras_top <= staged_over(under, stack[under]);
                     pointer <= pointer - 1'b1;
                     count <= count - 1'b1;
                 end

@@ -44,7 +44,14 @@ module upp_mdi (
     reg reply_end, tx_pcm;
     reg [1:0] announce_index;
     wire [31:0] mask = {{8{sel[3]}}, {8{sel[2]}}, {8{sel[1]}}, {8{sel[0]}}};
-    wire running = control[15:0] == 16'h0500;
+    // The link runs while control[15:0] is 0x0500. running_q is that compare
+    // as a register: it is taken from the word a write leaves in control, on
+    // the edge that writes it, so it equals the compare in every clock and
+    // the sixteen bits are not in front of the link's reset, the memory
+    // request and the state machine.
+    wire [31:0] control_next = (control & ~mask) | (din & mask);
+    reg running_q;
+    wire running = running_q;
     wire [7:0] producer = pointers[7:0];
     wire [7:0] consumer = pointers[23:16];
     wire [7:0] output_producer = receive_ptr[7:0];
@@ -137,6 +144,7 @@ module upp_mdi (
     always @(posedge clk) begin
         if (reset) begin
             control        <= 0;
+            running_q      <= 0;
             pointers       <= 0;
             receive_ptr    <= 0;
             pointers_seen  <= 0;
@@ -160,7 +168,10 @@ module upp_mdi (
             irq_events   <= 0;
             if (wr) begin
                 case (reg_sel)
-                    2'd0: control <= (control & ~mask) | (din & mask);
+                    2'd0: begin
+                        control   <= control_next;
+                        running_q <= control_next[15:0] == 16'h0500;
+                    end
                     2'd1: begin
                         pointers_seen <= 1;
                         pointers <= (pointers & ~mask) | (din & mask);

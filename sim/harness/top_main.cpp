@@ -396,13 +396,13 @@ int main(int argc, char **argv) {
 	b.download(0x00, std::vector<uint8_t>(4096, 0x33), false);
 	b.ticks(20);
 	CHECK(R.emu__DOT__cpu_reset, "a boot0.rom of the wrong size must hold reset");
-	CHECK_EQ(std::count(b.infos.begin(), b.infos.end(), 11), 1, "the notice for a boot0.rom of the wrong size");
+	CHECK(b.infos == std::vector<int>{7}, "the notice for a boot0.rom of the wrong size");
 	b.infos.clear();
 	b.ddr_writes = 0;
 	b.download(3, {}, false);
 	b.ticks(20);
 	CHECK(R.emu__DOT__cpu_reset, "incomplete flash upload must hold reset");
-	CHECK_EQ(std::count(b.infos.begin(), b.infos.end(), 11), 1, "invalid flash size notice");
+	CHECK(b.infos == std::vector<int>{7}, "invalid flash size notice");
 	b.infos.clear();
 	download(0x00, cs0);                 // boot0.rom
 	b.ticks(1000);
@@ -429,15 +429,13 @@ int main(int argc, char **argv) {
 			printf("CPU: program ran, stores %llu clocks after the CS1 download\n", (unsigned long long)(b.clocks - t1));
 		}
 	}
-	// this program does not touch the display: the picture stays dark, the
-	// boot has started and has no first frame
+	// this program does not touch the display: the picture stays dark. A
+	// start that went well puts no message on the screen
 	if (!firmware_only) {
 		b.frame();
 		CHECK(dark(b.frame()), "the picture after loading flash");
 	}
-	CHECK_EQ(count(5), 1, "one boot-start message");
-	CHECK_EQ(count(6), 0, "a frame message with no frame");
-	CHECK(!R.emu__DOT__boot_done, "the boot milestone with no frame");
+	CHECK(b.infos.empty(), "a message on a start that went well");
 
 	// an MMC image: the card reads its sidecar block
 	b.img.assign(4096 * 512 + 512, 0x11);
@@ -450,7 +448,7 @@ int main(int argc, char **argv) {
 	CHECK(b.disk_led, "LED_DISK never lit");
 
 	// the CS1 save file on slot 1: copied into DDR3 at 0x32000000 while the
-	// board is held, the OSD told; nothing changes it here, so nothing goes back
+	// board is held, with no message; nothing changes it here, so nothing goes back
 	{
 		b.img1.resize(8u << 20);
 		uint32_t x = 99;
@@ -470,15 +468,14 @@ int main(int argc, char **argv) {
 		CHECK(memcmp(&b.ddr[0x01400000], b.img1.data() + (4u << 20), 4u << 20) == 0, "C: save image in DDR3 at 0x32400000");
 		CHECK(memcmp(&b.ddr[0x01000000], cs1.data(), cs1.size()) == 0, "save did not overwrite CS1 firmware");
 		b.ticks(20);
-		CHECK_EQ(count(1), 1, "OSD message 1 (C: save mounted)");
-		CHECK_EQ(count(5), 1, "boot message after save loading");
+		CHECK(b.infos.empty(), "a message for a C: save that mounted, or for the start after it");
 		CHECK(b.disk_led, "LED_DISK while the save loads");
 		// Save C: now with nothing changed: "C: saved" at once, nothing written
 		R.emu__DOT__hps_io__DOT__sim_status[0] = 1u << 7;
 		b.ticks(200);
 		R.emu__DOT__hps_io__DOT__sim_status[0] = 0;
 		b.ticks(200);
-		CHECK_EQ(count(4), 1, "OSD message 4 (C: saved)");
+		CHECK(b.infos == std::vector<int>{3}, "OSD message 3 (C: saved)");
 		CHECK_EQ(b.s1_writes, 0, "no write-back with nothing changed");
 	}
 
@@ -613,7 +610,7 @@ int main(int argc, char **argv) {
 	// wakes the panel (SLPOUT, DISPON), sets 12-bit pixels and MADCTL 0xD4,
 	// and sends RAMWR and a whole frame, pixel (x, y) = pattern(x, y), two
 	// pixels a FIFO word, waiting for room in the queue; then it stores a mark
-	// in SDRAM. The first RAMWR is the boot milestone.
+	// in SDRAM.
 	//   ldr r0, =0x0C121200; ldr r1, =0x09280000; ldr r3, =0x09240000
 	//   str r1, [r0]; mov r2, #0x11; str r2, [r0, #8]; mov r2, #0x29; str r2, [r0, #8]
 	//   mov r2, #0x3A; str r2, [r0, #8]; str r3, [r0]; mov r2, #3; str r2, [r0, #8]
@@ -655,11 +652,8 @@ int main(int argc, char **argv) {
 	download(3, cs0);
 	CHECK(memcmp(&b.ddr[0x02200000], b.img2.data(), b.img2.size()) == 0, "CS0 reload preserves PMM");
 	b.ticks(20000);
-	CHECK(R.emu__DOT__boot_done, "the first RAMWR is the boot milestone");
-	CHECK_EQ(count(5), 1, "LCD program boot-start message");
-	CHECK_EQ(count(6), 1, "first LCD frame message");
 	printf("LCD program: the frame drawn in %llu clocks\n", (unsigned long long)draw("the LCD program's frame"));
-	CHECK_EQ(count(6), 1, "no repeat frame notification");
+	CHECK(b.infos.empty(), "a message for the start or for the first frame");
 	b.frame();
 	f = b.frame();
 	f.write_ppm(out + "/top_portrait.ppm");
@@ -732,21 +726,59 @@ int main(int argc, char **argv) {
 		for (int x = 16; x < 48; x++)
 			if ((y < 3) || (y >= 8 && y % 4 != 3))
 				CHECK(f.get(x, y) == 0 || f.get(x, y) == 0xFFFFFF, "an overlay row that is not black and white");
-	// the OSD's reset rearms the boot messages and the milestone
+	// the OSD's reset starts the program again, with no message
 	R.emu__DOT__hps_io__DOT__sim_status[0] = 1;
 	b.ticks(20);
-	CHECK(!R.emu__DOT__boot_done, "reset clears the boot milestone");
+	CHECK(R.emu__DOT__cpu_reset, "the OSD's reset holds the CPU");
 	b.infos.clear();
 	b.cpu_writes.clear();
 	R.emu__DOT__hps_io__DOT__sim_status[0] = 0;
 	b.ticks(20000);
-	CHECK_EQ(count(5), 1, "boot message rearmed on reset");
-	CHECK_EQ(count(6), 1, "frame message rearmed on reset");
 	draw("the LCD program's frame after a reset");
 	b.frame();
 	compare(b.frame(), 0, "the picture drawn again after a reset");
-	printf("boot messages: checked through the CPU, the LCD interface and the video outputs\n");
+	CHECK(b.infos.empty(), "a message after the OSD's reset");
+	printf("reset: checked through the CPU, the LCD interface and the video outputs\n");
 	check_nem4();
+
+	// The messages the core still shows, each by its number in the config
+	// string's list: the answers to "Save C: and PMM now", a read-only save
+	// file and one of the wrong size. Last, because it changes the save files.
+	{
+		auto wait_for = [&](size_t n, uint64_t limit) {
+			uint64_t t1 = b.clocks;
+			while (b.infos.size() < n && b.clocks < t1 + limit) b.tick();
+			b.ticks(200);
+		};
+		auto mount = [&](int slot_bit, uint64_t size, bool readonly) {
+			b.infos.clear();
+			R.emu__DOT__hps_io__DOT__sim_size = size;
+			R.emu__DOT__hps_io__DOT__sim_readonly = readonly;
+			R.emu__DOT__hps_io__DOT__sim_mounted = slot_bit;
+			wait_for(1, 2000);
+			uint64_t t1 = b.clocks;
+			while ((R.emu__DOT__fs_loading || R.emu__DOT__pm_loading) && b.clocks < t1 + 30000000) b.tick();
+			CHECK(!R.emu__DOT__fs_loading && !R.emu__DOT__pm_loading, "a save file still loading");
+		};
+		b.infos.clear();
+		R.emu__DOT__hps_io__DOT__sim_status[0] = 1u << 7;
+		b.ticks(200);
+		R.emu__DOT__hps_io__DOT__sim_status[0] = 0;
+		wait_for(2, 2000000);
+		CHECK_EQ(b.infos.size(), 2, "messages for Save C: and PMM now");
+		CHECK_EQ(count(3), 1, "message 3 (C: saved)");
+		CHECK_EQ(count(6), 1, "message 6 (PMM saved)");
+		mount(2, 4u << 20, true);
+		CHECK(b.infos == std::vector<int>{2}, "message 2 (C: read-only: no saves)");
+		mount(4, 64u << 10, true);
+		CHECK(b.infos == std::vector<int>{5}, "message 5 (PMM read-only)");
+		mount(2, 12345, false);
+		CHECK(b.infos == std::vector<int>{1}, "message 1 (C: save file must be 4 or 8 MB)");
+		mount(4, 12345, false);
+		CHECK(b.infos == std::vector<int>{4}, "message 4 (PMM save must be 64 KiB)");
+		R.emu__DOT__hps_io__DOT__sim_readonly = 0;
+		printf("messages: the seven that remain, each at its number\n");
+	}
 	if (b.chip.errors) sim::fail("the SDRAM chip model reported %d error(s)", b.chip.errors);
 	if (b.dm.protocol_errors) sim::fail("%d DDRAM port protocol error(s)", b.dm.protocol_errors);
 	CHECK(!b.dm.bad_access, "DDR3 access outside the model");

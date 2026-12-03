@@ -10,8 +10,8 @@ only the large cache has, random tags from a small pool (so that lookups
 hit), byte writes, accepted hits, holds, cache enable, whole-cache cleans and
 invalidates, and line operations by address and by index. Two pairs: the
 D-cache's configuration (8 KB in 32 KB, dirty bits, the collision register,
-the accepted-hit LRU update, the reported 8 KB index) and the I-cache's
-(16 KB in 32 KB, read-only).
+the accepted-hit LRU update, the reported 8 KB index, valid flags by sixteen
+sets) and the I-cache's (16 KB in 32 KB, read-only, valid flags by sixteen).
 
 Stimulus and contracts as sim/cpu/units/metadata_miter.py (installs come at
 most every fourth clock: the FSMs' one-entry deferred-LRU contract).
@@ -47,11 +47,12 @@ localparam LARGE_SIZE=32768;
 localparam SETS=CACHE_SIZE/WAYS/CACHE_LINE;
 ''' + decl + f'''
 arm925t_cache_tag_ram #(.WAYS(WAYS),.CACHE_SIZE(CACHE_SIZE),.CACHE_LINE(CACHE_LINE),
-    .TRACK_DIRTY(CFG==0),.REG_COLLISION(CFG==0),.ACCEPTED_HIT_UPDATE(CFG==0)) phone (.i_small(1'b0),
+    .TRACK_DIRTY(CFG==0),.REG_COLLISION(CFG==0),.ACCEPTED_HIT_UPDATE(CFG==0),
+    .VALID_GROUP(32'd16)) phone (.i_small(1'b0),
 {con('ref')});
 arm925t_cache_tag_ram #(.WAYS(WAYS),.CACHE_SIZE(LARGE_SIZE),.SMALL_SIZE(CACHE_SIZE),.CACHE_LINE(CACHE_LINE),
     .TRACK_DIRTY(CFG==0),.REG_COLLISION(CFG==0),.ACCEPTED_HIT_UPDATE(CFG==0),
-    .INDEX_SIZE(CFG==0 ? 32'd8192 : LARGE_SIZE)) dut (.i_small(1'b1),
+    .INDEX_SIZE(CFG==0 ? 32'd8192 : LARGE_SIZE),.VALID_GROUP(32'd16)) dut (.i_small(1'b1),
 {con('dut')});
 integer rng=32'h51a77+CFG,cycle;
 integer hits=0,held=0,cleans=0,clears=0,lines=0,hum=0,collisions=0,high=0;

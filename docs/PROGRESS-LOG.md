@@ -11662,3 +11662,989 @@ The CPU suite in both cache settings was run on these sources on the
 
 The unpacker page is deployed with it (it makes `boot0.rom` and
 `boot1.rom`, the two flash images, since pull request 10).
+
+## 2026-11-28: the reference model on the unmodified firmware; the stand-in goes; a sound fault found through the model
+
+Asked for after the release: "do we need the firmware patches directory
+anymore?", and then to bring everything else in line with pull request
+10, which had given the core the devices the phone's cellular software
+(NOS) needs and left the model with the stand-in.
+
+**The model.** `model/hw` has those devices now, each written from the
+core's block and docs/FIRMWARE-PROFILES.md: `ngage_ctsi.c` (the
+calibration counter, the 64 Hz counter with its compare, the software and
+MDI interrupts), `ngage_mdi.c` (the rings and pointer words, the DSP's
+announcement, its version replies and its PCM protocol), `ngage_pcm.c`
+(what was the stand-in's audio device, now without registers of its own,
+driven by the DSP's side), `ngage_sim.c` (the SIM interface and the test
+card), `ngage_genio.c`, and in the files that were there: the UEMK's
+interrupt status, acknowledge, alarm and test routes, source 26 on the
+FIQ plane only, source 1 shared with the alarm, timer 1's zero one-shot,
+the "ready" bit of the clock status, the MBUS loop-back bit, 1 MiB of
+on-chip RAM with the ROM page. The C: drive and PMM are files of their
+own in the core's format (`c-drive`, `pmm`; `NGAGE_C`, `NGAGE_PMM`), and
+today's date goes into PMM's clock records at the start, as in the core.
+The patch loader and `NGAGE_PATCHES` are gone.
+
+It boots the unmodified RH-29 4.10 images. From the files the board left
+after its first start (2026-11-26): the DSP link up at 4.33 s of guest
+time, the announcement, the SIM read (477 accesses to the data register,
+where the core's record has 474), the RF version exchange, NOS's
+configuration frame to the DSP, the rest of the SIM's files, Startup's
+animation, the idle screen with the date of the day at about 20 s.
+
+**The first start, and the PMM for it.** From the release's own two files
+the model stayed at the Nokia logo. Startup.app asks NOS's permanent-data
+server for record 1 of PMM group 50 (two bytes) and goes on only when it
+gets them; on "no such record" (result 17 of NOS's read at 0x5152C9A0,
+asked for at 0x5159841A) it waits for ever. The group's two records are
+NOS's own (defaults 00 02 00 00 and 04 00 00 00 from its table at
+0x516F6A9C, written by 0x5166403C when its network server, id 0x3D,
+starts), and nothing in the firmware makes that come first. On the board
+it does: the PMM after the first start of the 26th has the group right
+after the two group 11 records. In the model Startup asks two seconds
+earlier than the server starts, also with the core's 0.7 s sector erase.
+What in the model's timing turns the order is not found; half the
+instruction rate breaks the power key's hold instead. With the records in
+the image the model does the first start as the board does: C: formatted,
+the Time and Date dialogs, the idle screen with 01/01/2004, and from the
+files it leaves a second start with the day's date.
+
+So `tools/mkpmm.py` writes the two records as well (`releases/boot2.vhd`,
+121 programmed bytes, md5 a18e480b...): the first start then does not
+depend on the order on the core either. On the board with the released
+core, from RAM: with the files as released a first start at the 32 KB
+cache setting, Time dialog after 108 s (the release is sound there);
+with the new image, Time dialog after 107 s (Real) and 106 s (32 KB), a
+second start to the idle screen, SPMark04 at Real 8.99 / 1.73 / 29.67 /
+38.05 / 1.89 / 169.64 / 3.47 / 7.23 / 22.22.
+
+**A fault in the core's sound, found on the way.** Tony Hawk from the
+card in the model opened its stream and never played: the DSP's side took
+a "buffer filled" message only with a sample count of at most the half
+size of the start message, and the game's first buffer of a stream is
+8192 samples of silence with halves of 5600 (then 768 at a time, 20.8 a
+second). No reply, SoundDevice stops after a second or three and starts
+again, for ever. The rule is `rtl/upp/upp_dsp_pcm.v`'s, taken over into
+the model with the rest, so the released NGage_20261128.rbf has it: no
+sound in that game there, by the core's own peripheral bench with the
+game's frames (it fails at the first buffer's reply; its PCM test had only
+frames of its own making, 32 samples). Sonic N's first buffer is 800
+samples and its stream runs. The stand-in of the earlier releases used
+any count as given, and so do the core's block and the model now: branch
+`fix/dsp-first-buffer` (fc3587f) has the core's change with the bench's
+new frames; `make test` and lint pass on it, twenty seeds of it are
+building. The model on master already has the rule of the fix. With it
+Tony Hawk's stream runs in the model: 7,463 buffers taken and 358 s
+recorded in one run. Nobody has listened to the core yet.
+
+**What went.** `firmware-patches/` (the stand-in's sources, its two
+binaries and the patch list), `tools/build_standin.sh`, `tools/patchcheck`,
+`make standin`, `standin-check` and `image-check`, `tools/mkimage.py`'s
+patch options (its two images from the Phoenix files are the README's,
+bit for bit, as before), the model's patch loader. docs/NOS_STANDIN.md
+stays as the record of what Symbian's side asks of NOS, with a note on
+where the sources last were (96d6cfa).
+
+**The CPU's boot bench** (`make -C sim/cpu boot-prep`, `boot`) went with
+it: it booted the stand-in on the CPU alone against `tb/ngage.h`, a copy
+of the model's devices from October, and had not been runnable since the
+flash images became the chips' own on 2026-11-12 (neither its image step
+nor its flash knows the scrambler). `boot-model`, the model's run on the
+server with the trace plugin, stays and takes the unmodified images with
+the release's C: and PMM. `tb/ngage.h` and `--machine ngage` are still in
+the bench's sources: docs/TODO.md.
+
+**The peripheral bench's replay** of the model's register log checks a
+read only when the log has not written the register before: the log has
+first accesses only, and NOS writes registers again between its first
+write and its first read. Against the log of a first start: 78 writes, 28
+reads checked, 10 left out, all agree.
+
+**Open.** The release has the sound fault: a new one from the fix, once
+its seeds are in and someone has listened. A boot of the whole core
+against the model has not been run with these images (docs/TODO.md).
+## 2026-11-28: the sound fix's seeds, a path cut in the DSP's writes, seed 90 on the board
+
+(On branch `fix/dsp-first-buffer`; the fault and how it was found are in
+master's entry of the same day on the reference model.)
+
+**The fix** (fc3587f): `upp_dsp_pcm` takes a buffer's sample count as given.
+The peripheral bench has the frames Tony Hawk sends: it fails on the old
+rule at the first buffer's reply and passes now. Forty seeds, built on the
+28th, worse of the two slow corners: best 70 -1.904, 270 -1.921, 31337
+-1.952; mean -2.355, worst -2.883. The released file is -1.629: this
+netlist fits worse.
+
+**Why, and a cut** (b81f6bb). In those forty fits `upp_mdi|control` into
+`upp_pcm|facc` is the most frequent of the ten worst paths (105 of 400)
+and the worst in six. `upp_dsp_pcm` made its writes to the renderer only
+while its reset was low, and its reset is the link being down: the
+control word's compare stood in front of every write's data, the rate's
+clamp and compare, and the rate accumulator. The look at reset is not
+needed, since the same signal holds the renderer in its own reset, whose
+branch comes last for every register a write touches: no register changes
+in any clock. `NGage.sdc`'s two-clock set also still named `upp_haudio`'s
+accumulator, a block gone since pull request 10; removed. Twenty seeds:
+best 90 -1.706 (-1.706 at 100C, -1.533 at -40C; hold 0.012 ns at the
+least), 50 -1.899, mean -2.254, worst -2.635; no path into `facc` among
+any seed's ten worst any more. The worst now end at the D-cache's valid
+flags in eleven seeds (the 32 KB caches' cost, docs/TODO.md), the bus
+merger's address in four, the D-cache FSM's lock in four. Against the
+same twenty seeds before the cut the mean is 0.08 better, ten seeds
+better and ten worse: the cut took the path away, not the level.
+`make test` and lint pass on both commits.
+
+**On the board, from RAM, nothing written to the SD card.** Seed 70 of
+fc3587f and seed 90 of b81f6bb (md5 fe07429d..., sha256 c4f710dd...,
+37,482 ALMs), each: first start to the Time dialog in 106 and 107 s;
+SPMark04, one pass in each cache setting:
+
+                          seed 70          seed 90
+                          Real    32 KB    Real    32 KB
+    3D Game (fps)         8.99    9.69     8.98    9.68
+    3D FillRate           1.73    1.80     1.73    1.80
+    3D PolyCount         29.67   37.50    29.67   37.54
+    2D Image (fps)       38.05   38.22    38.05   38.18
+    Image Scaling         1.90    1.96     1.90    1.96
+    JPEG Encoding       169.49  172.09   169.71  172.09
+    Contacts              3.48    3.24     3.47    3.24
+    Calendar              7.19    6.99     7.25    6.99
+    Disk Access          22.15   21.84    22.15   21.84
+
+and Tony Hawk into the Warehouse at 32 KB. The picture and the speed are
+the release's. Whether the game now has its sound nobody has heard: the
+bench and the model say the stream starts.
+
+**Open.** Seed 90 is the candidate to replace NGage_20261128.rbf once
+someone has listened to it.
+
+## 2026-11-30: a measuring program for the real phone; the .blz packages unpack; the model saves its card
+
+A real N-Gage QD is at hand. What it can settle for the core is mostly
+speed (cache and TLB geometry, cycle costs, what a miss costs from SDRAM
+and from flash), and SPMark04's nine figures do not separate those. So:
+
+**QDProbe** (`tools/phoneprobe`, `build.sh`, output
+`build/phoneprobe/QDProbe.app`, 20 KB). An application for the phone's
+menu that runs about three hundred timed loops and writes
+`System/Apps/QDProbe/result.txt` on the card; the same file runs on the
+core, and `report.py` puts one or two results side by side in processor
+clocks (the clock comes from the file's own add loops).
+- Built without the Symbian SDK: arm-none-eabi-gcc, the system's
+  functions called by ordinal (`entry.S`; the ordinals from the SDK's
+  import libraries, `implib.py`), and `mke32.py` writes the program file
+  from the ELF in the layout of the game cards' own programs
+  (`e32info.py` prints one). A DLL of Symbian OS 6.1 can have no writable
+  static data: the link fails if any appears.
+- AppRun.exe loads an application DLL and calls its first export on a new
+  process's main thread; the probe does its work there and ends the
+  process. No AIF is needed: the menu lists "QDProbe" with the default
+  icon. `User::InfoPrint` shows only a small box on this phone, so the
+  screen stays white with a status bar for the eight and a half minutes
+  a run takes. `User::FastCounter` returns 0: the 64 Hz tick is the only
+  clock, and every loop is sized to run for one to two seconds.
+- The processor loops run twice, minutes apart, and the report keeps the
+  faster reading: in the first seconds after the start other threads
+  added up to 4 %.
+- In the reference model (stock 4.10) every figure is the loop's
+  instruction count, as the model charges 16 ns an instruction: 2.00 for
+  subs and bne, 6.00 and 10.00 with four and eight adds, 62.7 MHz for the
+  model's 62.5. The result is kept as
+  `tools/phoneprobe/results/model-rh29-4.10.txt` (also the word sums of
+  each megabyte of the 4.10 ROM, to tell a phone's firmware by).
+  Not yet run on the phone or on the core.
+
+**The model saves its card.** `ngage_mmc.c` kept the phone's writes in
+memory only. `NGAGE_MMC_SAVE=FILE` (machine property `mmc-save`) writes
+the card to FILE at exit when the phone wrote to it; the image given as
+`NGAGE_MMC` is never changed.
+
+**.blz packages** (`tools/unblz.py`). The six games the collection holds
+only as packages for BLZinstapp (MLB Slam!, MotoGP, Pandemonium, Puyo
+Pop, Puzzle Bobble VS, Tomb Raider) unpack now. From the installer's
+code: a 28-byte header "NGPK" (version 0x100, packed and unpacked sizes
+of the files and of the directory), the files as one zlib stream cut into
+0xA000-byte pieces that are stored last piece first (the installer reads
+the piece at the file's end and shortens the file by it, so that
+unpacking on the card needs little room), and at the end a zlib-packed
+directory of length-prefixed names with sizes. Each of the six starts in
+the model from a card of its own with nothing in the card's root.
+Retail copies of the same games do not share a card: each wants its own
+`game.id` (name and version as text) and `nokia.dat` (20 bytes) in the
+root; MLB Slam! says "Please insert the MLB Slam MMC" without them.
+
+**Warhammer 40,000** starts in the model on the stock firmware (logos,
+rating, title "press key 5 to start"). The blank screen of 2026-11-20 was
+the model of the stand-in's time.
+
+**Sound.** `fix/dsp-first-buffer` is merged (the commit before this
+entry's): Tony Hawk's first sound buffer is taken. Nobody has heard it on
+a board yet, and no release is cut from it.
+
+## 2026-11-30: the release file is the sound fix's best seed
+
+`releases/NGage_20261128.rbf` is now seed 90 of the forty builds of the
+sound fix (GitHub's build of b81f6bb on 2026-11-28; md5 fe07429d...,
+sha256 c4f710dd...; -1.706 ns at slow 100C, -1.533 ns at slow -40C, hold
+0.012 ns at the least; 37,482 ALMs), at the user's word: the best timing
+among the builds that have the fix. Its hardware sources are master's (no
+file of the build differs between b81f6bb and the merge). The name is
+unchanged, as the build date is: the file it replaces was seed 160 of the
+same day, 0.08 ns better and without sound in Tony Hawk. `NGage.qsf`
+names seed 90. The file ran on the board on the 28th (first start,
+SPMark04 in both cache settings, Tony Hawk into play); its sound has
+still not been listened to.
+
+## 2026-11-30: the real phone measured, and the same program on the core
+
+QDProbe ran twice on the user's N-Gage QD and once on the released core.
+The phone's `*#0000#` says "V 04.10 09-09-2004 RH-29", and every megabyte
+of its ROM but the first sums as our 4.10 image's does (in the first the
+header's time stamp and checksum words differ, offsets 0x84 and 0xA8): it
+runs the firmware the core and the model run.
+
+Result files, in `tools/phoneprobe/results`:
+`phone-rh29-4.10-20261130.txt` (version 1 of the program),
+`phone-rh29-4.10-20261130-v2.txt` (version 2),
+`core-NGage_20261128-real-20261130.txt` (the core, version 2) and the
+model's two. `report.py FILE [OTHER]` prints one or two of them in
+processor clocks; every figure below is from it. Per-instruction figures
+have the loop's own subs and bne taken off (4 clocks on the phone, 2 on
+the core).
+
+**Version 2 of the program** (`build.sh` makes `QDProbe.app`, about
+eleven minutes, and `QDQuick.app`, the new tests only): a second code
+sled whose stubs branch from their second word ("j" tests, against "i"
+whose branch is the third word), multiplies by six multiplier shapes,
+three loads in one D set at ten spacings and four places, two system
+calls made with nothing of theirs in the code cache, and a wait at the
+start until two readings of one loop agree. The first run's first dozen
+processor loops ran 30 to 45 % slow while the phone was still listing the
+card's programs; the report keeps the faster of the two passes.
+
+**The processor is the TI ARM925T at 104 MHz.** Not the ARM920T: the
+caches are the 925T's.
+- Clock: subs and a taken bne cost 4.00 clocks; the add loops give
+  103.7 MHz (102.6 in the first run), and the HAL says 104,000 kHz.
+- D-cache 8 KB, I-cache 16 KB, each 2 ways, 16-byte lines in both. A load
+  every 16 bytes hits up to 8 KB and always misses from 12 KB; two lines
+  4 KB apart stay, three do not; 32 lines 256 bytes apart stay, 33 do
+  not. Code hits up to 16 KB, and two stubs 8 KB apart stay.
+- The I-cache's line length took the second sled. In the first run a stub
+  every 32 bytes cost twice a stub every 16 (40.6 against 20.6 clocks).
+  With the branch in the stub's second word both cost the same (20.6 and
+  20.3). So the lines are 16 bytes, and **the phone completes the fill of
+  a line it fetched behind a taken branch**: the first sled's jump is
+  its stub's third word, and the second of the two words fetched behind
+  it is the next line's first. One I-line fill is 16.3 clocks.
+- Replacement: three lines in one D set miss every time (LRU or
+  round-robin). Three lines in one I set miss two times in three, which
+  is what random replacement gives. TI's manual says LRU for both
+  caches; the I side is not explained.
+
+**Cycle counts are the ARM9TDMI's, with no branch prediction.**
+- Taken branch 3, not taken 1; bl and bx lr together 6; ldr pc 5; a
+  register-specified shift 2; stm of 8 and ldm of 8 together 17.
+- A load whose value the next instruction uses: 1 clock more for ldr, 2
+  for ldrb and ldrsh.
+- MUL takes 2 + m clocks and the long multiplies 3 + m, where m is 1 to 4
+  by the multiplier's significant bytes (MLA as MUL, SMLAL as the long
+  ones). MUL and SMULL also end early on leading ones (by 0xFFFFFFFF: 3
+  and 4 clocks), UMULL only on leading zeros (7).
+- User::TickCount, called in a loop: 57.7 clocks. Mem::Copy of 64 bytes:
+  116.5.
+
+**Memory.**
+- A D line from SDRAM: 20.4 to 20.9 clocks when the fill before it was in
+  the same SDRAM row, 28.5 after a row change. From flash (the ROM read
+  as data): 46 clocks, 2.25 times the SDRAM's.
+- A store allocates no line. It goes out as a single SDRAM write, 6.1
+  clocks each when stores keep coming, and a load after it still misses.
+  The write buffer takes 16 to 17 words before a store waits (16 in a
+  burst cost 1.1 clocks each, the following ones 6.1).
+- A load and then a store into each line costs 57.5 clocks a line against
+  25.5 for the load alone: the dirty line's write-back, 32 clocks.
+- Both TLBs hold 64 entries, fully associative, replaced at random: no
+  miss up to 64 pages, 3 % at 65, 22 % at 72. A miss costs about 30
+  clocks on the code side in both runs and 29 on the data side in the
+  second run (384 pages, every load a miss: 28.7 over a hit). The data
+  side's first run read 45 at every page count. Why the two runs differ
+  there is open (two SDRAM row changes would fit, if the page tables lay
+  differently; not checked).
+- With nothing of theirs in the code cache, User::TickCount costs 804
+  clocks and Mem::Copy of 64 bytes 1,286: their code is fetched from
+  flash.
+- Mem::Copy of a 73,216-byte picture: 265,500 clocks (2.6 ms, 28 MB/s).
+- Files, second run: 128 KB to the card in 4 KB writes with a flush
+  3.45 s, read back 0.64 s; 64 KB to C: 1.11 s, read back 0.09 s. Nothing
+  read back wrong. Free RAM 7.8 MB.
+
+**The core, same program.** `releases/NGage_20261128.rbf` (seed 90), CPU
+caches Real, the phone's own `QDProbe.app` byte for byte, 383 tests in
+672 s, both passes agreeing. Phone first, core second:
+
+| | phone | core |
+|---|---|---|
+| Clock from the add loops | 103.7 MHz | 103.9 MHz |
+| add; branch not taken; register shift | 1; 1; 2 | 1; 1; 2 |
+| Taken branch, predictable | 3 | 1 |
+| Branch taken every other time, the whole pass with its loop | 7.5 | 11.5 |
+| Branch on a random bit, the whole pass with its loop | 8.5 | 9.0 |
+| bl and return | 6 | 2 |
+| ldr pc | 5 | 3 |
+| add pc, pc, register (the sled's jump) | 3 | 10 |
+| MUL; UMULL and SMULL | 3 to 6; 4 to 7 | 2; 2 |
+| MLA; SMLAL by 32 bits | 3 to 6; 7 | 3; 3 |
+| ldr and an add that uses it | 3 | 3.75 |
+| ldr and an add that does not | 2 | 3.5 |
+| ldrb or ldrsh and an add that uses it | 4 | 3.75 |
+| Four loads, each the next one's address | 7 | 7 |
+| stm of 8 and ldm of 8 | 17 | 16 |
+| Sled stub in the cache (subs, addne pc) | 4.05 | 11.2 |
+| The same, each stub a new line, the lines in sequence | 20.3 | 20.0 |
+| The same, each stub a new line, a line skipped between | 20.6 | 32.9 |
+| User::TickCount in a loop | 57.7 | 74.0 |
+| Mem::Copy of 64 bytes | 116.5 | 195.0 |
+| User::TickCount, cold | 804 | 358 |
+| Mem::Copy of 64 bytes, cold | 1,286 | 841 |
+| D line from SDRAM, same row | 20.4 to 20.9 | 13.6 to 14.7 after the line before it, 15.2 to 17.5 otherwise |
+| D line from SDRAM, after a row change | 28.5 | 22.9 |
+| D line from flash | 46 | 10.8 |
+| Store to SDRAM, sustained | 6.1 a word | 3.1 a word |
+| Words in a burst before a store waits | 16 to 17 | 4 to 6 |
+| Load, then store, into each line | 57.5 | 26 to 33 |
+| D-TLB | misses from 65 pages | none up to 384 pages |
+| I-TLB | misses from 64 pages | none up to 120 pages |
+| Mem::Copy of 73,216 bytes | 265,500 | 176,100 |
+
+- Equal: the clock, the one-clock instructions, chained loads, the cache
+  sizes, ways and line lengths, three lines in a D set always missing.
+- The core is faster in everything the predictor, the flat multiplier,
+  the SDRAM and flash models and the larger TLBs touch. Flash is the
+  largest gap: a line read as data comes 4 times as fast as on the phone.
+- The core is slower where a branch is mispredicted (7 clocks; the phone
+  pays 3 for any taken branch), in a jump by a register (add pc: 10
+  clocks against 3), in a load followed by an add, and in the two small
+  system calls when they are warm (TickCount x1.28, Mem::Copy of 64
+  bytes x1.67). These are the places where the core is under the phone.
+- Different in kind: the core does not complete the fill behind a taken
+  branch (its "i" and "j" sleds cost the same), and three lines in one I
+  set miss every time on the core.
+- The file times are not comparable: on the core the card and C: were
+  images in the MiSTer's RAM.
+
+Not explained, and not traced in simulation yet:
+- 17 and 24 loads 1 KB apart cost the core 31.7 and 56.9 clocks a load,
+  where 16 and 32 cost 25.1 (the phone: 31.3 for all four).
+- Why a load followed by an add that does not use it costs 1.5 clocks
+  more than the two instructions.
+- The sled's jump (add pc, pc, register) is predicted only with the
+  stubs 4,112 bytes apart and at most 32 of them (3.2 clocks a stub; from
+  40 stubs the cost climbs to 12.2). In every other layout it costs the
+  10 clocks. The predictor has 256 entries, direct-mapped.
+
+**How the core was run.** Everything from the MiSTer's RAM, nothing
+written to its SD card: the rbf in `/tmp`, a tmpfs with the stock boot
+files, a blank C:, the first-start PMM and a 16 MB card holding only the
+probe, a launcher in `/tmp`. First start through the Time dialog, second
+start to the idle screen, a minute's rest, Menu, the card's one program;
+the "done" line is looked for in the card image on the board, then the
+card is fetched and `result.txt` taken out with mtools. The kit is
+`build/qdprobe-core-20261130/qdprobe_board.py` (untracked).
+
+**The phone's card.** It came with a reseller's preload (13 N-Gage games,
+about 80 Series 60 programs, console ROMs). Of its 13 games ten are byte
+for byte ours; King of Fighters and FIFA 2005 are patched builds, and
+Pathway to Glory is the six-language build. At the user's word the card
+now carries our copies: 54 games, SPMark04, QDProbe and QDQuick (8,022
+files, 903 MB), in the format it came with.
+
+Writing a card on this Mac (macOS 27, the FSKit FAT driver) went wrong
+twice, and the rules from it:
+- Whole files written in one call time out from about 20 MB, and the
+  first copy left folder clusters unwritten: garbage folder entries in
+  six games, found only after the phone had run from the card. Copy with
+  `rsync -r --inplace --whole-file`.
+- A `diff -rq` straight after a copy reads the Mac's cache (960 MB in one
+  second). Unmount and mount the card, then compare.
+- An rsync that ended without an error still left three small files
+  reading back as zeros. They were copied again and the next full
+  read-back was clean. Compare, copy what differs, compare again.
+- `diskutil verifyVolume` needs the card unmounted. A failed check right
+  after a copy was real, not a quirk of the tool.
+- The other card (no-name, 1 GB) was judged faulty from file copies made
+  the same way, so that verdict is in doubt; only the raw write and
+  read-back that failed between 728 and 836 MiB speaks against the card
+  itself.
+
+## 2026-12-01: sound heard on the board; no messages on a start that goes well
+
+**Sound.** The user listened to the release NGage_20261128.rbf (seed 90,
+the build with the sound stream's first buffer taken) on their MiSTer:
+"i tried sound and it works great". That was the last thing nobody had
+checked on this release; the TODO entry is ticked. The board's only
+N-Gage core is that file (`_Console/NGage_20261128.rbf`, 4,434,404
+bytes, the release's size).
+
+**Messages.** The user: "we can get rid of those top left corner mister
+notification messages on boot". Every start showed up to four of them,
+one after the other: "C: save mounted", "PMM save mounted", "Booting the
+phone..." and "Phone kernel is up". They are gone from the config
+string's list and from the queue in NGage.sv, and with them the register
+that marked the first LCD frame, which only the last message used. Seven
+remain, numbered again from 1, none of which a good start shows:
+
+1. C: save file must be 4 or 8 MB
+2. C: read-only: no saves
+3. C: saved
+4. PMM save must be 64 KiB
+5. PMM read-only
+6. PMM saved
+7. Firmware files not valid: see the README
+
+3 and 6 answer the OSD's "Save C: and PMM now". `flash_save` still
+pulses its note 1 on a mount; the core no longer shows it.
+
+Checks: the top bench (`make -C sim top`) now asserts that no message
+comes on a start with both firmware files, on a C: save's mount, on the
+first frame and after the OSD's reset, and takes each of the seven at
+its number (the two saved messages, a read-only and a wrong-size file in
+either slot, a boot0.rom of the wrong size). `make lint`, the lint with
+NGAGE_DEBUG and `make test` pass.
+
+**QDProbe at 32 KB.** `tools/phoneprobe/results/core-NGage_20261128-32k-20261201.txt`
+is the probe on the release core with CPU caches set to 32 KB, run from
+the MiSTer's RAM disk (383 tests). It reads 32 KB for both caches where
+the Real setting and the phone read 8 KB and 16 KB.
+
+## 2026-12-02: a timing pass on eight register groups; what a handful of fits can and cannot show
+
+(On branch `timing/final`, from master 631b6a0: a commit a change, each
+with its check. Not merged, not released.)
+
+The task was a list of exact timing changes to try at 104 MHz, without a
+clock of the CPU, the caches, the bus or the audio changing, without
+touching `NGage.sdc`, each measured on its own before any are combined.
+Three were named (the D-cache's valid flags by groups of eight or sixteen
+sets, the MDI link's running flag as a register, the predictor's training
+fields loaded without A's finish) and two were optional (MDI without the
+bus's error, if proved redundant; one control register copied for its
+consumer groups). Four more came from the fits themselves.
+
+**Baseline.** 631b6a0, clean tree, Quartus 17.0.2 Build 602 Lite in the
+build server's Docker image, `NGage.qsf` and `NGage.sdc` as they are,
+build date 261202 in every fit of the day. Seeds 5, 9, 13, 20:
+
+    seed   slow 100C   slow -40C   TNS 100C   failing endpoints   hold
+    5      -2.609      -2.516      -5,355     8,739               0.069
+    9      -2.699      -2.504      -3,897     7,219               0.078
+    13     -2.543      -2.646      -2,720     6,255               0.078
+    20     -3.105      -3.059      -5,927     8,134               0.072
+
+36,545 to 36,595 ALMs, 42,330 to 42,689 registers, 469 of 553 M10Ks;
+recovery and removal positive. GitHub's builds of the same files are the
+same fits to the picosecond (seeds 5, 9, 13 and 20 compared), so the
+sweeps below ran there, twenty builds at a time. Twenty seeds of 631b6a0:
+worse slow corner -2.514 ns on average, best -1.947 (seed 40), worst
+-3.105; 6,801 failing endpoints and -3,630 ns of negative slack a fit at
+slow 100C. That is a quarter of a nanosecond behind the release's sources
+on their twenty seeds of 2026-11-28 (-2.25 on average, best -1.71): the
+tree differs from the release's by the on-screen messages removed in
+631b6a0 and by the build date, nothing else.
+
+`tools/timing_detail.tcl` (new, run after a fit and in the workflow)
+writes what the worst slack does not show: totals for each corner, every
+failing endpoint of the two slow corners with its worst path (slack,
+logic levels, cell and wire delay, start, end), and the same for a list
+of path families. `tools/fit_remote.sh` fits a git revision on the server
+from `git archive`, a build per seed, and keeps each build's folder for
+timing queries; `tools/fit_compare.py` and `tools/fit_endpoints.py` read
+the results. By end register, the four baseline fits' 30,347 failing
+endpoints (-17,898 ns) are led by:
+
+    endpoints   slack summed   worst    group
+    3,475       -2,410         -2.547   flash store, cache RAM read address
+    2,972       -1,829         -1.866   fetch queue (8 entries of 113 bits)
+    1,074       -1,009         -3.105   predictor's return stack (8 x 32)
+      511         -443         -1.688   memory bus, read-ahead line
+      580         -409         -2.229   execute's A record
+      422         -373         -2.458   decode's D2 record
+      472         -289         -1.685   memory bus, SDRAM write data
+      523         -287         -1.417   I-cache valid flags (retimed)
+
+Mean path: 7 logic levels, 3.2 ns of cells, 6.5 ns of wire. A wide
+register or a RAM's address registers count once a bit, so a single late
+enable can be a thousand endpoints.
+
+**The changes.** Eight commits on `timing/final`, 6fc3f0b to dcf5c74, in
+this order. None changes a clock: the proof of that is each change's
+check below, and for all of them together the comparison under
+"Behaviour".
+
+1. *D-cache valid flags by sixteen sets* (named in the task, with eight as
+   its rival). A way's valid bits are a live flag for a group of sets and
+   a RAM word with a lane a set; the flag is read through a multiplexer
+   from the set index before the RAMs' read edge, and the D-cache's index
+   comes out of execute's adder. The group's size is now the unit's
+   parameter VALID_GROUP: sixteen in the D-cache (64 flags a way instead
+   of 256, the valid RAM 64 words of sixteen lanes, as the dirty RAM), so
+   the multiplexer is 64:1.
+2. *I-cache valid flags by sixteen sets* (a follow-up to 1): the same
+   parameter; its index is the fetch's launch address, chosen late among
+   the redirect, the predicted target and the sequential address.
+3. *The dirty write's source chosen behind its group flag* (from the
+   fits). A dirty bit is written by the pending tag write or by the clean
+   walk and the line operations; which, depends on the walk's clean, which
+   waits for the bus's acknowledge of a write-back's last beat. That
+   choice selected the set, the set selected the group's initialized flag
+   through a 64:1 multiplexer, and the flag decided the lanes' enables.
+   Both sources are registers: the flag, the way and the lanes are formed
+   for each and the late choice comes last. The RAMs' write enable, which
+   the lanes' module made by ORing the lane enables, is given by the
+   caller (a write always has a lane), for the valid RAM too.
+4. *The predictor's return stack written a clock later* (from the fits;
+   it is 7b04b4d of 2026-11-16, held back then for a fit that came out
+   badly, see docs/TODO.md). A write is decided by a repair's action or by
+   the fetch accepted and predicted taken; the 256 flip-flops sat behind
+   that. Both possible writes are registered whole, the decision leaves a
+   flag for each, the stack takes the write in the next clock, and each
+   read selects its entry and then takes the staged write in its place
+   (`staged_over`).
+5. *The fetch queue written a clock later* (from the fits; the same idea).
+   A push is decided by the cache's answer for the fetch in F2; the eight
+   entries' 900 flip-flops sat behind it and the tail's decode. The pushed
+   packet is registered whole with a flag and its tail, the entry loads it
+   in the next clock, and the staged packet stands in for its entry behind
+   each read's own select and in the two bits a finishing fill changes.
+6. *The MMU enable a second time* (the task's optional copy of one control
+   register, chosen from the fits: `o_mmu_en` starts more of the release
+   fits' worst paths than any other register, 43 of 600, with the longest
+   first wire, 1.9 ns). CP15 has it twice with the same reset and load:
+   `o_mmu_en` for the instruction side, `o_mmu_en_d`, kept apart with
+   `preserve`, for the D-cache with its TLB and store queue.
+7. *The MDI link's running flag as a register* (named in the task).
+   `running` was `control[15:0] == 16'h0500`; `running_q` is that compare
+   of the word a write leaves in `control`, taken on the edge that writes
+   it, and reset with it. Its three readers (the memory request, the
+   link's reset, the state machine) read the register.
+8. *The predictor's training fields without A's finish* (named in the
+   task). `o_btb_pc`, `_thumb`, `_taken`, `_hit`, `_target`, `_state` and
+   `_kind` load on every clock with a record in A; `o_btb_update` is as it
+   was.
+
+The first forms of 4 and 5 put the staged write into every entry in front
+of the reads and cost 117 and 729 ALUTs at synthesis; rewritten with the
+choice behind each read they cost 40 and 78. Three signals of the dirty
+write that nothing read after 3, and a false "never read" warning for the
+stack, went in a last cleanup. The branch as it grew, with those steps,
+is `timing/final-steps` (e18facc); `rtl/` is the same there, byte for
+byte.
+
+**Each change's check** holds the changed part against the part of
+631b6a0, read from git, in every clock; counts the cases the change could
+break and fails without them; and was tried against faults put in:
+
+- 1, 2, 3: `sim/cpu/units/valid_group_miter.py`. The cache unit against
+  the unit before: every output and the registered valid, dirty, LRU and
+  state, for the D-cache's configuration with groups of sixteen, eight and
+  four and the I-cache's with sixteen and four, each as the phone's cache
+  and at 32 KB, 600,000 clocks of random requests a pair, a reset every
+  50,000. Counted in each pair: 1,900 to 9,500 installs into dead groups,
+  55,000 to 217,000 lookups whose tag matches a line that is not valid,
+  14,000 to 20,000 writes beside a read of the same group, 1,800 to 4,500
+  line operations, 68 to 485 cleans and line clears beside a group not
+  written since reset. Caught: a group brought to life without rewriting
+  its lanes, a collision forward and a live flag indexed by four, a
+  forward into every lane, a walk that writes the pending bit, a walk that
+  takes the pending group's flag, a dirty RAM enabled by the pending write
+  only, a valid RAM not enabled for a clear. Not caught, and no faults: a
+  pending compare by four (another lane reads zero through the collision
+  forward either way), and a flag or an update forward left to the pending
+  write (a clean or a line clear only ever writes a group that was written
+  before). The miter's first form missed the walk with the pending group's
+  flag: after its first 32,768 clocks every group had been written; hence
+  the resets.
+- 4: `return_stack_miter.py`. The predictor beside the one before on the
+  same inputs, every output, three million clocks: 218,642 calls pushed,
+  144,853 returns popped, about 47,000 repairs of each kind, 36,428 reads
+  of the stack in the clock after a write, 442 calls accepted in the clock
+  of a predictor clear. Caught: a read without the staged write (either
+  source), a push under a clear, a push at every repair. No fault: a link
+  registered only when the fetch is accepted.
+- 5: `fetch_queue_miter.py`. The fetch stage beside the one before, every
+  output, every entry of the queue (the old stage's register against the
+  new stage's entry or staged packet), the pointers and the head, three
+  million clocks: 1,484,483 pushes, 1,037,487 pops, 190,847 pushes at the
+  head, 893,227 clocks full, a fill finishing with a pending entry in the
+  queue 132,746 times and in the stage 69,579 times, a redirect and a pop
+  reading the packet pushed the clock before 7,140 and 74,603 times, 72
+  pushes in a reset's clock. Caught: a pop and a redirect reading without
+  the staged packet, the fill's fault and its pending bit taken from the
+  old entry, a stage that skips a reset's clock, a stage with the tail
+  after the push.
+- 6: `mmu_en_copy.py`. A yosys proof that the two registers are equal
+  after any clock from any state; a copy loaded a clock late fails it.
+- 7: `sim/harness/mdi_miter.py` (`make -C sim mdi-miter`). `upp_mdi`
+  beside the one before, every output and register: two million clocks of
+  random inputs at each of five seeds (seed 1: 4,139 entries into running,
+  1,508 by a single byte, 1,222 exits by the low byte and 725 by the high
+  one, 6,611 control writes in consecutive clocks, 660 resets and 857
+  memory errors while running), and bound into the peripheral bench
+  (41,790,557 clocks, the link up in 34,534,759) and the top bench
+  (131,212,872 clocks). The peripheral bench asserts `running_q` against
+  the compare in every clock and has new cases (either byte completing or
+  breaking 0x0500, two control writes one after the other, a reset while a
+  stream plays). A k-induction proof (SymbiYosys, z3; not in the
+  repository) holds the invariant for arbitrary inputs after the first
+  reset edge. Caught by all of them: a flag that follows `control` a clock
+  late, a flag from the written data without the byte enables, a flag
+  without its reset.
+- 8: `btb_payload.py`. The two execute sources differ in nothing but where
+  the seven assignments stand; a yosys proof that, from any state, after
+  one clock `o_btb_update` high means the fields equal registers loaded
+  under finish as before (a wrong reference fails it); two predictors on
+  the same inputs, one with its training fields scrambled in every clock
+  without an update, equal in every output over two million clocks (a
+  scramble during updates fails at clock 54). In the core the W stage's
+  training replaces the fields whole when both train.
+
+Two things about the benches themselves. Verilator kept a stale binary
+when a script was run a second time with another unit under the same
+output folder, so some of the first fault results were another fault's;
+each unit tried now gets a folder of its own, and every result above is
+from such a run. And `$random(seed)`'s low bits repeat from call to call:
+a condition made of them never met another (a predictor clear never met
+an accepted call in three million clocks); the three new benches that
+draw their conditions that way use an xorshift.
+
+**Behaviour, all changes together** (the `rtl/` of `timing/final`):
+- The CPU suite on the build server, 119 tests at three bus latencies, on
+  the generated netlist and on the sources, at the phone's cache sizes and
+  at 32 KB: 357 of 357 in each of the four runs, and all 2,380 result
+  files (logs with their clock and instruction counts, signatures,
+  traces) equal to 631b6a0's, file for file (`diff -rq`; one checksum over
+  both sets, 9b64166749e650aa). The same for the valid-flag changes and
+  the training fields alone, and for the first forms of the return stack
+  and the fetch queue alone.
+- `make -C sim flashcopy` and `dfill` end after 6,455,273 and 3,596,679
+  clocks with the same logs as 631b6a0, for every change to the CPU alone
+  and for the whole.
+- `make cpu-gen-check`, `make lint` and `make -C sim/cpu units` at each
+  of the eight commits, `make -C sim mdi-miter` from the seventh on, and
+  `make test` on the last: all pass.
+- Quartus reports 97 warnings and one critical warning; for 631b6a0 100
+  and the same one (the three that went named the dirty write's signals
+  in the cache without dirty bits).
+- Nothing was run on the board.
+
+**What each change does to its own paths.** Failing endpoints a fit at
+slow 100C. The middle columns are the build server's fits, four seeds a
+tree (5, 9, 13, 20): every tree fitted without the change (631b6a0, its
+copies with an unread register, and the other changes' trees) beside the
+trees with it. The last column is GitHub's twenty seeds of 631b6a0
+beside the forty of the final tree.
+
+    change                its path group                    trees without it     with it        631b6a0 -> final
+    fetch queue           the queue's 900 registers         150 to 743           0              581 -> 0
+    return stack          the stack's 256 registers         0 to 269             0              224 -> 0
+    MMU enable copy       paths that start at the enable    188 to 1,094         53 to 66       850 -> 82
+    MDI running flag      paths that start at the control   6 to 364             0              151 -> 0
+                          word
+    dirty write           the dirty RAM's write side        30 to 39             14 to 17       38 -> 13
+    training fields       the seven fields' 71 registers    0 to 16              0 to 0.2       3 -> 0
+    I-cache valid flags   the flags' retimed registers      26 to 131            8              103 -> 7
+
+The return stack's registers fail by the hundred in nine of the thirteen
+trees without the change and hardly at all in four (0 to 6 a fit): a
+group like that comes and goes with the placement. With the change none
+of them fails in any fit; the stack's top register, which still waits
+for the late decision, fails as before (31 a fit). The queue's registers
+have 0.5 ns or more to spare in every fit with the change, the paths
+from the MDI control word 0.6; 25 endpoints a fit now start at the
+running flag itself, by 0.3 ns on average. The dirty RAM's write side
+fails by 1.4 to 2.3 ns at the worst without the change and by 0.8 to 1.4
+with it. One of the training fields' registers fails once in the final
+tree's forty fits (-0.46 ns).
+
+The D-cache's two valid-flag registers fail in every fit, before and
+after: -2.31 ns on average over 631b6a0's twenty seeds, -1.41 over the
+final tree's forty. Behind the set index the path into them is three LUT
+levels and 3.56 to 4.18 ns with sixteen sets a flag, four levels and
+4.51 to 5.16 ns with four; what stands in front (A's operand select, the
+adder, the index select) is eight nanoseconds by itself. With groups of
+eight, the rival, the multiplexer is four levels in three of four seeds
+and 4.11 ns on average (sixteen: three levels in every seed, 3.83 ns);
+eight costs two M10Ks, sixteen six. Sixteen is kept. Its valid RAM, in
+four blocks a way now, has more failing endpoints than the one block had
+(23 a fit against 9), with less slack missing (-1.5 against -2.3 ns at
+the worst).
+
+At synthesis, against 631b6a0's 54,650 ALUTs and 40,061 registers: the
+D-cache's flags -713 and -350, eight sets -395 and -242, the dirty write
++302 and -26, the return stack +40 and +45, the fetch queue +78 and +89,
+the MMU copy and the running flag a register each. All together 53,750
+and 39,550 (-900, -511), 481 M10Ks instead of 469 (six a cache). Fitted:
+36,514 ALMs and 41,726 registers on average against 36,565 and 42,563
+(a fit's ALM count moves by a thousand with its packing: 37,684 for the
+running flag's one register, 36,400 for the flags by eight).
+
+**The worst slack, and what four seeds are worth.** Each change alone on
+631b6a0, four seeds on the build server, mean of the worse slow corner:
+
+    631b6a0                              -2.765
+    training fields                      -2.579
+    MMU enable copy                      -2.389
+    return stack                         -2.368   (its first form -2.447)
+    MDI running flag                     -2.300
+    D-cache flags by eight               -2.277
+    fetch queue                          -2.225   (its first form -2.180)
+    D-cache flags by sixteen             -2.178
+    dirty write                          -2.175   (without the RAMs' enable -2.099)
+    D- and I-cache flags by sixteen      -1.836
+    all eight                            -1.915   (before the cleanup -1.867)
+
+Every one of them is ahead of 631b6a0, by 0.2 to 0.6 ns, and so is
+631b6a0 itself with one flip-flop more that nothing reads (`preserve,
+noprune`, toggling): -2.577 with the flip-flop in `emu`, -2.330 with it
+in the CPU's core. A renamed register in `upp_mdi` gives 631b6a0's four
+fits to the picosecond. So a netlist is a draw of its own, on top of the
+seed's: four seeds of one netlist cannot rank changes that are worth
+less than about 0.4 ns, and no single change here is shown to move the
+worst slack. (The fitter's physical synthesis reports its combinational
+resynthesis gaining nothing on 631b6a0 and its two copies and 48 to 114
+ps on most of the changed trees, the same at every seed of a tree: one
+visible sign that the netlists differ in more than the change.)
+
+Twenty seeds at a time on GitHub then, all built 261202, with the
+copies again as controls ("+ ff" is the unread flip-flop in the core;
+worse slow corner, slow 100C totals a fit):
+
+    tree                                seeds   mean     best     worst    TNS       endpoints
+    631b6a0                             20      -2.514   -1.947   -3.105   -3,630    6,801
+    all eight, before the cleanup       20      -1.906   -1.628   -2.220   -1,582    3,498
+    all eight, as committed             20      -1.940   -1.384   -2.806   -1,612    3,558
+    all eight, as committed             40      -1.965   -1.384   -2.806   -1,699    3,748
+
+    on the ten seeds 5 to 80:
+    631b6a0                             10      -2.579   -1.947   -3.105   -3,773    7,063
+    631b6a0 + ff in emu                 10      -2.502   -1.925   -2.885   -3,459    6,621
+    631b6a0 + ff in the bus merger      10      -2.400   -2.074   -2.783   -3,537    6,856
+    631b6a0 + ff in the core            10      -2.325   -2.046   -2.587   -2,997    5,852
+    all eight, before the cleanup + ff  10      -2.035   -1.750   -2.266   -1,590    3,688
+    all eight, as committed             10      -1.817   -1.384   -2.105   -1,303    3,150
+    all eight, before the cleanup       10      -1.816   -1.628   -1.981   -1,357    3,136
+
+Seed for seed over the twenty, the final tree is ahead of 631b6a0 on 18
+(as committed) and 19 (before the cleanup), by 0.57 and 0.61 ns on
+average (standard error 0.10 and 0.07). On the ten seeds every netlist
+of the final logic is ahead of every netlist of 631b6a0's: the four
+baselines span -2.33 to -2.58, the three finals -1.82 to -2.04, the
+nearest pair is 0.29 ns apart and the means 0.56. Whichever pair is
+taken, the negative slack is at about half and the failing endpoints at
+half to two thirds. The cleanup (three
+unread signals gone, a function around the stack's bypass) is itself
+another netlist of the same logic: level on average, up to 0.6 ns apart
+either way seed for seed. Of 631b6a0's twenty fits one is above -2.0
+ns; of the final tree's forty, 22. The
+least hold slack is 0.004 ns in both trees (seeds 90 and 170), recovery
+and removal 2.8 and 0.3 ns at the least.
+
+The final tree's best fit is seed 80: -1.377 ns at slow 100C, -1.384 at
+slow -40C, hold 0.066, 36,502 ALMs. Its core file is kept from the sweep
+(`build/sweeps/t-gfinal2-s80/NGage.rbf`, md5 d2d22fc6...). Then seeds 3
+(-1.440) and 60 (-1.582). The release of 2026-11-28 is -1.706, the best
+of 631b6a0's twenty -1.947.
+
+The same Quartus version under Wine on the Mac (a build at a time, also
+dated 261202) disagrees: 631b6a0 -2.088 over eight seeds (best -1.718),
+the final tree -2.159 (best -1.877, worst -2.970; two of its seeds from
+before the cleanup), -1,524 against -1,914 ns and 3,609 against 4,124
+failing endpoints a fit. The changes' own groups are gone there too (the
+queue 288 to 0, from the MMU enable 447 to 43, from the MDI control word
+100 to 0, the I-cache's flags 81 to 8). The Mac fits 631b6a0 0.4 ns
+better than Linux does (-2.09 against -2.51) and the final tree 0.2 ns
+worse (-2.16 against -1.96). Why the two hosts place the same netlists
+so differently is not known.
+
+What is measured, then: each change clears or shortens its own path
+group in every fit on either host; on the Linux builds, which are what a
+release is cut from, the final tree is 0.57 ns ahead of 631b6a0 in the
+mean worst slack with half the failing endpoints, and still 0.3 ns
+ahead when 631b6a0 is given its luckiest copy and the final tree its
+unluckiest; on the Mac's builds the worst slack does not move. What is
+not shown: any one change's share of that, and that a sweep on another
+day would repeat it to the tenth.
+
+**Not done, with the reason.**
+- MDI without the bus's error (optional in the task, only if proved
+  redundant): the paths from the bus's error register and the two grants
+  into `upp_mdi` and `upp_pcm` meet timing as they are in all but one fit
+  of each tree (+0.2 to +1.1 ns in the three server fits looked at first;
+  on GitHub one of 631b6a0's twenty fits and one of the final tree's forty
+  has endpoints failing there, by 0.5 and 0.8 ns), so there is next to
+  nothing to gain. From the
+  decode the claim looks true (the bus raises an error only for a write to
+  the ASIC ROM's target; MDI's addresses, 0x0C100000 to 0x0C1003FC, are
+  the peripheral page; a grant changes only at a transaction's end, when
+  the error register is low in the next clock), but it is not proved, and
+  the connection is as it was.
+- Groups of eight for the valid flags: above.
+- The first forms of the two staged writes: replaced by the cheaper ones.
+- `NGage.sdc`, the clocks, the pipeline's stages and every wait state:
+  untouched, as the task required.
+
+**What is left in the fits** (the final tree's forty: 149,907 failing
+endpoints, -67,977 ns, 3,748 and -1,699 a fit; 631b6a0's twenty: 136,017
+and -72,599, 6,801 and -3,630 a fit). By end register:
+
+    endpoints   slack summed   worst    group
+    16,074      -5,933         -1.731   flash store, cache RAM read address
+    10,447      -3,973         -1.776   DMA's four register sets
+     4,857      -3,858         -2.032   memory bus, read-ahead line (128 bits)
+     5,074      -2,844         -1.992   execute's A record
+     3,407      -2,130         -2.493   fetch queue's head register
+     3,522      -2,113         -2.406   decode's D2 record
+     5,323      -1,893         -1.490   flash chip 0, select
+     3,800      -1,754         -1.728   memory bus, SDRAM write data
+     2,767      -1,683         -2.177   dirty RAM: the scan's read address and its group flag
+
+and by start register: the peripheral bus's address (`p_addr`, 21,968
+endpoints, -8,315 ns, into the DMA's registers above all), the CPU's bus
+address (`o_wb_adr`, 8,287, -5,050, into the read-ahead line), the audio
+owner flag (`own_au`, 4,676, -3,277), the NEM-4 profile flag (`nem4`,
+6,066, -2,655: a register that changes only when a firmware is loaded;
+1,703 of them are the copies of the CPU's reset register, three logic
+levels with eight nanoseconds of wire), execute's A record (4,726), the
+flash lookup's registers, W, and MDI's stream registers and pointers.
+The mean path is seven levels with twice as much wire as cells. Counted
+a fit, the groups the changes did not aim at are where they were (the
+read-ahead line 121 against 119, A 127 against 131, D2 88 against 101);
+the flash store's RAM address is at half (402 against 845), for no
+reason these changes give.
+
+**For the next pass**, in the order the fits name them:
+1. The CPU's bus address into the memory bus's first clock: the
+   read-ahead line's compare and enables, the SDRAM write data, the
+   front-end addresses. Whether the compare of an address against the
+   line read ahead can be formed a clock before it is used (the address is
+   a register that holds for the whole request) is the first thing to
+   look at; it must not cost the request's first clock.
+2. The peripheral bus's payload into the peripherals' registers (DMA's
+   above all, then MDI's and the audio owner). They are written no earlier
+   than an access's second clock (`upp_bus.sv`'s header), and
+   `NGage.sdc`'s two-clock set names some such registers and not these.
+   That is a constraint change with a proof, which this pass was not to
+   make.
+3. The NEM-4 profile flag: copies for its consumer groups, as the MMU
+   enable got.
+4. The predictor's top-of-stack register and the fetch queue's head
+   register, which still wait for the late decisions their stores no
+   longer wait for, and the dirty RAM's scan (a clean reads a block,
+   decides on what it read and reads the next in one clock).
+5. Behind all of them, the core's own stages (execute's A record,
+   decode's D2), which the log of 2026-11-16 found to need a deeper
+   pipeline.
+
+One path outside those groups has a line of its own. The date converter
+(`rtl/mister/pmm_date.sv`) forms the day number from the RTC's date
+through 18 to 22 logic levels (8.4 ns of cells, 2.3 of wire) into `mul_a`
+in the one clock of its `start`. It fails in every fit of either tree
+(17 endpoints a corner, by up to 2.3 ns), and in 11 of the final tree's
+80 slow-corner reports it is the worst path of all, the -40C corner of
+the best seed among them (-1.384; the next path there is -1.315). If the
+date is settled a clock before `start`, which has to be shown first, a
+register on the day number is exact.
+
+And for the method: compare trees on twenty seeds built the same day,
+with a copy that differs by an unread register as the control; read a
+change's own path group before the worst slack; do not judge by the
+Mac's fits what a GitHub build will do, or the other way round.
+
+**To reproduce.** `timing/final` has the eight changes, the tools and
+this entry; `timing/final-steps` the branch as it grew; each change
+alone on 631b6a0 is a branch of its own (`timing/dvalid`, `timing/dvalid8`,
+`timing/ivalid16`, `timing/dirty-select`, `timing/ras-staged`,
+`timing/fetch-queue-staged`, `timing/mmu-en-copy`, `timing/mdi-running`,
+`timing/btb-payload`), the controls are `null/1`, `null/3`, `null/5`,
+`null/6` and `null/final5`. All local. The server's fits:
+`tools/fit_remote.sh start NAME REF 5 9 13 20`, then `tools/fit_remote.sh
+wait NAME 5 9 13 20` (Quartus 17.0.2 Build 602 Lite in
+theypsilon/quartus-lite-c5:17.0.2.docker0, `NGage.qsf` with only the seed
+changed, `NGage.sdc` untouched); `tools/fit_compare.py [--fam] base
+NAME...` and `tools/fit_endpoints.py NAME` read
+`build/sweeps/t-NAME-sSEED/`. GitHub's: the workflow's own build (`CI
+Build`, input `seed`) dispatched on a branch that is origin/master with
+the revision's design files (`NGage.sv`, `NGage.qsf`, `NGage.sdc`,
+`files.qip`, `rtl/`, `sys/`) and the timing-detail step; those branches
+are deleted again. Every figure here is from builds dated 261202:
+another day's build of the same sources fits differently (log,
+2026-11-20). The checks: `make -C sim/cpu units`, `make -C sim
+mdi-miter`, `make test`, `make -C sim flashcopy dfill`, and the CPU suite
+with `make -C sim/cpu bins` and `run` for `RTL=gen` and `RTL=sv`, each
+also with `BENCH=--big-caches`, compared with `diff -rq` against the same
+runs of 631b6a0.
+
+## 2026-12-02: the release NGage_20261202.rbf: the timing pass's best seed, after a run on the board
+
+**Release**, at the user's word ("test out the timing/final build on the
+mister and if looks good make it the release on main").
+`releases/NGage_20261202.rbf` is seed 80 of the forty GitHub builds of
+the timing pass's sources (the entry before this one; run 46947999943,
+built 2026-12-02): -1.377 ns at slow 100C and -1.384 ns at slow -40C,
+hold 0.066 ns at the least, 2,355 failing endpoints and -784 ns of
+negative slack at slow 100C, 36,502 ALMs, 481 of 553 M10Ks; md5
+d2d22fc6..., sha256 8b40d0f5.... It is the sweep's own file, not a
+rebuild. It replaces NGage_20261128.rbf (-1.706 / -1.533 ns);
+`NGage.qsf` names seed 80. master is `timing/final` fast-forwarded, with
+this commit on top.
+
+**On the board first**, from the MiSTer's RAM as the release before was
+tried: the core in `/tmp`, the stock boot files, a blank C: and the card
+in a games folder on a tmpfs, an empty tmpfs over the settings folder,
+nothing written to the SD card (kit, log and captures in
+`build/timing-20261202`). First start: the Time dialog 108 s after the
+load, then the idle screen. SPMark04, all nine tests once at each cache
+setting, beside the release of 2026-11-28 run the same way on its day:
+
+    test                      Real    release    32 KB    release
+    3D Game (fps)             8.99    8.98       9.68     9.68
+    3D FillRate (Mtexels/s)   1.73    1.73       1.80     1.80
+    3D PolyCount (Ktri/s)     29.67   29.67      37.50    37.54
+    2D Image (fps)            38.05   38.05      38.18    38.18
+    Image Scaling (bitmaps/s) 1.90    1.90       1.96     1.96
+    JPEG Encoding (Kpixels/s) 169.49  169.71     172.16   172.09
+    Contacts (/s)             3.48    3.47       3.23     3.24
+    Calendar (events/s)       7.25    7.25       6.99     6.99
+    Disk Access (files/s)     22.15   22.15      21.77    21.84
+
+The same figures to the last digit or one off it, as a core with the
+same clocks should read. Then Tony Hawk from its card: the title, the
+menus, Free Skate in the Warehouse, six pictures of play, all clean.
+Sound was not listened to. Afterwards the menu core, both tmpfs mounts
+off and the files in `/tmp` gone.
+
+**Checks** on the release tree: `make lint`, `make cpu-gen-check`,
+`make pmm-check`, `make scramble-check`. `make test`, the units at each
+commit and the CPU suite ran on these sources earlier the same day (the
+entry before).
+
+## 2026-12-03 — Merge the December timing pass into recover-alm
+
+The merge combines `f13b332` with master `8cfb23d`. The cache tag RAM
+uses master's sixteen-set valid groups and dirty-write selection. These
+replace recover-alm's four-set live-flag banking and dirty-lane mux. The
+I-cache keeps the accepted-hit LRU updates needed for resident hits
+while a fill is in progress. The maintenance writeback keeps its
+registered current/successor word selection. The folded BTB index,
+forwarding, execute, and SDRAM changes remain integrated.
+
+The merge takes master's staged fetch queue and return stack, split
+MMU enable, early BTB training payload and registered MDI running flag.
+The cache, BTB payload and return-stack comparisons use the recover-alm
+parent so each check holds the other CPU optimizations fixed. CI uploads
+both the ranked 1,000 setup paths and master's per-family timing detail.
+
+QDProbe's phone-versus-core results above use the earlier November
+release. The December master release's −1.384 ns worst setup at seed 80
+is a separate result. The merged tree has yet to be fitted.

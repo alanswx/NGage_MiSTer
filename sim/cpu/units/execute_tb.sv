@@ -374,7 +374,8 @@ module execute_tb;
             i_condition=4'(sample%16);i_instruction[31:28]=i_condition;
             #1;expected=arithmetic(i_value[0],ref_shift,4'(op),f[1:0],ref_carry);start=cycles;
             send();receive();
-            check(cycles-start==2+int'(i_reg_shift),"DP and register-shift occupancy");
+            // These operands are ready when S first sees the instruction.
+            check(cycles-start==2,"DP and ready register-shift occupancy");
             check(o_condition_pass==cond(i_condition,f),"all ARM conditions");
             if(cond(i_condition,f))begin
                 check(o_result[0]==expected[31:0],"ALU result");
@@ -393,7 +394,8 @@ module execute_tb;
                 product=64'(sx*sy);
                 if(acc!=0)product+=long_n!=0?{i_value[0],i_value[3]}:{32'd0,i_value[3]};
                 start=cycles;send();receive();
-                check(cycles-start==3+acc,"multiply private slot occupancy");
+                // Plain signed long multiplies launch at admission.
+                check(cycles-start==(long_n!=0&&signed_n!=0&&acc==0?2:3),"multiply private slot occupancy");
                 check(o_result[0]==product[31:0],"multiply low word");
                 if(long_n!=0)check(o_result[1]==product[63:32],"multiply high word");
                 check(o_write==(long_n!=0?3:1),"multiply destination pair");

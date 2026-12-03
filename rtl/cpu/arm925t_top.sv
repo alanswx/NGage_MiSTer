@@ -173,6 +173,7 @@ logic [2:0]      wb_cti;
 logic            wb_ack;
 logic            wb_err;
 logic            cpu_mmu_en;
+logic            cpu_mmu_en_d;   // ARM925T: its copy for the data side (arm925t_cp15)
 logic [ARM925T_CPSR_MODE:0] cpu_cpsr;
 logic            cpu_mem_translate;
 logic [ARM925T_CPSR_MODE:0] cpu_mem_cpsr;   // ARM925T: see arm925t_core o_mem_cpsr
@@ -373,6 +374,7 @@ arm925t_core #(
 .o_dac                  (cpu_dac_reg),
 .o_baddr                (cpu_baddr),
 .o_mmu_en               (cpu_mmu_en),
+.o_mmu_en_d             (cpu_mmu_en_d),
 .o_sr                   (cpu_sr),
 .o_dcache_inv           (cpu_dc_inv),
 .o_icache_inv           (cpu_ic_inv),
@@ -542,7 +544,7 @@ u_data_cache (
 .o_cache_inv_done       (dc_inv_done),
 .o_cache_clean_done     (dc_clean_done),
 
-.i_mmu_en               (cpu_mmu_en),
+.i_mmu_en               (cpu_mmu_en_d),
 .i_writebuffer_en       (cpu_writebuffer_en),
 .i_swp                  (cpu_dc_swp),
 .i_cache_en             (cpu_dc_en),

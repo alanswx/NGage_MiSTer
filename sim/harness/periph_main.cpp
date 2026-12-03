@@ -12,7 +12,9 @@
 //    read 0; the DPLL read quirks; accesses of a size the model's region
 //    refuses read 0 and change nothing; the register file is cleared at reset;
 //  * the model's first-access log (model/.out/regs.log) replayed: every read
-//    gives the value the model logged;
+//    of a register the log has not written before gives the value the model
+//    logged (the log has the first write and the first read of a register,
+//    not what the firmware wrote between the two);
 //  * timers and interrupt controller together: an underflow raises irq
 //    3 * C + 1 clocks after the write that started the timer; the number
 //    register; FIQ routing; acknowledge;
@@ -59,6 +61,7 @@
 #include "sdram_model.h"
 #include "sdram_address.h"
 
+#include <set>
 #include <cstring>
 #include <fstream>
 #include <functional>
@@ -571,10 +574,105 @@ void test_mdi(Bench &b) {
 	send({0x127C, 0x00E8, 0x0004, 0x014C, 0x6A2A});
 	receive(0x6A2b, 0);
 
+	// What a game sends (Tony Hawk on RH-29 4.10, read from the reference
+	// model's MDI log on 2026-11-28): halves of 5600 samples, a first
+	// buffer of 8192 samples of silence, longer than a half, and after it
+	// 768 samples at a time. The first buffer has to be taken as well: its
+	// reply is what lets the stream start.
+	send({0x127C, 0x00E8, 0x0012, 0x014C, 0x0020, 0x8202, 0x15E0, 0x0A06, 0x1000, 0x0A06, 0x3BC0, 0x0046});
+	receive(0x0021, 0);
+	send({0x127C, 0x00E8, 0x0008, 0x014C, 0x0023, 0x0002, 0x2000});
+	receive(0x0024, 0);
+	receive(0x0026, 1);
+	send({0x127C, 0x00E8, 0x0008, 0x014C, 0x0027, 0x0002, 0x0300});
+	receive(0x0028, 0);
+	send({0x127C, 0x00E8, 0x0004, 0x014C, 0x002A});
+	{
+		// the stop's reply carries the place in the half being played: any value
+		uint64_t deadline = b.cyc + 80000;
+		while ((b.rd16(d2m_ptr) + 250 - output_tail) % 250 < 7 && b.cyc < deadline) b.run(128);
+		CHECK_EQ((b.rd16(d2m_ptr) + 250 - output_tail) % 250, 7, "the stop of a game's stream is answered");
+		CHECK_EQ(b.rd16(d2m + 2 * ((output_tail + 4) % 250)), 0x002b, "with the stop reply");
+		output_tail = (output_tail + 7) % 250;
+		b.wr16(d2m_ptr + 2, output_tail);
+		b.wr16(ctsi, 0x0600);
+	}
+
 	b.wr16(control, 0);
 	b.wr16(ctsi, 0x0600);
 	b.wr16(0x0C150010, 0x0600);
 	b.wr(INTC + 0x0C, 1u << 25);
+}
+
+// The link runs while the control word's low half is 0x0500; upp_mdi keeps
+// that as a register written with the word (periph_tb.sv holds the register
+// against the compare in every clock). Here the writes that make and break
+// the value a byte at a time, two writes one after the other, and a reset
+// while a stream plays. A request in the ring is taken only while the link
+// runs: the consumer pointer tells.
+void test_mdi_running(Bench &b) {
+	printf("MDI link control a byte at a time\n");
+	constexpr uint32_t m2d = 0x0C100000, m2d_ptr = 0x0C1003E8, d2m_ptr = 0x0C1003EC, control = 0x0C14B004;
+	unsigned head = 0;
+	auto put = [&](std::initializer_list<uint16_t> words) {
+		for (uint16_t word : words) {
+			b.wr16(m2d + 2 * head, word);
+			head = (head + 1) % 250;
+		}
+		b.wr16(m2d_ptr, head);
+	};
+	auto taken = [&]() { b.run(2048); return b.rd16(m2d_ptr + 2) == head; };
+	auto request = [&]() { put({0x127C, 0x00F1, 0x0006, 0x2600, 0x20A0, 0x0200}); return taken(); };
+	b.wr(m2d_ptr, 0);
+	b.wr(d2m_ptr, 0);
+	CHECK_EQ(b.rd(control), 0, "the control word is clear");
+	CHECK(!request(), "a request waits while the link is down");
+	b.wr8(control + 1, 0x05);
+	CHECK_EQ(b.rd16(control), 0x0500, "the high byte completes the running value");
+	CHECK(taken(), "the high byte alone brings the link up");
+	b.wr16(control + 2, 0xFFFF);
+	CHECK(request(), "the word's high half does not count");
+	b.wr8(control, 0x01);
+	CHECK(!request(), "the low byte takes the link down");
+	b.wr8(control, 0x00);
+	CHECK(taken(), "the low byte alone brings the link back");
+	b.wr8(control + 1, 0x04);
+	CHECK(!request(), "the high byte takes the link down");
+	b.wr8(control + 1, 0x05);
+	CHECK(taken(), "and brings it back");
+	b.wr16(control, 0x0000);
+	b.wr16(control, 0x0500);
+	CHECK(request(), "down and up in two writes one after the other: up");
+	b.wr16(control, 0x0500);
+	b.wr16(control, 0x0005);
+	CHECK(!request(), "up and down in two writes one after the other: down");
+	b.wr8(control, 0x00);
+	b.wr8(control + 1, 0x05);
+	CHECK(taken(), "the two bytes one after the other: up");
+
+	// a stream as test_mdi starts it (its samples are still in SDRAM), then a
+	// reset while it plays
+	put({0x127C, 0x00E8, 0x0012, 0x014C, 0x0020, 0x8202, 32, 0x0A06, 0x1000, 0x0A06, 0x3BC0, 0x0046});
+	CHECK(taken(), "the stream's open is taken");
+	put({0x127C, 0x00E8, 0x0008, 0x014C, 0x0023, 0x0002, 32});
+	CHECK(taken(), "its first buffer is taken");
+	put({0x127C, 0x00E8, 0x0008, 0x014C, 0x0027, 0x0001, 16});
+	CHECK(taken(), "its second buffer is taken");
+	b.run(65000);
+	CHECK_EQ((int16_t)b.t->audio_l, 0x2000, "the stream plays");
+	b.t->reset = 1;
+	b.run(1);
+	CHECK_EQ(b.t->audio_l, 0, "a reset silences the stream at its first edge");
+	b.reset_core();
+	CHECK_EQ(b.rd(control), 0, "the reset clears the control word");
+	CHECK_EQ(b.rd(m2d_ptr), 0, "and the ring pointers");
+	b.wr(m2d_ptr, 0);
+	b.wr(d2m_ptr, 0);
+	head = 0;
+	CHECK(!request(), "the link is down after the reset");
+	b.run(65000);
+	CHECK_EQ(b.t->audio_l, 0, "nothing plays after the reset");
+	b.reset_core();
 }
 
 // model/.out/regs.log: "W|R <block> <address> size=<n> val=<v> pc=<pc>"
@@ -583,20 +681,22 @@ void test_regs_log(Bench &b, const std::string &dir) {
 	if (!f) { printf("regs.log replay: %s/regs.log not found, skipped\n", dir.c_str()); return; }
 	b.reset_core();                 // the log starts at power-on
 	std::string line;
-	int writes = 0, reads = 0;
+	std::set<unsigned> written;
+	int writes = 0, reads = 0, skipped = 0;
 	while (std::getline(f, line)) {
 		char rw, blk[32];
 		unsigned a, size, v;
 		if (sscanf(line.c_str(), "%c %31s %x size=%u val=%x", &rw, blk, &a, &size, &v) != 5) continue;
 		if (strcmp(blk, "upp")) continue;             // the EMIF block is upp_bus's
-		if (rw == 'W') { b.wrn(a, v, (int)size); writes++; }
+		if (rw == 'W') { b.wrn(a, v, (int)size); written.insert(a & ~3u); writes++; }
 		else if (rw == 'R') {
+			if (written.count(a & ~3u)) { skipped++; continue; }   // the firmware may have written it again since
 			uint32_t got = b.rdn(a, (int)size);
 			reads++;
 			if (got != v) sim::fail("regs.log: read %08x (%u bytes) gave 0x%x, the model logged 0x%x", a, size, got, v);
 		}
 	}
-	printf("regs.log replay: %d writes, %d reads checked\n", writes, reads);
+	printf("regs.log replay: %d writes, %d reads checked, %d reads after a write left out\n", writes, reads, skipped);
 }
 
 // -------------------------------------------------------------------------
@@ -2035,6 +2135,7 @@ int main(int argc, char **argv) {
 	test_storage(b);
 	test_ctsi_calibration(b);
 	test_mdi(b);
+	test_mdi_running(b);
 	test_regs_log(b, model_out);
 	test_timers(b);
 	test_keypad(b);

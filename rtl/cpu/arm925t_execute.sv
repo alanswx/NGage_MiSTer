@@ -37,6 +37,11 @@
 // LATE_HOLD_STATIC: A's held late matches take i_next_write_hold (the next
 // producers' writes with A's own record not entering M), the only case in
 // which they are used, so A's finish is not among their inputs.
+// BTB_FREE: the predictor's training fields (o_btb_pc, _thumb, _taken, _hit,
+// _target, _state, _kind) load on every clock with a record in A, from that
+// record, and only o_btb_update waits for A's finish. The clock a record
+// finishes they load what they always did, and the predictor reads them
+// under o_btb_update alone, so the late finish is out of their enables.
 module arm925t_execute  (
     input logic i_clk,i_reset,i_flush,i_admit,i_load_wait,
     input logic i_load_wait_hit,i_load_wait_nohit,
@@ -569,6 +574,14 @@ module arm925t_execute  (
                 a.take[0]<=held_base_grant;
                 for(int src=1;src<4;src++)a.take[src]<=take_of(late_hold[src],1'b0);
             end
+            // BTB_FREE: what a finishing branch trains the predictor with.
+            if(a_valid)begin
+                o_btb_pc<=a.pc;o_btb_thumb<=a.thumb;
+                o_btb_taken<=condition_pass;o_btb_hit<=a.pred_hit;o_btb_state<=a.pred_state;
+                o_btb_target<=a.kind==BX?{right_a[31:2],right_a[1]&right_a[0],right_a[0]}:{a.target[31:1],a.thumb};
+                o_btb_kind<=a.kind==SUFFIX||(a.kind==BR&&a.ins[24])?2'd1:
+                    a.kind==BX&&a.ins[3:0]==14?2'd2:2'd0;
+            end
             if(product_phase)begin
                 multiply_product_ready<=1;
             end
@@ -576,12 +589,7 @@ module arm925t_execute  (
                 a_valid<=0;flags<=next_flags;
                 o_serial_continue<=a.kind==MSR&&!a.ins[22]&&a.ins[16]&&msr_same_mode&&!a.fault;
                 if(a.kind==BLOCK&&a.first)block_base<=left_a;
-                o_btb_pc<=a.pc;o_btb_thumb<=a.thumb;
                 o_btb_update<=(a.kind==BR||a.kind==BX||(a.kind==SUFFIX&&a.direct))&&!a.fault;
-                o_btb_taken<=condition_pass;o_btb_hit<=a.pred_hit;o_btb_state<=a.pred_state;
-                o_btb_target<=a.kind==BX?{right_a[31:2],right_a[1]&right_a[0],right_a[0]}:{a.target[31:1],a.thumb};
-                o_btb_kind<=a.kind==SUFFIX||(a.kind==BR&&a.ins[24])?2'd1:
-                    a.kind==BX&&a.ins[3:0]==14?2'd2:2'd0;
                 o_redirect<=wrong_prediction;
                 o_redirect_target<={actual_target[31:1],1'b0};o_redirect_thumb<=actual_thumb;
                 o_redirect_link<={a.next_pc[31:1],a.thumb};

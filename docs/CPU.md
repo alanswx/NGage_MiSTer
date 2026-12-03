@@ -52,7 +52,10 @@ ARM925T, how it is tested, and the FPGA numbers.
   2026-11-18, each at the value the core was built with, and the forms
   they chose between are gone (git history has them). Seven one-bit
   parameters remain, each because two instances of a module differ in it
-  (the instruction side and the data side, or two RAMs). Names such as
+  (the instruction side and the data side, or two RAMs). The cache
+  unit's sizes are parameters as before (the line, the ways, the two
+  sizes), and since 2026-12-02 VALID_GROUP, the sets a valid flag stands
+  for, is one of them: both caches set it to sixteen. Names such as
   `FREE_SELECT` or `REG_DONE` in comments and in docs/PROGRESS-LOG.md
   label parts of the design; the head of the file that holds a part says
   what it is.
@@ -186,6 +189,22 @@ The cycle shapes are pinned by tests with exact counts (`arm9_cycles`,
 `arm9_tail`; the counts are the `*-cycles.txt` files in `sim/cpu/units`),
 and the stages have unit benches there (`make -C sim/cpu units`).
 
+Three sets of registers in the front of the pipeline used to load under a
+decision that comes late in its clock; since 2026-12-02 they load without
+it, and no clock of the CPU changed (Verification has the checks):
+
+- The fetch queue (`arm925t_fetch`, QUEUE_STAGED). A push is decided by the
+  cache's answer for the fetch in F2. The pushed packet is registered whole
+  in every clock with a flag and its tail, and the entry takes it in the
+  next clock; every read takes the staged packet in place of its entry.
+- The predictor's return stack (`arm925t_predict`, STACK_STAGED). A write
+  is decided by a repair's action or by the fetch accepted and predicted
+  taken. Both possible writes are registered, the stack takes one in the
+  next clock, and a read takes the staged write in place of its entry.
+- The predictor's training fields (`arm925t_execute`, BTB_FREE). They
+  load on every clock with a record in A; only `o_btb_update` waits for
+  A's finish, and the predictor reads the fields under it alone.
+
 How the pipeline came to this shape, with the measurements behind each
 boundary, is in docs/consults/2026-10-pipeline-design-record.md. That
 record was written during the work under the name ARM9V2 and compares
@@ -203,7 +222,12 @@ Derived from ZAP's (rtl/cpu/NOTICE):
   D: 256 sets, VA[11:4]); one LRU bit per set names the way to fill next,
   updated on hits and fills, an invalid way filled first; a dirty victim
   is written back before the fill. The D-cache keeps each line's physical
-  address, so cleaning needs no table walk.
+  address, so cleaning needs no table walk. A way's valid bits are a live
+  flag for every sixteen sets (flip-flops, cleared in one clock by an
+  invalidate) and a block RAM with a lane a set, which the first install
+  into a dead group rewrites whole; its dirty bits are the same by
+  sixteen (`arm925t_cache_tag_ram`, VALID_GROUP; four sets a flag until
+  2026-12-02).
 - MMU: ARMv4 sections, coarse and fine tables with large, small and tiny
   pages, domains, access permissions with S and R, FCSE PID. Separate I and
   D TLBs, each four buffers, one per page size: 64 sections, 32 large and
@@ -364,14 +388,15 @@ Functional:
   queue drains in order ahead of any later fill, table walk or
   maintenance write, c7,c10,4 waits for it, and a bus error on a posted
   write is dropped. Still unlike the part: four entries instead of 17
-  words; an uncached SWP stays synchronous; a store miss whose victim is
+  words (the phone measures 16 to 17); an uncached SWP stays synchronous; a store miss whose victim is
   a dirty copy of the same physical line cleans and fills as before; with
   W clear a store miss allocates, as every store miss did until this
   change ([the write-allocation analysis](consults/2026-10-23-codex-walloc-report.md)).
   Tests: walloc_posted_rtl.S, buffer_modes.S; the allocation tests
   (walloc, dstore, dcsize, dhold, dhum) run with W clear.
 - The TLBs are a buffer per page size instead of the ARM925T's 64-entry
-  fully associative TLBs: sections, large and tiny pages direct-mapped,
+  fully associative TLBs (measured on the phone: 64 entries on each
+  side): sections, large and tiny pages direct-mapped,
   small pages set-associative (since 2026-11-15). With one way, two small
   pages 1 MB apart evicted each other at every access, a two-level walk
   each time, and EKA1's chunks start on megabyte boundaries, so pages at
@@ -417,6 +442,58 @@ ARM9TDMI's; see The pipeline above for where the exact counts are kept):
   not the ARM9TDMI's one or two interlock cycles.
 - A line is fetched in full on a miss; a store that is not posted (W
   clear, or C=0 B=0) waits until the bus acknowledges it.
+
+Measured on a real N-Gage QD (2026-11-30). `tools/phoneprobe` builds
+QDProbe, a program for the phone's menu that times loops against the
+64 Hz tick; the same file ran on the core (NGage_20261128.rbf, CPU caches
+Real). The results are in `tools/phoneprobe/results`, and
+`report.py PHONE CORE` prints them side by side. In clocks, the loop's
+own instructions taken off; the full table and the method are in
+docs/PROGRESS-LOG.md (2026-11-30):
+
+| | phone | core |
+|---|---|---|
+| Taken branch | 3 | 1 predicted, 7 mispredicted |
+| bl and return | 6 | 2 |
+| ldr pc | 5 | 3 |
+| add pc, pc, register | 3 | 10 (rarely predicted) |
+| MUL | 2 + m, m = 1 to 4 by the multiplier's significant bytes | 2 |
+| UMULL, SMULL | 3 + m | 2 |
+| ldr and an add that uses it | 3 | 3.75 |
+| ldr and an add that does not | 2 | 3.5 |
+| ldrb or ldrsh and an add that uses it | 4 | 3.75 |
+| stm of 8 and ldm of 8 | 17 | 16 |
+| I line fill | 16.3 | 8 to 9 after the line before it, 21 to 22 otherwise |
+| D line fill from SDRAM, same row | 20.4 to 20.9 | 13.6 to 17.5 |
+| D line fill from SDRAM after a row change | 28.5 | 22.9 |
+| D line fill from flash | 46 | 10.8 |
+| Store to SDRAM, sustained | 6.1 a word | 3.1 a word |
+| Write buffer | 16 to 17 words | 4 to 6 words |
+| Dirty line's write-back | 32 | 8.5 to 13.6 |
+| TLB entries, data and code | 64 and 64 | no miss up to 384 and 120 pages |
+| TLB miss | about 30 (the data side 45 in one of two runs) | not measured |
+| User::TickCount in a loop | 57.7 | 74.0 |
+| Mem::Copy of 64 bytes | 116.5 | 195.0 |
+
+What the phone showed beyond the table:
+
+- The cache geometry is the ARM925T's in every figure (8 KB and 16 KB,
+  2 ways, 16-byte lines), and the clock is 104 MHz.
+- A store allocates no line, and a load after it still misses, as here
+  with W set.
+- The phone completes the fill of a line it fetched behind a taken
+  branch. This CPU does not.
+- Three lines in one D set miss every time on the phone, as with this
+  CPU's LRU. Three lines in one I set miss two times in three on the
+  phone (random replacement gives that) and every time here.
+- The TLBs behave as 64 entries with random replacement: no miss up to
+  64 pages, a gradual rise after.
+
+Open in the core's own figures (not traced yet): 17 and 24 loads 1 KB
+apart cost 31.7 and 56.9 clocks a load where 16 and 32 cost 25.1; a load
+followed by an add that does not use it costs 1.5 clocks more than the
+two instructions; the jump by a register is predicted in one layout
+only.
 - CP15 operations wait for older instructions to retire.
 - Memory is the MiSTer's: SDRAM and flash-in-DDR3 timing, not the
   phone's (docs/UPP_WD2.md).
@@ -429,10 +506,40 @@ whole: docs/PROGRESS-LOG.md, 2026-11-16.
 `make -C sim/cpu bins run` assembles the tests and runs them on the RTL
 here; `make -C sim/cpu all` runs them on the Verilator machine instead
 (`remote`), runs QEMU (`qemu`) and compares (`diff`). `make -C sim/cpu
-units` runs the unit benches of the pipeline's parts and three proofs (the
+units` runs the unit benches of the pipeline's parts and the proofs: the
 D-cache's lock summary, the cache metadata against its last reviewed
-form, and the 32 KB cache told to be the phone's against the phone's).
+form, the 32 KB cache told to be the phone's against the phone's, and
+the checks of the timing changes of 2026-12-02 below.
 Results land in `sim/cpu/build/`.
+
+The timing changes of 2026-12-02 (docs/PROGRESS-LOG.md) each have a
+check in `sim/cpu/units` that holds the changed part against the part
+before the change, read from git at 631b6a0, in every clock:
+
+- `valid_group_miter.py`: the cache unit with its valid flags by groups
+  of sixteen, eight and four sets, its dirty writes in their new order
+  and the RAMs' write enables, against the unit before: every output and
+  the registered metadata, the D-cache's and the I-cache's configurations,
+  each as the phone's cache and at 32 KB, 600,000 clocks of random
+  requests a pair with resets in the run.
+- `fetch_queue_miter.py` and `return_stack_miter.py`: the fetch stage and
+  the predictor beside the ones before on the same arbitrary inputs, three
+  million clocks each; every output, and for the fetch stage every entry
+  of the queue, its pointers and its head.
+- `btb_payload.py`: the execute stage's sources differ from the ones
+  before in nothing but where the seven training fields are assigned; a
+  yosys proof that, from any state, after one clock `o_btb_update` high
+  means the fields equal registers loaded under A's finish as before; and
+  two predictors on the same inputs, one with its training fields
+  scrambled in every clock without an update, equal in every output.
+- `mmu_en_copy.py`: a yosys proof that CP15's two MMU enable registers
+  are equal after any clock from any state.
+
+Each counts the cases its change could break and fails without them, and
+each was tried against faults put into the changed part (the log lists
+them). `sim/harness/mdi_miter.py` (`make -C sim mdi-miter`) does the same
+for `upp_mdi`'s running flag, and the peripheral bench asserts the flag
+against the control word in every clock.
 
 Every test and bench runs the CPU in the core's configuration: the
 modules' own defaults, with nothing overridden, and the caches at the
@@ -587,46 +694,25 @@ PSRs carry the ARMv6 A bit; the second half of a Thumb BLX pair executes.
 
 ### The real boot code
 
-The N-Gage boot code from the CS0 image runs on the RTL and on the
-reference model from the same flash images, and their device accesses are
-compared. Three targets:
+Until the release of 2026-11-28 the firmware's boot also ran on the CPU
+alone, against a copy of the reference model's devices in the bench
+(`sim/cpu/tb/ngage.h`, `--machine ngage`), device access for device access
+against the model. That bench booted the firmware with the stand-in for
+the cellular software and was last run in October 2026: its copy of the
+devices has neither the flash scrambler nor what the unmodified firmware
+needs, and its make targets are gone with the stand-in. `tb/ngage.h` and
+the option are still in the bench's sources (docs/TODO.md). The firmware
+now boots on the whole core, below, and the model that it is compared
+with runs the same unmodified images.
 
-- `make -C sim/cpu boot-prep` builds the images from git HEAD's model and
-  `firmware-patches` files: the NOS stand-in assembled,
-  `firmware-patches/rom-patches.txt` applied as the model applies it, and the integrity digests computed through the
-  bootstrap's ROM map (`sim/cpu/boot/prep.py`).
 - `make -C sim/cpu boot-model` builds the model from git HEAD on the
   Verilator server (`sim/cpu/model/build_linux.sh`: the steps of
-  `model/build.sh` for Linux) and runs it on those images
-  (`sim/cpu/model/run_model.sh`: `-icount shift=4,sleep=off`, RTC at
-  2004-06-01 12:00:00) with a QEMU plugin (`sim/cpu/model/trace_plugin.c`)
-  that logs every device access and interrupt, and instructions in a
-  window if asked (`MODEL_TRACE=start=N,count=M`).
-- `make -C sim/cpu boot` runs the RTL on the same images and compares the
-  register logs and CBUS logs (`sim/cpu/boot/cmp_regs.py`) and the whole
-  sequence of device accesses (`sim/cpu/boot/cmp_dev.py`).
-
-`sim/cpu/tb/ngage.h` gives the bench the model's memory map and the
-devices the boot uses, ported from `model/hw`: both NOR flash chips (AMD
-command set), SDRAM, on-chip RAM, the emif and upp register blocks as
-storage with `model/upp-quirks.txt`, the interrupt controller and timers,
-the CBUS master with the UEMK registers of `model/cbus-regs.txt` and the
-UEMK RTC, the HLE RTC date register, the keypad ports and CTSI register
-(no key pressed), the MMC host with an empty slot, the LCD interface's
-panel ID and status reads, and the STI window, whose kernel debug text goes
-to `kern.log`. Guest time follows executed instructions, counted as QEMU's
-icount counts them (16 ns each; an SWI or undefined instruction counts, a
-Thumb BL pair counts once), and skips ahead while the CPU waits for an
-interrupt, as the model's `-icount shift=4,sleep=off` does, so timer and
-RTC values agree with the model's to within a few instructions. `--devlog`
-writes every device access in the plugin's format; `--watch ADDR` prints
-the registers whenever an instruction retires at ADDR; `--trace` with
-`--trace-after N` and `--trace-count M` writes an instruction window
-(`--dcdbg` and `--pddbg` add the D-cache state machine and the branch
-prediction every cycle), which
-`sim/cpu/boot/cmp_window.py` compares with the model's (`--pc-only`: the
-plugin's PCs and registers are not reliable for code reached through a
-virtual alias, see the plugin's header).
+  `model/build.sh` for Linux) and runs it on the flash images with the
+  release's C: and PMM (`sim/cpu/model/run_model.sh`: `-icount
+  shift=4,sleep=off`, RTC at 2004-06-01 12:00:00) with a QEMU plugin
+  (`sim/cpu/model/trace_plugin.c`) that logs every device access,
+  interrupt and exception, and instructions in a window if asked
+  (`MODEL_TRACE=start=N,count=M`).
 
 ### The whole core
 
@@ -674,12 +760,35 @@ every time; the date is the core's version string, and another day's
 build of the same source and seed can fit differently (0.2 ns in the one
 case measured, 2026-11-20).
 
-- The release of 2026-11-28 (seed 160, GitHub's build of bf506ab on that
-  day): worst setup slack -1.600 ns at the slow 100C corner and -1.629 ns
-  at slow -40C against 104 MHz. Hold slack is positive at every corner
-  (0.115 ns at the least). 37,270 ALMs for the whole core (89 %), 469 of
-  553 M10Ks.
-- The release before, of 2026-11-20 (seed 31337, before pull request 10
+- The release, NGage_20261202.rbf (seed 80 of forty, GitHub's build of
+  2026-12-02, with that day's timing pass: eight exact changes, each of
+  which takes a group of registers out of the failing paths or shortens
+  its path; docs/PROGRESS-LOG.md): worst setup slack -1.377 ns at the
+  slow 100C corner and -1.384 ns at slow -40C against 104 MHz, with
+  2,355 and 1,546 failing endpoints. Hold slack is positive at every
+  corner (0.066 ns at the least). 36,502 ALMs (87 %), 41,744 registers,
+  481 of 553 M10Ks.
+- Its sources' forty seeds, worse of the two slow corners: -1.97 ns on
+  average (-1.38 to -2.81), 3,748 failing endpoints and -1,699 ns of
+  negative slack a fit at slow 100C. The sources before the pass
+  (631b6a0), twenty seeds built the same day: -2.51 (-1.95 to -3.11),
+  6,801 and -3,630; on the twenty seeds both have, -1.94 against -2.51.
+  36,514 ALMs (36,565 before), 41,726 registers (42,563), 481 M10Ks
+  (469: the caches' valid RAMs). A copy of either tree with one unread
+  register more, another netlist of the same logic, moves its mean by up
+  to 0.25 ns; every copy of the changed tree stays ahead of every copy
+  of the one before, by 0.3 ns at the least. The same Quartus under Wine
+  on a Mac puts the two trees level (-2.16 against -2.09 over eight
+  seeds), with the changes' own path groups gone there too.
+- The release before, NGage_20261128.rbf since 2026-11-30 (seed 90 of
+  forty, GitHub's build of b81f6bb on 2026-11-28, with the sound stream's
+  first buffer taken): -1.706 ns at the slow 100C corner and -1.533 ns
+  at slow -40C, hold 0.012 ns at the least, 37,482 ALMs.
+- The file it had replaced under the same name (seed 160, GitHub's build
+  of bf506ab on 2026-11-28, without the sound fix): -1.600 ns and
+  -1.629 ns, hold 0.115 ns at the least, 37,270 ALMs (89 %), 469 of 553
+  M10Ks.
+- The release of 2026-11-20 (seed 31337, before pull request 10
   and the cache setting): -1.148 ns and -1.321 ns; sixteen seeds of its
   sources lay between that and -1.988 ns. 33,938 ALMs.
 - With pull request 10 (2026-11-27, sixteen seeds): -1.621 to -2.148 ns at
@@ -692,10 +801,13 @@ case measured, 2026-11-20).
   read through a 256:1 multiplexer from the W address) and its data RAM's
   byte enables.
 - So the timing report does not show 104 MHz; the core runs on the board
-  regardless. The failing paths are in the CPU: the D-cache's answer and
-  the TLB result into the pipeline's hot readers. What was tried, and why
-  only a deeper pipeline is left, is in docs/PROGRESS-LOG.md (the entries
-  of 2026-11-09 and 2026-11-16).
+  regardless. The failing paths are in the CPU (the D-cache's answer and
+  the TLB result into the pipeline's hot readers) and, counted by
+  endpoints, in the memory side (the CPU's bus address into the memory
+  bus's registers, the peripheral bus into the DMA's). What was tried,
+  and why only a deeper pipeline is left for the core itself, is in
+  docs/PROGRESS-LOG.md (the entries of 2026-11-09, 2026-11-16 and
+  2026-12-02).
 - Changing any name or any logic in the CPU re-rolls the fit: the worst
   slack then has to be found again over several seeds.
 
@@ -708,8 +820,10 @@ The goal is ARM9TDMI cycle counts at 104 MHz, without changing behaviour.
    shift, +2 when it writes the PC; loads 1 plus the load-use interlock;
    LDM/STM by register count; multiplies by operand size; branches 3;
    exception entry), plus the ARM925T's memory side: cache misses with
-   16-byte line fills at the UPP_WD2 memory timing, and the write buffer
-   (depth and drain rules from the ARM925T TRM, to be confirmed).
+   16-byte line fills at the UPP_WD2 memory timing, and the write buffer.
+   The phone's own figures for all of these were measured on 2026-11-30
+   (the table under Differences from a real ARM925T): they are the
+   model's numbers, in place of the manuals'.
 2. Clock-enable throttling: a cycle accountant beside the writeback stage
    adds up the ARM9TDMI cost of each retired instruction, and the core
    runs with a clock enable that holds it (all stages, and the bus
@@ -721,8 +835,9 @@ The goal is ARM9TDMI cycle counts at 104 MHz, without changing behaviour.
    rates (and so the time between bus accesses) match and the index
    operations address real ways. Still unlike the part: a cache turned off loses its contents (a
    store miss no longer allocates when W is set, see above).
-4. Measure against the model and known firmware timing loops (the boot's
-   delay loops, the kernel's tick calibration), then tune.
+4. Measure with QDProbe against the phone's result
+   (`tools/phoneprobe/results`) and against known firmware timing loops
+   (the boot's delay loops, the kernel's tick calibration), then tune.
 
 ## Remaining gaps
 

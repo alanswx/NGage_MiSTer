@@ -166,7 +166,8 @@ module execute_cache_tb;
             i_ready=loop_count>10||(cycles%11<8);tick();
         end
         check(loop_count==70&&sub_count==4,"program and conditional loop complete");
-        check(shift_waits>=1&&multiply_waits>=1&&hazards>=1,"shift/multiply/source interlock exercised");
+        check(shift_waits==0,"ready register shift has no private wait");
+        check(multiply_waits>=1&&hazards>=1,"multiply and source interlocks exercised");
         i_ready=0;repeat(25)tick();check(o_stall,"bounded downstream hold reaches fetch queue");
         i_ready=1;repeat(40)tick();check(loop_count>90,"held predicted loop restarts without lost/duplicate records");
         $display("PASS S/A/cache latency=%0d: %0d checks, %0d clocks, %0d records, shift=%0d mac=%0d hazard=%0d",LATENCY,checks,cycles,retired,shift_waits,multiply_waits,hazards);$finish;

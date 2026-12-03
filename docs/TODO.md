@@ -65,13 +65,41 @@ needs looking at again under the original NOS before it is worked on.
   2D Image (1.9 % over the phone). Its first step is measurement: which
   stage splits the core needs.
 - [ ] **Held back from the release, to come back with a sweep of their
-  own** (2c7623a, ecd84e1): the predictor's return stack taking its write
-  a clock later, upp_haudio's pos and played in the two-clock set, and
-  the flash store's registers (lookup, DDR3 read channel, cached-copy
-  update). The first two are exact and only fitted badly; the flash
-  store's cost a clock on flash misses and word reads, and FillRate, on
-  the edge of a whole second, read 1.67 instead of 1.73 with them: they
-  need the fill rate off that edge first.
+  own** (2c7623a, ecd84e1): the flash store's registers (lookup, DDR3
+  read channel, cached-copy update). They cost a clock on flash misses
+  and word reads, and FillRate, on the edge of a whole second, read 1.67
+  instead of 1.73 with them: they need the fill rate off that edge first.
+  (The return stack's write a clock later came back on 2026-12-02, below;
+  upp_haudio is gone since pull request 10.)
+- [x] **The timing pass of 2026-12-02** (the log of that day), merged and
+  released as NGage_20261202.rbf: eight exact changes, each taking its
+  own register group out of the failing paths (the fetch queue, the
+  predictor's return stack, the dirty RAM's write side, what starts at
+  the MMU enable and at the MDI control word, the predictor's training
+  fields) or shortening it (the caches' valid flags, by sixteen sets
+  now). No clock changes: the CPU suite's 2,380 result files are those
+  of the sources before, and SPMark04 on the board reads what the
+  release before read. On GitHub's builds, twenty seeds each on the same
+  day, the worst slack is -1.94 ns on average against -2.51, with half
+  the failing endpoints; the released seed has -1.38. On the Mac's
+  Quartus the worst slack does not move.
+- [ ] **Timing leads from that pass's fits**, in their order: the CPU's
+  bus address into the memory bus's first clock (the read-ahead line's
+  compare and enables, the SDRAM write data); the peripheral bus's
+  payload into the DMA's registers, which are written no earlier than an
+  access's second clock (a two-clock constraint, with a proof); the NEM-4
+  profile flag, a register that changes only when a firmware loads and
+  starts 150 failing endpoints a fit, a quarter of them the copies of the
+  CPU's reset register (copies for its consumer groups, as the MMU enable
+  got); the return stack's top register and the fetch queue's head
+  register; the dirty RAM's scan. And one path by itself: the date
+  converter's day number (`pmm_date`, up to 22 logic levels in the one
+  clock of its start), which fails in every fit and is the worst path of
+  all in 11 of that tree's 80 slow-corner reports, the best seed's among
+  them. Compare trees on twenty seeds built the
+  same day, with a copy that differs by an unread register as the
+  control: four seeds of one netlist do not rank changes worth less than
+  0.4 ns.
 - [ ] **Benchmark runs**: all nine SPMark04 tests once from a fresh C: for
   each candidate core (no second run of the 3D set, no file checks).
 
@@ -80,23 +108,61 @@ needs looking at again under the original NOS before it is worked on.
 - [ ] "CPU caches: 32 KB" is faster than any phone by design (SPMark04's 3D
   Game 9.69 against 8.98 fps, PolyCount 37.5 against 29.7); the default,
   Real, is the phone's sizes. Built large, the caches cost every build
-  about 0.3 ns of mean slack: the D-cache's valid flags could be grouped
-  by sixteen sets as its dirty bits are (64 flags a way instead of 256),
-  and the storage tests are 2 to 7 % lower at 32 KB (the whole-cache
-  clean's 96 more clocks and four sets for an operation by index).
+  about 0.3 ns of mean slack (their valid flags are by sixteen sets
+  since 2026-12-02, which shortens that path by a level but does not
+  take it out of the failing ones), and the storage tests are 2 to
+  7 % lower at 32 KB (the whole-cache clean's 96 more clocks and four
+  sets for an operation by index).
+- [x] **The phone's own figures** (2026-11-30): QDProbe ran on a real QD
+  and on the released core. Table in docs/CPU.md (Differences from a real
+  ARM925T), all of it in the log entry of that day; the entries below
+  carry its numbers, in clocks.
 - [ ] Flash and SDRAM bus timing: the memory controller's registers are
-  storage and flash reads come at the core's own speed; the phone's flash
-  runs at a third of the CPU clock (medium).
+  storage and flash reads come at the core's own speed. Measured: a D
+  line from flash 46 on the phone, 10.8 here; from SDRAM 20.4 to 20.9
+  (28.5 after a row change) against 13.6 to 17.5 (22.9); a store to
+  SDRAM 6.1 a word against 3.1; a dirty line's write-back 32 against 8.5
+  to 13.6; system calls whose code is not in the cache 804 and 1,286
+  against 358 and 841 (medium).
+- [ ] The write buffer holds 16 to 17 words on the phone, 4 to 6 here
+  (low to medium).
 - [ ] Flash program and erase times (assumed values) and the MMC clock
   (26 MHz against 8.66 MHz, `MMC_DIV`): Contacts, Calendar and Disk Access
   run 1.3 to 5.8 times the phone (low).
-- [ ] CPU cycle timing: no branch predictor on the phone, multiplies of 3
-  to 7 cycles (high; the plan is in docs/CPU.md).
+- [ ] CPU cycle timing: no branch predictor on the phone (a taken branch
+  3, bl and return 6, here 1 and 2), MUL of 3 to 6 and long multiplies of
+  4 to 7 (here 2) (high; the plan is in docs/CPU.md).
 - [ ] The instruction side walks a page twice after a TLB miss (found
   2026-11-15; low to medium).
 - [ ] Section, large-page and tiny-page TLBs are still one way; whether to
   model the phone's 64-entry fully associative TLBs outright (open
-  question, see the log).
+  question, see the log). Measured: the phone misses from 65 pages on
+  either side, about 30 clocks a miss (the data side 45 in one of two
+  runs); the core does not miss up to 384 data pages and 120 code pages.
+- [ ] The phone completes the fill of a line it fetched behind a taken
+  branch, and its I-cache replaces at random (three lines in a set miss
+  two times in three, here every time). Neither is modelled (medium).
+
+## Speed fidelity (the core is slower than the phone here)
+
+Found by QDProbe on 2026-11-30. The aim is never below the phone.
+
+- [ ] A mispredicted branch costs 7 clocks, the phone's taken branch 3: a
+  branch taken every other time makes its loop 11.5 clocks against 7.5.
+- [ ] A jump by a register (add pc, pc, register) costs 10 clocks against
+  3. It is predicted in one layout only (stubs 4,112 bytes apart, at most
+  32 of them); why is not traced.
+- [ ] A load followed by an add costs 3.75 clocks when the add uses the
+  value and 3.5 when it does not; the phone 3 and 2. The 1.5 clocks of
+  the second case are not explained.
+- [ ] Small system calls in a loop: User::TickCount 74.0 against 57.7,
+  Mem::Copy of 64 bytes 195.0 against 116.5. Probably the three above
+  together; not traced.
+- [ ] A jump to a code line that is not in the cache and does not follow
+  the last one filled: a sled stub costs 32.9 against 20.6.
+- [ ] 17 and 24 loads 1 KB apart cost 31.7 and 56.9 clocks a load, where
+  16 and 32 cost 25.1 (the phone: 31.3 for all). Not explained; first
+  step is the CPU simulation.
 
 ## Things a player can run into
 
@@ -109,29 +175,43 @@ needs looking at again under the original NOS before it is worked on.
   so a time set in the phone is never stored as set; the date comes from
   MiSTer's clock at each start instead (`rtl/mister/pmm_date.sv`), and a
   time set in the phone lasts until the next start (medium).
-- [ ] Game audio with the original NOS: PCM now goes through MDI to the
-  DSP peer (`rtl/upp/upp_dsp_pcm.v`, `upp_pcm.v`). The bench covers the
-  path; it has not been listened to on a board in this repository (low to
-  test).
+- [x] Game audio with the original NOS: PCM goes through MDI to the DSP
+  peer (`rtl/upp/upp_dsp_pcm.v`, `upp_pcm.v`). Listened to on a MiSTer on
+  2026-12-01 with the release NGage_20261128.rbf: it works.
 - [ ] The original N-Gage's firmware 4.03 in this core: not run through on
   a MiSTer (docs/FIRMWARE-PROFILES.md, "Remaining validation").
-- [ ] The reference model does not run the original NOS: it has none of
-  the devices NOS needs (the MDI rings and the DSP peer, the SIM interface,
-  the CTSI counters) and runs with the stand-in only
-  (`NGAGE_PATCHES=standin`), so a boot of the core can no longer be
-  compared with it (medium to high).
-- [ ] Unanswered modem requests in the stand-in: call set-up (dialling a
-  number freezes the keys until reset), the request behind Settings >
-  Device > Display, network, GPRS, SMS, two SIM reads, modem state (low to
-  medium each; docs/NOS_STANDIN.md, "Not answered yet").
-  A lead for the Display page (github.com/nortido/NGage-MiSTer,
-  `hps/guest/nos_isi.c`, on the first N-Gage's firmware): resource `0x3A`
-  is the light service; message `0x01` asks for light values by a 32-bit
-  mask in its last four bytes (ours: `00 00 00 20`, bit 5), and the answer
-  is message `0x02` with `[10]` 0, the count at `[11]` and one four-byte
-  sub-block a set bit: id, 4, value, 0 (ids by bit 0-7: 01 05 06 02 07 03
-  04 00; that core answers 100 for every value). Not checked on our
-  firmware.
+- [ ] A boot of the whole core against the reference model, now that both
+  run the unmodified firmware: `make -C sim coreboot` with `--devlog` and
+  `make -C sim/cpu boot-model`, compared by `sim/cpu/boot/cmp_flow.py`. Not
+  run yet with these images (medium; the core's run takes hours).
+  `boot-model` itself has not been run since its change of 2026-11-28: the
+  build server no longer has the glib and pixman development files that
+  `sim/cpu/model/build_linux.sh` takes as its DEPS_ROOT.
+- [ ] The model's first start depends on the two group 50 records in
+  `releases/boot2.vhd`: without them Startup.app asks NOS for one before
+  NOS has written them and waits for ever, where the core has them written
+  in time (`tools/mkpmm.py` has the story). Which of the model's timings
+  makes the order differ is not known (low).
+- [ ] Left from the stand-in, to go at the core's next change: the RTC
+  date register at `0x0C1F0100` (`rtl/upp/upp_periph.sv`, `upp_cbus.sv`,
+  `model/hw/ngage_cbus.c`), the comments in `rtl/upp` and `NGage.sv` that
+  speak of the stand-in or its audio device, and `NGage.sdc`'s two-clock
+  set, which still names `upp_haudio`'s rate accumulator (it matches
+  nothing now; `upp_pcm`'s `facc` is written from the MDI side; the
+  paths from `upp_mdi|control` are gone since 2026-12-02, when the
+  running flag became a register, and those from the bus's error
+  and the grants into the audio blocks meet timing in all but one fit of
+  twenty or forty). And in the CPU's bench: `sim/cpu/tb/ngage.h` and
+  `main.cpp`'s `--machine ngage`, the October copy of the model's devices,
+  which no target uses any more (low; the CPU suite has to be rerun after
+  it).
+- [ ] What the phone's DSP does with a sound buffer longer than a half
+  (docs/UPP_WD2.md, "The DSP's PCM playback"): the core plays it past the
+  half's end, into what the other half holds by then (low).
+- [ ] Requests of Symbian's side that NOS answers on the phone through a
+  network: dialling a number, network search, GPRS, SMS. With the test SIM
+  and no radio NOS answers them itself; what each shows on the phone has
+  not been gone through (low to medium each).
 - [ ] The System Agent's current-call variable (`0x100052CB`), which the
   Phone app publishes once its call engine is up: not in our notes. Left
   unknown, games take it for a call in progress (Snakes pauses its music

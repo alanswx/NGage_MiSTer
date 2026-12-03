@@ -82,6 +82,22 @@ jobs:
             2>&1 | tee quartus_timing_details.log
           exit "${PIPESTATUS[0]}"
 
+      # How much fails and where (totals, every failing endpoint, the path
+      # families): tools/timing_detail.tcl. It decides nothing.
+      - name: Timing detail
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -uo pipefail
+          docker run --rm \
+            -v "${{ github.workspace }}:/project" \
+            -w /project \
+            theypsilon/quartus-lite-c5:17.0.2.docker0 \
+            /opt/intelFPGA_lite/quartus/bin/quartus_sta -t tools/timing_detail.tcl \
+            2>&1 | tee quartus_timing_families.log
+          exit "${PIPESTATUS[0]}"
+
       # A compiled core remains available for board experiments when timing
       # fails. The job stays failed; the artifact explicitly records timing.
       - name: Check and label build output
@@ -140,6 +156,7 @@ jobs:
           path: |
             quartus_build.log
             quartus_timing_details.log
+            quartus_timing_families.log
             output_files/
             !output_files/NGage.rbf
             build/critical-paths.rpt
@@ -148,6 +165,8 @@ jobs:
             build/timing-corners.tsv
             build/setup-worst-1000.tsv
             build/setup-paths/*.rpt
+            build/timing-detail/
+            build_id.v
           if-no-files-found: warn
           retention-days: 14
 

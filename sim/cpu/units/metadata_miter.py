@@ -27,6 +27,7 @@ for h in ('zap_defines.svh','zap_localparams.svh','zap_functions.svh'):
  (b/h).write_text(git('rtl/cpu/zap/'+h))
 # Extract the actual port declarations so every output is compared, including
 # the registered AND next Wishbone ports during clean/line writeback.
+# Write data is only defined on an active write, for both interfaces.
 def port_list(src):
  ports=src[src.index(')(\n')+3:src.index('\n);')]
  ports=re.sub(r'\(\*.*?\*\)','',ports,flags=re.S); ports=re.sub(r'/\*.*?\*/','',ports,flags=re.S); ports=re.sub(r'//[^\n]*','',ports)
@@ -45,7 +46,14 @@ assert len(ins)==27 and sorted(gold_ins)==['i_lookup_check_address','i_lookup_st
 assert gold_outs==['o_pf_hit'],gold_outs
 con=lambda golden:',\n'.join([f'.{n}({"gold_" if golden and n in outs+gold_outs else ""}{n})' for n in ins+outs]+
                                 ([f'.{n}({n})' for n in gold_ins]+[f'.{n}(gold_{n})' for n in gold_outs] if golden else []))
-checks='\n'.join(f'assert({n} === gold_{n}) else $fatal(1,"cfg %0d cycle %0d {n}",CFG,cycle);' for n in outs)
+checks=[]
+for n in outs:
+ compare=f'assert({n} === gold_{n}) else $fatal(1,"cfg %0d cycle %0d {n}",CFG,cycle);'
+ if n in ('o_wb_dat_ff', 'o_wb_dat_nxt'):
+  edge=n.rsplit('_', 1)[1]
+  compare=f'if (o_wb_cyc_{edge} && o_wb_stb_{edge} && o_wb_wen_{edge}) {compare}'
+ checks.append(compare)
+checks='\n'.join(checks)
 checks+='\n'+'\n'.join(f'assert(dut.{n} === gold.{n}) else $fatal(1,"cfg %0d cycle %0d {n}",CFG,cycle);' for n in ['valid_q','dirty_q','lru_q','state_ff'])
 rand='\n'.join(f'{n} = $random(rng);' for n in all_ins if n not in ['i_clk','i_reset'])
 # The D-cache's 8 KB (256 sets) and, in a second instance, the I-cache's

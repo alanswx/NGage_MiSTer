@@ -260,9 +260,10 @@ arm925t_icache_fsm #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE_LI
 
 // Cache Tag RAM - As a manager - this performs cache clean - manager 1.
 // ARM925T: the cache and the TLB are read together, then registers compare/selection.
+// Valid flags by sixteen sets, as in the D-cache (arm925t_cache_tag_ram's VALID_GROUP).
 arm925t_cache_tag_ram #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE),
         .CACHE_LINE(CACHE_LINE), .WAYS(WAYS), .ACCEPTED_HIT_UPDATE(1'b1),
-        .TRACK_DIRTY(1'b0)) u_cache_tag_ram (
+        .TRACK_DIRTY(1'b0), .VALID_GROUP(32'd16)) u_cache_tag_ram (
         .i_clk                  (i_clk),
         .i_accepted_hit         (normal_hit_update || accepted_fill_hit || replay_fill_hit),
         .i_accepted_address     (replay_fill_hit ? cache_address : accepted_fill_hit ? i_address : i_address_check),
