@@ -96,7 +96,17 @@ jobs:
             theypsilon/quartus-lite-c5:17.0.2.docker0 \
             /opt/intelFPGA_lite/quartus/bin/quartus_sta -t tools/timing_detail.tcl \
             2>&1 | tee quartus_timing_families.log
-          exit "${PIPESTATUS[0]}"
+          detail=${PIPESTATUS[0]}
+          # Where the failing paths run (clock skew, the points of each path,
+          # bottlenecks, placement): tools/timing_insight.tcl.
+          docker run --rm \
+            -v "${{ github.workspace }}:/project" \
+            -w /project \
+            theypsilon/quartus-lite-c5:17.0.2.docker0 \
+            /opt/intelFPGA_lite/quartus/bin/quartus_sta -t tools/timing_insight.tcl \
+            > quartus_timing_insight.log 2>&1 || true
+          tail -n 5 quartus_timing_insight.log
+          exit "$detail"
 
       # A compiled core remains available for board experiments when timing
       # fails. The job stays failed; the artifact explicitly records timing.
@@ -156,6 +166,7 @@ jobs:
           path: |
             quartus_build.log
             quartus_timing_details.log
+            quartus_timing_insight.log
             output_files/
             !output_files/NGage.rbf
             build/critical-paths.rpt
@@ -163,6 +174,7 @@ jobs:
             build/unconstrained-paths.rpt
             build/timing-corners.tsv
             build/timing-detail/
+            build/timing-insight/
             build_id.v
           if-no-files-found: warn
           retention-days: 14
