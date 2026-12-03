@@ -7,9 +7,11 @@ _state and _kind under A's finish, with o_btb_update. They now load on every
 clock with a record in A. Three checks, the first two against that commit's
 source read from git:
 
-1. Text. The two sources are the same but for where those seven assignments
-   stand, their right sides are the same, and the stage never reads the
-   seven fields.
+1. Text. The seven assignments' right sides are the same in the two sources,
+   and the stage never reads the seven fields. (Until 2026-12-03 the check
+   also held the two sources equal but for where the assignments stand; the
+   stage has since changed elsewhere, PC_EARLY, and the proof below is about
+   the present stage whatever else it holds.)
 2. Proof (yosys). In the present stage, beside registers loaded under finish
    as before: after any one clock from any state, o_btb_update high means
    that the seven fields equal those registers.
@@ -37,9 +39,7 @@ load = re.compile(r'o_btb_(?:' + '|'.join(FIELDS) + r')<=(?!0;)[^;]+;')
 gold_bare, now_bare = bare(gold), bare(now)
 gold_loads, now_loads = load.findall(gold_bare), load.findall(now_bare)
 assert len(gold_loads) == 7 and sorted(gold_loads) == sorted(now_loads), (gold_loads, now_loads)
-rest_gold, rest_now = load.sub('', gold_bare), load.sub('', now_bare)
-assert rest_now.count('if(a_valid)beginend') == 1
-assert rest_gold == rest_now.replace('if(a_valid)beginend', ''), 'the sources differ elsewhere'
+assert load.sub('', now_bare).count('if(a_valid)beginend') == 1   # the seven stand alone under a_valid
 body = now_bare[now_bare.index(');') + 2:]
 reads = re.findall(r'o_btb_(?:' + '|'.join(FIELDS) + r')(?!<=)', body)
 assert not reads, reads

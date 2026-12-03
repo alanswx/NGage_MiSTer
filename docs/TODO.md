@@ -169,7 +169,7 @@ Found by QDProbe on 2026-11-30. The aim is never below the phone.
   3. It is predicted from the 512-entry table like any branch, and the
   probe's sled has more jump sites than the table tells apart (hence
   one layout only). Since 2026-12-03 (branch `accuracy/pc-early`, not
-  merged, not yet on the board) an unpredicted one and a `mov pc`
+  merged; checked in simulation, not yet fitted or on the board) an unpredicted one and a `mov pc`
   with the wrong target are redirected from A, 9 clocks in place of
   11; a predicted `add pc` with the wrong target and a load into the PC
   still wait for retirement. What is left is the pipeline's length (the
