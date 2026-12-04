@@ -33,6 +33,20 @@ used by hand:
     ssh mister 'python3 /tmp/mister_input.py tap f12'
     ssh mister 'python3 /tmp/mister_input.py shot'
     ssh mister 'python3 /tmp/mister_input.py grab'
+
+One more, by hand only (it runs for the time given):
+
+    watch SECONDS FILE the times at which the picture changes: the scaler's
+                       frame buffer is read every 20 ms for SECONDS and a
+                       line "<time> <crc>" goes to FILE for every change.
+                       It tells when a program's own frames come (a
+                       benchmark's tests start, end and run at what rate)
+                       without anything on screen or on the SD card when
+                       FILE is in /tmp. The buffer has a new picture at
+                       most every 60 ms or so: faster frames are not told
+                       apart.
+
+    ssh mister 'python3 /tmp/mister_input.py watch 420 /tmp/watch.log' &
 """
 import fcntl, mmap, os, socket, struct, sys, time, zlib
 
@@ -206,6 +220,34 @@ def grab():
     return t, path
 
 
+def watch(seconds, path):
+    """A line for every change of the picture in the scaler's frame buffer."""
+    fd = os.open("/dev/mem", os.O_RDONLY | os.O_SYNC)
+    try:
+        m = mmap.mmap(fd, SCALER_SIZE, mmap.MAP_SHARED, mmap.PROT_READ, offset=SCALER_BASE)
+    finally:
+        os.close(fd)
+    end = time.time() + seconds
+    last = None
+    try:
+        with open(path, "w") as f:
+            while time.time() < end:
+                t = time.time()
+                if m[0] == 1 and m[1] == 1:
+                    header, _, width, height, line = struct.unpack(">5H", m[2:12])
+                    if (0 < width <= 2048 and 0 < height <= 2048 and line >= width * 3
+                            and header + height * line <= SCALER_SIZE):
+                        crc = zlib.crc32(m[header:header + height * line])
+                        if crc != last:
+                            f.write("%.3f %08x\n" % (t, crc))
+                            last = crc
+                wait = 0.02 - (time.time() - t)
+                if wait > 0:
+                    time.sleep(wait)
+    finally:
+        m.close()
+
+
 def run(kb, line):
     parts = line.strip().split()
     if not parts:
@@ -263,6 +305,8 @@ def main():
         return serve(int(sys.argv[2]) if len(sys.argv) > 2 else 9123)
     if sys.argv[1:] == ["grab"]:          # needs no keyboard
         return print(run(None, "grab"))
+    if len(sys.argv) == 4 and sys.argv[1] == "watch":
+        return watch(float(sys.argv[2]), sys.argv[3])
     kb = Keyboard()
     try:
         print(run(kb, " ".join(sys.argv[1:])))

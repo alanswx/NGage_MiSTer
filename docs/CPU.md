@@ -228,6 +228,33 @@ call learned its branches and returns again, 7 clocks each. Four calls
 and their returns behind a write of the SPSR took 65 clocks for the 30
 they take alone; they take 30 now (`arm9_pred_keep_rtl`).
 
+The predictor takes one update a clock: execute's (a branch that
+finished A) or retirement's (a return by mov pc, lr or by a load of the
+PC, which are settled there). Until 2026-12-04 retirement's went first
+and execute's was dropped when both came in one clock, and they do
+whenever a branch finishes A two clocks behind such a return: the branch
+that tests what a call returned (bl f; cmp r0, #0; bne), with the
+pipeline running freely. That branch was never learned and cost a
+redirect every time it was taken. Now (TRAIN_HOLD in `arm925t_core`) the
+update that does not go is held a clock; one whose own instruction
+redirects in this clock goes at once, because the predictor repairs the
+entry's history under that redirect, and a held one does not go in a
+clock with a redirect. Six calls each followed by a compare and a taken
+branch had five redirects a pass where the callee returned by mov pc, lr
+and have none (`arm9_train_hold_rtl`; the bench counts redirects, its
+registers 0x68 and 0x6C).
+
+ARMv4 code has no BLX: it calls through a register or a table with
+mov lr, pc and a write of the PC behind it (mov pc, register; bx; ldr
+pc). The predictor knew BL alone for a call, so the return from such a
+call took the return stack's entry of the call around it and that call's
+own return found the stack one short. The firmware's kernel calls every
+executive function this way (ekern 0x503214A4), so a kernel call had two
+returns predicted wrong. Since 2026-12-04 (LINK_CALL in `arm925t_decode`)
+the instruction that follows ARM's mov lr, pc is marked, and when it
+writes the PC it is trained as a call and the redirect's repair pushes
+its link, the address behind it (`arm9_link_call_rtl`).
+
 A branch that was predicted wrongly, or not at all, is redirected from A
 when A has its target as a register: a conditional branch, BX, and (since
 2026-12-03, PC_EARLY in `arm925t_execute`) a data-processing write of the
@@ -272,6 +299,30 @@ all but the ones for its length fail. Four failing pairs of eight
 registers take 12 clocks (64 before; the ARM9 8) in `arm9_condblock`,
 which also holds that a failing transfer changes no register, base or
 memory.
+
+The shifter is in S and the ALU in A, a stage apart, where the ARM9 has
+both in one. An operand that is to be shifted, and the amount of a shift
+by a register, must be in S a clock before an operand that is only
+added, so an instruction that shifts the result of the one ahead waits a
+clock for it, and two behind a load, where the ARM9 waits none and one.
+Compiled code is full of that: a sum and its shift, a loaded word and its
+fields. Since 2026-12-04 (LATE_SHIFT in `arm925t_decode` and
+`arm925t_execute`) a plain shift, MOV with a shift by a constant and
+without S, takes its Rm in A like any unshifted operand, and A shifts it
+with a shifter of its own beside the ALU; a plain shift has nothing to
+add. Not RRX, which needs the carry, and not with the PC as source or
+destination; Thumb's shifts set the flags and are not plain. What still
+waits a clock more than on the ARM9: a loaded word as the amount of a
+shift, and the result of the instruction ahead (or a loaded word) as the
+shifted operand of an instruction that also adds, or as the scaled index
+of an address. `arm9_pairs` has sixteen of each such pair in a window
+with the ARM9's cycles beside them, and `arm9_texel` is the case it was
+found in: the inner loop of SPMark04's FillRate test as the benchmark
+generates it on the phone, 60 instructions a pixel with 15 loads, 6
+multiplies and 7 shifts. The ARM9 takes 88 cycles a pixel. The pipeline
+took 92.1 clocks and takes 86.1; with the cycle account on, the window
+is the ARM9's 88. `late_shift` checks every kind of shift by a set of
+amounts against the same shift by a register.
 
 **The ARM9's cycle counts** (ACCOUNT in `arm925t_execute`, since
 2026-12-04 on branch `accuracy`). The pipeline above is quicker than the
@@ -337,8 +388,8 @@ passes.
 
 The cycle shapes are pinned by tests with exact counts (`arm9_cycles`,
 `arm9_slots`, `arm9_branch_slots`, `arm9_predict`, `arm9_brpattern`,
-`arm9_condblock`, `arm9_pcjump`, `arm9_phone`, `arm9_reload`,
-`arm9_stream_timing`, `arm9_tail`). Each has two sets of counts in
+`arm9_condblock`, `arm9_pairs`, `arm9_pcjump`, `arm9_phone`,
+`arm9_reload`, `arm9_stream_timing`, `arm9_tail`, `arm9_texel`). Each has two sets of counts in
 `sim/cpu/units`: `X-cycles.txt`, the pipeline's own, checked in the runs
 with the caches as built (`--big-caches`: the account is off), and
 `X-arm9.txt`, checked with the phone's caches (the account is on). The
@@ -783,6 +834,10 @@ checkpoints (all registers and the CPSR) in the signature.
 ### Directed tests
 
 - `alu`, `shift`, `mul`: data processing, the barrel shifter, multiplies.
+- `late_shift`: the plain shifts that A does itself (LATE_SHIFT), every
+  kind by a set of amounts, with the operand from the instruction ahead,
+  from a load, from two ahead and from the register file, against the
+  same shift by a register; the flags and a failed condition left alone.
 - `ldst`, `ldm`: loads and stores of every size and addressing mode;
   LDM/STM in every mode, user bank, exception return, base-restored data
   aborts part-way through.

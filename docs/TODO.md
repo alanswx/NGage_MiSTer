@@ -228,9 +228,31 @@ Found by QDProbe on 2026-11-30. The aim is never below the phone.
   changes mode around every call, and each of those emptied the branch
   predictor, so the code behind every call (4,800 to 9,400 a second in
   the games) learned its branches again. The predictor keeps its
-  entries now (PRED_KEEP in docs/CPU.md). Not yet on the board; what
-  remains after it is the exception's entry and return, each a redirect
-  from retirement.
+  entries now (PRED_KEEP in docs/CPU.md). On the board it stood at 67.4
+  after that. Found the same day: the kernel's dispatcher calls the
+  function through a pointer (mov lr, pc; ldr pc), which the predictor
+  did not take for a call, so the function's return and the return to
+  the caller were both predicted wrong. They are calls now (LINK_CALL in
+  docs/CPU.md). Not yet on the board; what remains after it is the
+  exception's entry and return, each a redirect from retirement.
+- [ ] An instruction that shifts the result of the one ahead waits a
+  clock for it, and two behind a load; the ARM9 none and one (the
+  shifter is in S, the ALU in A). Found 2026-12-04 in the inner loop of
+  SPMark04's FillRate test, which the benchmark generates at run time:
+  92.1 clocks a pixel against the ARM9's 88, with nothing for the cycle
+  account to hold back. Since the same day (LATE_SHIFT in docs/CPU.md)
+  a plain shift, MOV with a shift by a constant and without S, is
+  shifted in A: the loop takes 86.1 clocks, and 88 with the account on
+  (`arm9_texel`). Not yet on the board. Still a clock over the ARM9
+  (`arm9_pairs`): the shifts that set the flags, which are every shift
+  of Thumb code; the result of the instruction ahead or a loaded word
+  as the shifted operand of an instruction that also adds, or as the
+  scaled index of an address; a loaded word as the amount of a shift.
+- [x] The branch two instructions behind a return by mov pc, lr or a
+  load of the PC (bl f; cmp r0, #0; bne) was never learned when the
+  pipeline ran freely: its update for the predictor came in the clock
+  of the return's and was dropped. Since 2026-12-04 it waits a clock
+  (TRAIN_HOLD in docs/CPU.md; `arm9_train_hold_rtl`).
 - [ ] A jump to a code line that is not in the cache and does not follow
   the last one filled: a sled stub cost 32.9 against 20.6, and 42.5 with
   the SDRAM at the phone's pace. The fetch runs a dozen instructions

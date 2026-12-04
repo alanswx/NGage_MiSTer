@@ -13392,34 +13392,134 @@ from RAM; `core-iways-seed50-real-20261204.txt`). The phone in brackets.
   sled's three 27.7 (35.7; 24.3), four 40.7 (46.0), five 45.4 (46.6);
   17 stubs 1 KB apart 13.1 (17.6; 8.5); the cold call 54,800 clocks
   (60,300; 42,000).
-- FillRate is the one SPMark04 figure still under the phone: 30 s for
-  its 29.
+- FillRate is the one SPMark04 figure still under the phone's: 1.66 for
+  its 1.73, one step of the test's reading (what a step is: below).
 
 **What the table cannot give: the replay with other predictors.** The
 plugin got direction predictors beside the entry's counter (the
 branch's own last two or four outcomes, as DIR_HISTORY has two; a
-global history of 8 or 12) and, for a suspicion about calls through a
-pointer, a variant that takes a jump behind "mov lr, pc" for a call.
-Clocks lost to the ARM9 on branches, as a share of the phone's time:
+global history of 8 or 12) and a variant that takes a jump behind
+"mov lr, pc" for a call. Clocks lost to the ARM9 on branches in
+FillRate's window, as a share of the phone's time:
 
-| table of 2,048 with | 3D Game | FillRate | PolyCount |
-| --- | --- | --- | --- |
-| the entry's counter | 3.6 % | 3.7 % | 2.0 % |
-| the last two outcomes (the core) | 2.4 % | 2.8 % | 1.2 % |
-| the last four outcomes | 2.3 % | 2.7 % | 1.2 % |
-| a global history of 8 | 2.5 % | 2.9 % | 1.4 % |
+| table of 2,048 with | FillRate |
+| --- | --- |
+| the entry's counter | 2.8 % |
+| the last two outcomes (the core) | 1.8 % |
+| the last four outcomes | 1.7 % |
+| a global history of 8 | 1.9 % |
+| the last two outcomes, 65,536 entries | 1.6 % |
 
 - More history gives nothing worth a RAM; the core's two outcomes are
   where direction ends.
-- Calls through a pointer are not it: 0.06, 0.17 and 0.03 million jumps
-  stand behind "mov lr, pc" in the three windows, and pushing the
-  return stack for them leaves the wrong targets where they were (1.9,
-  1.5 and 1.2 million). An RTL form of it (the instruction behind "mov
-  lr, pc" trained as a call) was written and thrown away unbuilt.
-- FillRate's wrong targets are its jumps through a register or a table
-  themselves: 2.0 million taken, 1.9 million of them to another target
-  than the last time. The ARM9 pays 3 cycles for add pc and 5 for a
-  load of the PC; this pipeline 9 to 11 (a predicted one with the wrong
-  target waits for retirement). With the wrong directions that is about
-  two clocks a texel of the 2.4 the core is behind the phone there (62.5
-  against 60.1 clocks a texel).
+- A correction. This entry's first version (commit 6e38871) gave
+  FillRate 1.9 million wrong targets, laid them to its jumps through a
+  register, and said that calls through a pointer were not it. All
+  three came from two faults of the plugin. It took every started
+  translation block for a finished one, and QEMU gives a block up at a
+  read of a device register and runs the rest as blocks of its own
+  (cpu_io_recompile, with the instruction counter on): the return
+  behind such a read was counted twice, the first time to the
+  instruction behind the read, 1.37 million times in the window at
+  ekern's register read (0x5031E6B0), with the return stack out of step
+  behind each. And it left conditional calls and returns out of the
+  return stack. With both mended (5ab2d31) the window has 0.28 million
+  wrong targets. The figures the first version had for 3D Game and
+  PolyCount are not repeated: they have the same faults, and the
+  windows noted in model/keys/spmark04.txt (FillRate 187 to 196 s,
+  PolyCount 198 to 216) do not fit the board's windows of 15 s each
+  (below), so they have to be read again from the model's LCD log
+  before PolyCount is replayed. They are to be taken again.
+- Calls through a pointer are a part of what is left: the kernel's
+  dispatcher calls every executive function with mov lr, pc and a load
+  of the PC, the function's return takes the return stack's entry of
+  the SWI stub's caller, and the return to that caller then finds the
+  stack one short: the two busiest wrong targets of the window
+  (0x5033C354 to the dispatcher, 0x503214C8 back to user code, 36,000
+  and 39,000 times). Taken for calls, the wrong targets go from 0.28 to
+  0.22 million. LINK_CALL below.
+
+**What FillRate is.** Three things about the test were not known.
+- Its reading is n/15 with n a whole number: every Result.txt kept in
+  build/ has 1.86, 1.80, 1.73, 1.67 or 1.66, 1.60 (28 to 24). The test
+  counts whole millions of texels in a fixed window. A log of the
+  frames on the board (`tools/mister_input.py watch`: the scaler
+  buffer's checksum every 20 ms) has the three windows behind 3D Game
+  at 14.65, 14.95 and 14.73 s in one run: a window ends on a whole
+  second, and how long it really is goes by when the run starts within
+  the second. That is why the reading flips with the start delay
+  (2026-11-16, where it was taken for whole seconds of a fixed work,
+  "29 s and 30 s"). A step is 4 %, and one reading bounds the rate only
+  to n/D and (n+1)/D with D the window's real length: the phone's 1.73
+  says 1.73 to 1.93 Mtexels/s, this branch's 1.67 with D = 14.65 s says
+  1.71 to 1.77.
+- The log's stretches, taken for the tests by their order: 3D Game 79 s;
+  FillRate 14.65 s, its frames faster than the log tells apart;
+  PolyCount 14.95 s, its frames 0.14 s apart growing to 0.20; nine
+  seconds without a frame; 2D Image 14.73 s. In the model the test
+  behind 3D Game begins at guest second 187, and the replay's window
+  (187 to 195) is inside it.
+- Its code is made at run time. The model's busiest blocks
+  (`model/plugins/hotblocks.c`): half the window's instructions are ARM
+  code in the heap at 0x0042xxxx, a third in the engine's own code at
+  0xFFExxxxx, 7 % in the ROM. One block of 60 instructions, a pixel of
+  two textures, is 26 % of them. The kernel empties the I-cache 46,900
+  times in the window's 8 s (`model/plugins/icsim.c`; its two such
+  instructions are at ekern 0x50323414, behind the invalidation of both
+  TLBs, and at 0x50323508: which of them it is was not counted), and
+  the phone's I-cache fills 1.88
+  million lines in it, a quarter from the ROM: 29 % at the target of a
+  taken branch, half three or more instructions behind the last branch,
+  19 % sixteen or more. The data side a second: 14.6 million loads, 5.5
+  million stores, 0.46 million load misses with the phone's 8 KB and
+  1.6 million stores to lines that are not in the cache.
+
+**The loop on the bench: the pipeline was the slower one.** The
+60-instruction block as a test (`arm9_texel`, 64 pixels a window,
+everything in the caches): 92.1 clocks a pixel with the account on and
+with it off. The ARM9 takes 88 (60, 12 interlocks behind loads, 2 for
+the shifts by a register, 12 for six multiplies by a byte, 2 for the
+branch). So in FillRate's main loop the cycle account never held
+anything back, and every redirect and line fill around it was lost
+time on top. By pairs, sixteen of each in a window (`arm9_pairs`), the
+pipeline's clocks and the ARM9's cycles a pattern:
+
+| pattern | pipeline | ARM9 |
+| --- | --- | --- |
+| a load, added | 3 | 3 |
+| a load, as the base of a load | 3 | 3 |
+| a load, shifted | 4 | 3 |
+| a sum, shifted | 3 | 2 |
+| a load, as the shifted operand of an AND | 4 | 3 |
+| a load, as the scaled index of a load | 4 | 3 |
+| a load, as the amount of a shift | 5 | 4 |
+| the loop's packing of a colour (five shifts) | 7 | 5 |
+| a multiply by a byte and an addition | 3 | 4 |
+
+The shifter is in S and the ALU in A: what is to be shifted must be
+there a clock before what is only added.
+
+**TRAIN_HOLD, LINK_CALL, LATE_SHIFT** (cbef46c, 16672be, 4af6f2f;
+docs/CPU.md, The pipeline).
+- LATE_SHIFT: a plain shift (MOV with a shift by a constant, no S)
+  takes its Rm late and A shifts it with a shifter of its own. The loop
+  takes 86.1 clocks a pixel with the caches as built and the ARM9's 88
+  with the account on; a load shifted 3 clocks, a sum shifted 2, the
+  packing 6.
+- LINK_CALL: the instruction behind ARM's mov lr, pc that writes the PC
+  is trained and repaired as a call.
+- TRAIN_HOLD, found by LINK_CALL's test: the predictor takes one update
+  a clock, and execute's was dropped when retirement's came in the same
+  clock, which is the branch two instructions behind a return by
+  mov pc, lr or a load of the PC whenever the pipeline runs freely
+  ("bl f; cmp r0, #0; bne"). It was never learned. The one that does
+  not go waits a clock.
+- Checks of the three together: the CPU suite's four runs (402 tests
+  each), units and proofs, lint, the bus bench, `make test`, flashcopy
+  8,031,652 clocks, dfill 6,581,000. One pinned window moved
+  (arm9_cycles ldr_shift_value 5 to 4).
+- Twenty seeds: worse corner mean -2.249 ns, best -1.779 (seed 30).
+- Not yet on the board. Next: the same for the shifts that set the
+  flags, which are all of Thumb's; then the fill gate, which could let
+  a line come early where no instruction ahead of the missing word can
+  still change the PC (half of FillRate's fills).
