@@ -11,12 +11,14 @@ inputs train entries of every kind on a small pool of addresses, look them
 up, accept or hold the predictions, and repair (restore, call, return,
 clear) at random.
 
-The direction logic has changed since (DIR_HISTORY: a branch's last two
-outcomes, in RAMs of their own). It has nothing of the stack in it, but
-it decides which calls and returns the stack is given, so the reference
-gets it too: return_stack_gold_dir.patch is that change, made on the
-reference's file by the same five replacements that made the present one
-(the reference with it differs from the present file in the stack alone).
+The direction logic and the table have changed since (DIR_HISTORY: a
+branch's last two outcomes, in RAMs of their own; TABLE_2048: 2,048
+entries, valid by the number of the last clear). They have nothing of the
+stack in them, but they decide which calls and returns the stack is given,
+so the reference gets them too: return_stack_gold_dir.patch is those
+changes, made on the reference's file by the same replacements that made
+the present one (the reference with it differs from the present file in
+the stack alone).
 
 Counted, and required: calls pushed, returns popped, repairs of each kind,
 reads of the stack in the clock after a write (a return or a repair
@@ -41,8 +43,7 @@ tb = '''module miter(output logic done);
     logic u_thumb,u_taken,u_hit;
     wire hit[2],taken[2]; wire [31:0] target[2]; wire [1:0] state[2],kind[2]; wire [2:0] pointer[2]; wire [3:0] count[2];
 `define PORTS(g) (.i_clk(clk),.i_reset(reset),.i_clear(clear),.i_lookup(lookup),.i_pc(pc), \\
-            .i_pc_redirect(pc_redirect),.i_pc_sequential(pc_sequential),.i_sel_redirect(sel_redirect), \\
-            .i_sel_predicted(sel_predicted),.i_thumb(thumb),.i_accept(accept),.i_update(update), \\
+            .i_thumb(thumb),.i_accept(accept),.i_update(update), \\
             .i_update_pc(u_pc),.i_update_target(u_target),.i_update_thumb(u_thumb), \\
             .i_update_taken(u_taken),.i_update_hit(u_hit),.i_update_state(u_state),.i_update_kind(u_kind), \\
             .i_repair(repair),.i_repair_pointer(repair_pointer),.i_repair_count(repair_count), \\

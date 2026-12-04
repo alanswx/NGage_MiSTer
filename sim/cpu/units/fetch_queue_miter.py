@@ -26,7 +26,12 @@ root = Path(__file__).resolve().parents[3]
 out = root / 'sim/cpu/build/fetch-queue-miter'
 out.mkdir(parents=True, exist_ok=True)
 gold = subprocess.check_output(['git', 'show', GOLD + ':rtl/cpu/arm925t_fetch.sv'], cwd=root, text=True)
-(out / 'gold.sv').write_text(gold.replace('module arm925t_fetch', 'module gold_fetch'))
+# (the predictor has lost the launch candidates' ports since: TABLE_2048)
+old_ports = '''            .i_pc_redirect(i_redirect_target), .i_pc_sequential(sequential_pc),
+            .i_sel_redirect(i_redirect), .i_sel_predicted(predicted),
+'''
+assert gold.count(old_ports) == 1
+(out / 'gold.sv').write_text(gold.replace(old_ports, '').replace('module arm925t_fetch', 'module gold_fetch'))
 CYCLES = int(sys.argv[1]) if len(sys.argv) > 1 else 3000000
 OUTS = ['o_address_nxt', 'o_address_check', 'o_address', 'o_request', 'o_stall', 'o_dbg_fetch', 'o_valid', 'o_pc', 'o_word',
         'o_thumb', 'o_fault', 'o_predicted', 'o_pred_hit', 'o_pred_target', 'o_pred_state', 'o_pred_kind', 'o_ras_pointer', 'o_ras_count']

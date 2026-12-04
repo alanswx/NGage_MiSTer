@@ -15,7 +15,7 @@ alternate 485
 pairs 485
 two_of_three 743
 three_of_four 501
-word 538
+word 531
 random 1232 1232 1161 1161
-random_ref 1029 1029 851 851
+random_ref 1029 1029 895 895
 thumb_alternate 245

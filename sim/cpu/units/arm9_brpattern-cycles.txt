@@ -8,7 +8,7 @@
 #   the entry's counter alone: 744, 527 and 632 (alternate was wrong at
 #   every pass, 11.6 clocks).
 # three_of_four: two outcomes do not tell its fourth pass; as before.
-# word: the bits of 0x9d2c5681 (580 before).
+# word: the bits of 0x9d2c5681 (580 before; 538 with the table of 256).
 # random: a shift register's bit; nothing predicts it. These two visits
 #   are a short sample (1133 and 1176 before); over 4,096 passes both
 #   predictors take 9.0 clocks a pass. random_ref: the same loop with a
@@ -19,7 +19,7 @@ alternate 296
 pairs 310
 two_of_three 464
 three_of_four 392
-word 538
+word 531
 random 1232 1232 1161 1161
 random_ref 776
 thumb_alternate 152

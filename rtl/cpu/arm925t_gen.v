@@ -8506,10 +8506,6 @@ module arm925t_fetch (
 		.i_lookup(advance),
 		.i_pc(launch_pc),
 		.i_thumb(launch_thumb),
-		.i_pc_redirect(i_redirect_target),
-		.i_pc_sequential(sequential_pc),
-		.i_sel_redirect(i_redirect),
-		.i_sel_predicted(predicted),
 		.i_accept((((advance && f1[35]) && !i_redirect) && !retry) && !killed),
 		.i_update(i_update),
 		.i_update_pc(i_update_pc),
@@ -11037,10 +11033,6 @@ module arm925t_predict (
 	i_clear,
 	i_lookup,
 	i_pc,
-	i_pc_redirect,
-	i_pc_sequential,
-	i_sel_redirect,
-	i_sel_predicted,
 	i_thumb,
 	i_accept,
 	i_update,
@@ -11065,7 +11057,7 @@ module arm925t_predict (
 	o_count
 );
 	reg _sv2v_0;
-	parameter integer ENTRIES = 256;
+	parameter integer ENTRIES = 2048;
 	localparam integer INDEX_W = $clog2(ENTRIES);
 	localparam integer TAG_W = 31 - INDEX_W;
 	input wire i_clk;
@@ -11073,10 +11065,6 @@ module arm925t_predict (
 	input wire i_clear;
 	input wire i_lookup;
 	input wire [31:0] i_pc;
-	input wire [31:0] i_pc_redirect;
-	input wire [31:0] i_pc_sequential;
-	input wire i_sel_redirect;
-	input wire i_sel_predicted;
 	input wire i_thumb;
 	input wire i_accept;
 	input wire i_update;
@@ -11101,11 +11089,11 @@ module arm925t_predict (
 	output wire [3:0] o_count;
 	localparam [1:0] CALL = 1;
 	localparam [1:0] RETURN = 2;
+	localparam integer GEN_W = 4;
 	localparam integer HISTORY = 2;
-	reg [TAG_W + 34:0] write_entry;
-	wire [TAG_W + 34:0] read_entry;
-	reg [ENTRIES - 1:0] valid;
-	reg [ENTRIES - 1:0] valid_next;
+	reg [((1 + GEN_W) + TAG_W) + 34:0] write_entry;
+	wire [((1 + GEN_W) + TAG_W) + 34:0] read_entry;
+	(* dont_retime *) reg [GEN_W - 1:0] gen;
 	(* dont_retime *) reg read_thumb;
 	(* dont_retime *) reg [31:0] read_pc;
 	(* dont_retime *) reg [2:0] pointer;
@@ -11122,14 +11110,14 @@ module arm925t_predict (
 	wire write_enable = (i_update && !i_reset) && !i_clear;
 	wire [INDEX_W - 1:0] rd_index = i_pc[INDEX_W:1];
 	wire [INDEX_W - 1:0] wr_index = i_update_pc[INDEX_W:1];
-	wire unused = &{1'b0, i_pc[0], i_update_pc[0], i_pc_redirect[31:INDEX_W + 1], i_pc_redirect[0], i_pc_sequential[31:INDEX_W + 1], i_pc_sequential[0]};
+	wire unused = &{1'b0, i_pc[0], i_update_pc[0]};
 	always @(*) begin
 		if (_sv2v_0)
 			;
-		write_entry = {i_update_pc[31:INDEX_W + 1], i_update_thumb, i_update_target, i_update_kind};
+		write_entry = {1'b1, gen, i_update_pc[31:INDEX_W + 1], i_update_thumb, i_update_target, i_update_kind};
 	end
 	arm925t_ram_nopipe #(
-		.WIDTH(((TAG_W + 34) >= 0 ? TAG_W + 35 : 1 - (TAG_W + 34))),
+		.WIDTH(((((1 + GEN_W) + TAG_W) + 34) >= 0 ? ((1 + GEN_W) + TAG_W) + 35 : 1 - (((1 + GEN_W) + TAG_W) + 34))),
 		.DEPTH(ENTRIES)
 	) u_entries(
 		.i_clk(i_clk),
@@ -11140,34 +11128,15 @@ module arm925t_predict (
 		.i_rd_addr(rd_index),
 		.o_rd_data(read_entry)
 	);
-	always @(*) begin
-		if (_sv2v_0)
-			;
-		valid_next = valid;
-		if (write_enable)
-			valid_next[wr_index] = 1'b1;
-	end
 	always @(posedge i_clk) begin
 		if (i_reset || i_clear)
-			valid <= {ENTRIES {1'b0}};
-		else
-			valid <= valid_next;
+			gen <= gen + 1'b1;
 		if (i_lookup) begin
 			read_pc <= i_pc;
 			read_thumb <= i_thumb;
 		end
 	end
-	(* dont_retime *) reg read_valid_bit;
-	wire valid_redirect = valid[i_pc_redirect[INDEX_W:1]] || (write_enable && (wr_index == i_pc_redirect[INDEX_W:1]));
-	wire valid_predicted = valid[o_target[INDEX_W:1]] || (write_enable && (wr_index == o_target[INDEX_W:1]));
-	wire valid_sequential = valid[i_pc_sequential[INDEX_W:1]] || (write_enable && (wr_index == i_pc_sequential[INDEX_W:1]));
-	wire valid_launch = (i_sel_redirect ? valid_redirect : (i_sel_predicted ? valid_predicted : valid_sequential));
-	always @(posedge i_clk)
-		if (i_reset || i_clear)
-			read_valid_bit <= 1'b0;
-		else if (i_lookup)
-			read_valid_bit <= valid_launch;
-	assign o_hit = (read_valid_bit && (read_entry[TAG_W + 34-:((TAG_W + 34) >= 35 ? TAG_W + 0 : 36 - (TAG_W + 34))] == read_pc[31:INDEX_W + 1])) && (read_entry[34] == read_thumb);
+	assign o_hit = ((read_entry[1 + (GEN_W + (TAG_W + 34))] && (read_entry[GEN_W + (TAG_W + 34)-:((GEN_W + (TAG_W + 34)) >= (TAG_W + 35) ? ((GEN_W + (TAG_W + 34)) - (TAG_W + 35)) + 1 : ((TAG_W + 35) - (GEN_W + (TAG_W + 34))) + 1)] == gen)) && (read_entry[TAG_W + 34-:((TAG_W + 34) >= 35 ? TAG_W + 0 : 36 - (TAG_W + 34))] == read_pc[31:INDEX_W + 1])) && (read_entry[34] == read_thumb);
 	wire [(2 + ((1 << HISTORY) * 2)) - 1:0] counters_read;
 	wire [(2 + ((1 << HISTORY) * 2)) - 1:0] counters_old;
 	reg [(2 + ((1 << HISTORY) * 2)) - 1:0] counters_new;

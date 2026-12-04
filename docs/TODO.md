@@ -190,9 +190,10 @@ Found by QDProbe on 2026-11-30. The aim is never below the phone.
   into the fetch address; left until the cycle accountant shows whether
   it matters).
 - [ ] A jump by a register (add pc, pc, register) costs 10 clocks against
-  3. It is predicted from the 256-entry table like any branch, and the
-  probe's sled has more jump sites than the table tells apart (hence
-  one layout only). Since 2026-12-03 (branch `accuracy`, not merged) an
+  3. It is predicted from the table like any branch, and the probe's
+  sled had more jump sites than the table of 256 told apart (32 of the
+  stubs; the table has 2,048 entries since 2026-12-04, TABLE_2048 in
+  docs/CPU.md, which tells 256 of them apart: not yet on the board). Since 2026-12-03 (branch `accuracy`, not merged) an
   unpredicted one and a `mov pc` with the wrong target are redirected
   from A, 9 clocks in place of 11; a predicted `add pc` with the wrong
   target and a load into the PC still wait for retirement. On the board

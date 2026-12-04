@@ -6,10 +6,8 @@ module predict_tb;
     logic [1:0] i_update_state=0, i_update_kind=0, i_repair_action=0;
     logic [2:0] i_repair_pointer=0;
     logic [3:0] i_repair_count=0;
-    // The predictor in the core's configuration (its defaults); the bench
-    // looks up i_pc itself, as a redirect candidate.
-    wire [31:0] i_pc_redirect=i_pc, i_pc_sequential=32'd0;
-    wire i_sel_redirect=1'b1, i_sel_predicted=1'b0;
+    // The predictor in the core's configuration (its defaults: 2,048
+    // entries, so 32'h1100 shares an entry with 32'h100).
     wire o_hit,o_taken;
     wire [31:0] o_target;
     wire [1:0] o_state,o_kind;
@@ -46,7 +44,7 @@ module predict_tb;
         lookup(32'h100); check(!o_hit && !o_taken,"reset miss");
         train(32'h100,32'h180);
         lookup(32'h100); check(o_hit && o_taken && o_target==32'h180 && o_state==3,"one-edge lookup; a new taken entry's history is taken, taken");
-        lookup(32'h300); check(!o_hit,"full source tag rejects index alias");
+        lookup(32'h1100); check(!o_hit,"full source tag rejects index alias");
         lookup(32'h100,1); check(!o_hit,"source instruction state is tagged");
         // Same-edge write-first read must survive a disabled read clock.
         i_pc=32'h100; i_thumb=0; i_lookup=1;
@@ -54,7 +52,7 @@ module predict_tb;
         tick(); i_lookup=0; i_update=0;
         check(o_taken && o_target==32'h1c0,"same-edge write-first");
         repeat(5) begin tick(); check(o_taken && o_target==32'h1c0,"collision output holds"); end
-        train(32'h300,32'h400);
+        train(32'h1100,32'h400);
         check(o_taken && o_target==32'h1c0,"held output unaffected by later alias write");
         lookup(32'h100); check(!o_hit,"replacement observed on next lookup");
         // DIR_HISTORY against the bench's copy of the set, from a new
@@ -115,11 +113,21 @@ module predict_tb;
         check(wrong==0,"an alternating branch in a short loop is predicted once learned");
         i_update_hit=0; i_update_taken=1;
         // Exercise all indexes and high address bits independently of source code.
-        for(int n=0;n<256;n++) train(32'hfe000000+32'(n*2),32'h20000000+32'(n*4),1'(n%2));
-        for(int n=0;n<256;n++) begin
+        for(int n=0;n<2048;n++) train(32'hfe000000+32'(n*2),32'h20000000+32'(n*4),1'(n%2));
+        for(int n=0;n<2048;n++) begin
             lookup(32'hfe000000+32'(n*2),1'(n%2));
-            check(o_taken && o_target==32'h20000000+32'(n*4),"all 256 entries");
+            check(o_taken && o_target==32'h20000000+32'(n*4),"all 2,048 entries");
         end
+        // TABLE_2048: an entry is valid by the number of the last clear at
+        // its writing; the sixteenth clear from there makes it count again.
+        train(32'h7000,32'h7100);
+        for(int n=0;n<15;n++) begin
+            i_clear=1; tick(); i_clear=0;
+            lookup(32'h7000); check(!o_hit,"an entry from before a clear is not valid");
+        end
+        i_clear=1; tick(); i_clear=0;
+        lookup(32'h7000); check(o_hit && o_target==32'h7100,"the clears' number has come round");
+        train(32'hfe000000,32'h20000000);
         i_clear=1; tick(); i_clear=0;
         check(!o_hit && o_count==0,"clear invalidates held entry and RAS");
         lookup(32'hfe000000);

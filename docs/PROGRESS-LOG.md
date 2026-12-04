@@ -13269,3 +13269,66 @@ before it; the phone in brackets.
   before (9.35, 1.80, 37.36, 38.22). Tony Hawk into play.
 - Twenty seeds with the kept predictor: worse corner mean -2.340 ns,
   best -1.984 (seed 120): the gate's tree was a good draw.
+
+**How many branches the table misses** (`model/plugins/btbsim.c`,
+`model/tools/btbstat.py`, `NGAGE_BTBSIM`; key script
+`model/keys/spmark04.txt`). The model runs SPMark04 from the bench card
+and the plugin puts every branch through tables of the core's shape (the
+address bits above bit 0 as index, the whole address as tag, a two-bit
+counter, a return stack of eight; the two-outcome history is not in it).
+A branch costs the ARM9 3 cycles taken and 1 not; the pipeline 1 clock
+predicted, about 4 for an unconditional direct branch without an entry
+(decode redirects it) and about 8 otherwise. Clocks lost to the ARM9 by
+that count, as a share of the phone's time at 1.7 clocks an instruction:
+
+| table | 3D Game | FillRate | PolyCount |
+| --- | --- | --- | --- |
+| 256, emptied at every exception | 6.0 % | 5.8 % | 4.0 % |
+| 256 by 8:1 | 5.2 % | 4.9 % | 3.6 % |
+| 256, ARM code by 9:2 | 4.6 % | 4.5 % | 3.0 % |
+| 1,024 by 10:1 | 3.9 % | 3.9 % | 2.3 % |
+| 2,048 by 11:1 | 3.6 % | 3.7 % | 2.0 % |
+| 4,096 by 12:1 | 3.5 % | 3.6 % | 1.9 % |
+| no limit | 3.4 % | 3.5 % | 1.8 % |
+
+- The tests have 60 to 81 branches in 1,000 instructions, two thirds
+  taken; their code is ARM (the index by 9:2 does what twice the
+  entries do).
+- With 256 entries 12 to 20 % of the taken branches had no prediction
+  that a table without a limit gives; with 2,048, 1 to 2 %.
+- What no table gives back is direction: a conditional branch predicted
+  the wrong way, 7 clocks over the ARM9 when it was not taken. That is
+  the 3.4 % and where a shorter redirect would count.
+- The first row is roughly the core before PRED_KEEP (the kernel's mode
+  changes come with its exceptions).
+
+**The table at 2,048 entries** (TABLE_2048). ENTRIES is the module's
+parameter, so the size is one number; the 256 valid flip-flops are what
+could not grow with it (read for three launch candidates each clock).
+An entry now carries a written bit and the number of the last clear at
+its writing, four bits, compared beside the tag; the launch candidates'
+ports are gone. Seven more RAM blocks by the entries' and counters'
+sizes.
+- `predict_tb`: its aliases are 4 KB apart now, all 2,048 entries, and
+  the clears' number coming round after sixteen.
+- The return-stack miter's reference gets the same change (its patch
+  made by the same replacements); the fetch miter's reference loses the
+  two port lines; both pass, with the payload proof.
+- `arm9_pcjump`'s branch that takes an entry is 4 KB away. The 32-bit
+  pattern's window is 531 clocks for 538.
+
+**The kept predictor on the board** (cb0e486, seed 120, from RAM;
+`core-predkeep-seed120-real-20261204.txt`): nothing moved. SPMark04
+with the phone's setting 3D Game 8.41 fps, FillRate 1.67, PolyCount
+26.37, 2D Image 37.41 (the gate's build: 8.41, 1.66, 26.45, 37.41), and
+User::TickCount is 74.1 clocks as on every build. So the kernel's quick
+calls do not go through the SPSR, mode and domain writes that emptied
+the predictor (those are on its slower paths), and the row of the
+replay that empties the table at every exception was too hard on the
+core as it was. The change stays, for being right; it is not where the
+time goes.
+- Checks with the table of 2,048: CPU suite 384 of 384 in the four
+  runs, units, lint, the bus bench, `make test`, flashcopy 8,031,762
+  clocks, dfill 6,582,173.
+- Twenty seeds: worse corner mean -2.400 ns, best -1.845 (seed 1337);
+  496 of 553 RAM blocks (484 before).

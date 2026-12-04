@@ -89,8 +89,7 @@ tb = '''module pair(output logic done);
     wire hit[2],taken[2]; wire [31:0] target[2]; wire [1:0] state[2],kind[2]; wire [2:0] pointer[2]; wire [3:0] count[2];
     for(genvar g=0;g<2;g++)begin:copy
         arm925t_predict u(.i_clk(clk),.i_reset(reset),.i_clear(clear),.i_lookup(lookup),.i_pc(pc),
-            .i_pc_redirect(pc_redirect),.i_pc_sequential(pc_sequential),.i_sel_redirect(sel_redirect),
-            .i_sel_predicted(sel_predicted),.i_thumb(thumb),.i_accept(accept),.i_update(update),
+            .i_thumb(thumb),.i_accept(accept),.i_update(update),
             .i_update_pc(u_pc[g]),.i_update_target(u_target[g]),.i_update_thumb(u_thumb[g]),
             .i_update_taken(u_taken[g]),.i_update_hit(u_hit[g]),.i_update_state(u_state[g]),.i_update_kind(u_kind[g]),
             .i_repair(repair),.i_repair_pointer(repair_pointer),.i_repair_count(repair_count),

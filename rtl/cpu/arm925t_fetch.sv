@@ -170,8 +170,6 @@ module arm925t_fetch #(
     arm925t_predict u_predict (
             .i_clk(i_clk), .i_reset(i_reset), .i_clear(i_predictor_clear),
             .i_lookup(advance), .i_pc(launch_pc), .i_thumb(launch_thumb),
-            .i_pc_redirect(i_redirect_target), .i_pc_sequential(sequential_pc),
-            .i_sel_redirect(i_redirect), .i_sel_predicted(predicted),
             .i_accept(advance && f1.valid && !i_redirect && !retry && !killed),
             .i_update(i_update), .i_update_pc(i_update_pc), .i_update_target(i_update_target),
             .i_update_thumb(i_update_thumb), .i_update_taken(i_update_taken),

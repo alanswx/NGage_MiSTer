@@ -3,7 +3,7 @@
 @ execute settles it when it is a MOV, or when nothing was predicted for it;
 @ a predicted ADD is checked at retirement. Each form with a target that
 @ stays, a target that changes at every visit, and a site the predictor has
-@ lost between visits (a branch 1 KB away takes its entry).
+@ lost between visits (a branch 4 KB away takes its entry: the table has 2,048 entries by the address bits 11:1).
 @@ bench: --arm9-cycles --arm9-cycle-model units/arm9_pcjump-cycles.txt
     .include "test.inc"
     .include "mmu.inc"
@@ -149,13 +149,13 @@ thumb_done:
     JCASE mov_stable, mov pc,r3
     .balign 16
     JCASE mov_change, mov pc,r3
-    .balign 1024
+    .balign 4096
     JCASE add_cold, add pc,pc,r2
-    .balign 1024
+    .balign 4096
     JEVICT add_cold
-    .balign 1024
+    .balign 4096
     JCASE mov_cold, mov pc,r3
-    .balign 1024
+    .balign 4096
     JEVICT mov_cold
 
     .thumb
@@ -210,13 +210,13 @@ thumb_main:
     TCASE mov_stable, mov pc,r3
     .balign 16
     TCASE mov_change, mov pc,r3
-    .balign 1024
+    .balign 4096
     TCASE add_cold, add pc,r2
-    .balign 1024
+    .balign 4096
     TEVICT add_cold
-    .balign 1024
+    .balign 4096
     TCASE mov_cold, mov pc,r3
-    .balign 1024
+    .balign 4096
     TEVICT mov_cold
 
     .section .rodata

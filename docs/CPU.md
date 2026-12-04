@@ -183,11 +183,22 @@ It has a branch predictor (the ARM925T has none) and a fetch queue
 between F2 and D1. A correctly predicted branch loses no fetch slot. CP15
 operations are carried out in order while the pipeline waits.
 
-The predictor (`arm925t_predict`) is a table of 256 entries, one for a
-branch address by its bits 8:1 with the rest as a tag, each with the
+The predictor (`arm925t_predict`) is a table of 2,048 entries, one for a
+branch address by its bits 11:1 with the rest as a tag, each with the
 target, the kind (call, return, other) and a two-bit counter, and a
 return stack of eight entries. (The core's parameters BP_ENTRIES = 512 and
-RAS_DEPTH = 4 reach nothing; these are the module's own sizes.) Since
+RAS_DEPTH = 4 reach nothing; these are the module's own sizes.) It had
+256 entries by the bits 8:1 until 2026-12-04 (TABLE_2048): the phone's
+ARM9 pays 3 cycles for every taken branch and 1 for an untaken one, this
+pipeline 1 clock for a branch it predicted and 4 to 8 for one it did
+not, and with 256 entries SPMark04's 3D tests left a third more of their
+taken branches without a prediction than a table without a limit would
+(`model/plugins/btbsim.c` puts the model's branches through tables of
+several sizes; the figures are in the log of that day). 2,048 are within
+a tenth of that limit. An entry is valid by the number of the last clear
+at its writing, kept in the entry: the 256 valid flip-flops and the three
+256:1 selects that read them for the next fetch's candidates are gone.
+Since
 2026-12-04 a branch's own last two outcomes take part in its direction
 (DIR_HISTORY): beside the entry lie those two outcomes and a two-bit
 counter for each of their four values, and where the counter they select

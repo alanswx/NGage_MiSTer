@@ -6,7 +6,7 @@
 # change: the predictor holds the other target. A MOV is redirected from
 #   execute (9, and 10 with the instruction more on the longer path); an
 #   ADD is found at retirement (11 and 12).
-# cold: nothing predicted (a branch 1 KB away has taken the entry):
+# cold: nothing predicted (a branch 4 KB away has taken the entry):
 #   redirected from execute, 9. Before 2026-12-03 every wrong or missing
 #   prediction of these waited for retirement: 11 (12).
 add_stable 2 2 2 2
