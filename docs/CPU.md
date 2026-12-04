@@ -280,6 +280,29 @@ bus keeps the phone's pace itself (`rtl/upp/upp_bus.sv`, PACE). With "CPU caches
 32 KB" the account is off and the pipeline runs as described above: that
 setting is the fast one.
 
+**The line behind a jump** (FILL_GATE in `arm925t_core`, with the cycle
+counts). The fetch runs up to a dozen instructions ahead of execute (the
+queue's eight, decode's two, D2 and S), the ARM9's two. A fetch that
+missed used to start its line fill at once, so a jump the predictor had
+not seen cost a fill of the line behind it before its target could be
+fetched: 16 clocks at the phone's pace, and a line of the cache. The
+phone fills that line only when the jump is one of the last two words of
+its own line. So with the cycle counts on, the I-cache leaves a missing
+lookup unanswered until no more than two instructions stand between the
+fetch and the end of A (what the ARM9 would be fetching), and a redirect
+before that takes the lookup away. The wait is the pipeline's own time,
+not a memory wait: the instructions ahead are executing. QDProbe's two
+sleds on the system bench (`make -C sim dfill`, sa and sb): 43.5 clocks a
+stub where the jump is the stub's third word (the phone 40.6) and 23.3
+where it is the second (20.6); both were 42.5 on the board before. The
+flash sector-copy bench makes 25 % fewer line fills in the same number
+of clocks (there the fills behind jumps ran under its data reads). What
+it costs: after the fill the missing word has the whole
+pipeline to cross and only two instructions were left to cover that, so
+straight code that misses every line takes 3 clocks a line more (ifill
+10.1 against 7.1) where nothing around it leaves the count a clock to
+give back. Test `arm9_fill_gate_rtl` counts the lines filled.
+
 `arm9_phone` runs QDProbe's 28 CPU kernels, 16 passes each: with the
 account on every window is the phone's measured figure (the loop of
 subs and bne 4 clocks a pass, four taken branches 16, four multiplies
@@ -614,7 +637,9 @@ What the phone showed beyond the table:
 - A store allocates no line, and a load after it still misses, as here
   with W set.
 - The phone completes the fill of a line it fetched behind a taken
-  branch. This CPU does not.
+  branch. With the cycle counts this CPU fills that line when the phone
+  does (FILL_GATE above); with "CPU caches: 32 KB" it fills the line
+  behind every jump the predictor had not seen.
 - Three lines in one D set miss every time on the phone, as with this
   CPU's LRU. Three lines in one I set miss two times in three on the
   phone (random replacement gives that) and every time here.

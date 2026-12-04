@@ -9,7 +9,7 @@
 # (This test's start-up leaves clocks owed, so most of its windows are
 # measured while the pipeline runs freely; arm9_phone is the test of the
 # ARM9's counts themselves.)
-tail1 5 5 4 4
-tail3 7 7 6 6
+tail1 4
+tail3 6
 tail1_shift 5
 tail3_shift 7

@@ -46,7 +46,7 @@ tb = '''module miter(output logic done);
         .i_update_state(u_state),.i_update_kind(u_kind),.i_data(data),.i_ack(ack),.i_error(error),.i_retry(retry), \\
         .i_fill_pending(fill_pending),.i_fill_done(fill_done),.i_fill_fault(fill_fault),.i_ready(ready)
     gold_fetch gold (`IN, ''' + ports('g') + ''');
-    arm925t_fetch dut (`IN, ''' + ports('d') + ''');
+    arm925t_fetch dut (`IN, .o_queued(), ''' + ports('d') + ''');
     integer rng=32'h0f37,cycle,pushes=0,pops=0,at_head=0,full=0,done_in_queue=0,done_in_stage=0,redirect_after=0,pop_after=0,redirects=0,retries=0,resets=0,reset_push=0;
     // xorshift32: $random's low bits repeat from call to call, and the conditions here are made of them
     logic [31:0] xs=32'h2545f491;

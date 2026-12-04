@@ -247,6 +247,7 @@ logic arm9_data_stall, data_fill_busy, data_post_full;
 logic [31:0] ic_data_early;
 logic ic_hit;
 logic            icache_fill_pending, icache_fill_done, icache_fill_fault;
+logic            instr_fill_ok, icache_gate;   // FILL_GATE
 logic            cpu_dwe_check, cpu_dre_check;
 logic            s_reset, s_fiq, s_irq;
 logic            cpu_align_fault;   // ARM925T
@@ -306,6 +307,8 @@ arm925t_core #(
 .o_dbg_wb_cpsr_nxt      (o_dbg_wb_cpsr_nxt),
 .o_dbg_stall            (o_dbg_stall),
 .o_dbg_fetch            (dbg_fetch),
+.o_instr_fill_ok        (instr_fill_ok),
+.i_icache_gate          (icache_gate),
 
 // Clock and reset.
 .o_data_stall           (arm9_data_stall),
@@ -635,6 +638,8 @@ u_code_cache (
 .o_dbg_icache      (dbg_icache),
 .o_err2            (icache_err2),
 .o_fill_pending    (icache_fill_pending),
+.i_fill_ok         (instr_fill_ok),
+.o_gate            (icache_gate),
 .o_fill_done       (icache_fill_done),
 .o_fill_fault      (icache_fill_fault),
 

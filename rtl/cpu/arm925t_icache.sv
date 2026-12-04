@@ -74,6 +74,8 @@ output  logic [7:0]      o_fsr,
 output  logic [31:0]     o_far,
 output  logic            o_err2,
 output  logic            o_fill_pending, o_fill_done, o_fill_fault,
+input   logic            i_fill_ok,     // ARM925T, FILL_GATE (arm925t_core)
+output  logic            o_gate,        // ... a lookup left unanswered now is a miss the gate may hold
 // [0] demand completion, [1] demand wait, [2] wait selected onto this
 // wrapper's bus, [3] I-TLB walk beat (ACK or ERR).
 output  logic [3:0]      o_dbg_icache,
@@ -213,6 +215,7 @@ arm925t_icache_fsm #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE_LI
         .i_busy                 (tlb_busy),
         .o_err2                 (o_err2),
         .o_fill_pending         (o_fill_pending),
+        .i_fill_ok              (i_fill_ok),
         .o_fill_done            (o_fill_done),
         .o_fill_fault           (o_fill_fault),
         .o_dbg_icache           (o_dbg_icache[1:0]),
@@ -322,6 +325,11 @@ arm925t_cache_tag_ram #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE
 // on the permission-check edge, without changing the shared compare logic.
 // Misses and uncached responses continue through the FSM's normal response.
 assign o_data_early = raw_cache_word_sel ? raw_cache_words[(WAYS > 1) ? 1 : 0] : raw_cache_words[0];
+// ARM925T, FILL_GATE: idle with a cacheable lookup and no maintenance
+// asked. Without an answer in such a clock the lookup is a miss (a hit, a
+// fault and a busy TLB are answered), so the core knows the wait for the
+// gate from an uncached fetch's first clock.
+assign o_gate = idle && i_cache_en && tlb_cacheable && !i_cache_inv_req && !i_cache_clean_req;
 assign o_hit = idle && i_cache_en && tlb_cacheable &&
                tr_cache_hit && !tlb_busy && !tlb_fault;
 generate if (1) begin : g_short_response

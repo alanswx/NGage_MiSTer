@@ -11,4 +11,4 @@
 # ARM9's counts themselves.)
 branch_no_registers 3
 thumb_bl_cross_word 3
-thumb_bl_same_word 4 4 3 3
+thumb_bl_same_word 3

@@ -1603,7 +1603,9 @@ module arm925t_core (
 	o_dbg_wb_cpsr,
 	o_dbg_wb_cpsr_nxt,
 	o_dbg_stall,
-	o_dbg_fetch
+	o_dbg_fetch,
+	o_instr_fill_ok,
+	i_icache_gate
 );
 	reg _sv2v_0;
 	parameter [31:0] DATA_CACHE_SIZE = 8192;
@@ -1728,6 +1730,8 @@ module arm925t_core (
 	output wire [31:0] o_dbg_wb_cpsr_nxt;
 	output wire [7:0] o_dbg_stall;
 	output wire [1:0] o_dbg_fetch;
+	output wire o_instr_fill_ok;
+	input wire i_icache_gate;
 	wire d_ready;
 	wire d_valid;
 	wire [31:0] d_pc;
@@ -1753,9 +1757,20 @@ module arm925t_core (
 	wire [1:0] d_use_load;
 	(* dont_retime *) reg mem_wait;
 	wire reload_store;
+	wire [3:0] f_ahead;
+	reg [7:0] gate_wait;
+	wire a_a_valid;
+	wire few_ahead = ({1'b0, f_ahead} + {4'd0, a_a_valid}) <= 5'd2;
+	assign o_instr_fill_ok = (!i_account || few_ahead) || (gate_wait == 8'hff);
+	wire fill_gated = i_icache_gate && !o_instr_fill_ok;
+	always @(posedge i_clk)
+		if ((i_reset || o_instr_fill_ok) || !o_dbg_fetch[1])
+			gate_wait <= 0;
+		else
+			gate_wait <= gate_wait + 1'b1;
 	wire request;
 	wire request_done;
-	always @(posedge i_clk) mem_wait <= !i_reset && ((((request && !request_done) || i_data_fill_busy) || o_dbg_fetch[1]) || (i_data_post_full && reload_store));
+	always @(posedge i_clk) mem_wait <= !i_reset && ((((request && !request_done) || i_data_fill_busy) || (o_dbg_fetch[1] && !fill_gated)) || (i_data_post_full && reload_store));
 	wire [15:0] d_forward_match;
 	wire [19:0] d_forward_grant;
 	reg [3:0] forward_write;
@@ -1826,7 +1841,6 @@ module arm925t_core (
 	wire [31:0] a_btb_target;
 	wire [1:0] a_btb_state;
 	wire [1:0] a_btb_kind;
-	wire a_a_valid;
 	wire a_a_can_finish;
 	wire [1:0] a_s_write;
 	wire [11:0] a_a_dest;
@@ -2692,7 +2706,8 @@ module arm925t_core (
 		.o_address(f_address),
 		.o_request(o_instr_wb_stb),
 		.o_stall(o_code_stall),
-		.o_dbg_fetch(o_dbg_fetch)
+		.o_dbg_fetch(o_dbg_fetch),
+		.o_ahead(f_ahead)
 	);
 	arm925t_execute u_execute(
 		.i_pending(d_pending),
@@ -6037,6 +6052,7 @@ module arm925t_decode (
 	o_ras_pointer,
 	o_ras_count,
 	o_hazard,
+	o_held,
 	o_redirect,
 	o_redirect_thumb,
 	o_redirect_target,
@@ -6141,6 +6157,7 @@ module arm925t_decode (
 	output wire [2:0] o_ras_pointer;
 	output wire [3:0] o_ras_count;
 	output wire o_hazard;
+	output wire [2:0] o_held;
 	output wire o_redirect;
 	output wire o_redirect_thumb;
 	output wire [31:0] o_redirect_target;
@@ -7103,6 +7120,7 @@ module arm925t_decode (
 			redirect_ff[5-:4] <= (d2_late ? d2[135-:4] : admitted[135-:4]);
 			redirect_ff[1-:2] <= (d2_late ? ((d2[131-:4] == K_BL_SUFFIX) || d2[333] ? 2'd1 : 2'd0) : ((admitted[131-:4] == K_BL_SUFFIX) || admitted[333] ? 2'd1 : 2'd0));
 		end
+	assign o_held = ({1'b0, count} + {2'd0, d2_valid}) + {2'd0, out_valid};
 	assign o_valid = out_valid;
 	assign o_pc = issued[372-:32];
 	assign o_instruction = issued[340-:32];
@@ -8316,6 +8334,7 @@ module arm925t_fetch (
 	o_request,
 	o_stall,
 	o_dbg_fetch,
+	o_queued,
 	i_ready,
 	o_valid,
 	o_pc,
@@ -8363,6 +8382,7 @@ module arm925t_fetch (
 	output wire o_request;
 	output wire o_stall;
 	output wire [1:0] o_dbg_fetch;
+	output wire [3:0] o_queued;
 	input wire i_ready;
 	output wire o_valid;
 	output wire [31:0] o_pc;
@@ -8414,6 +8434,7 @@ module arm925t_fetch (
 	assign o_request = (f2[35] && !killed) && !i_redirect;
 	assign o_stall = ((count == 8) && !killed) || (f2[35] && !i_ack);
 	assign o_dbg_fetch = {f2[35] && !i_ack, (count == 8) && !killed};
+	assign o_queued = count;
 	assign advance = !o_stall;
 	assign retry = (((f2[35] && i_ack) && i_retry) && !killed) && !i_redirect;
 	assign push = (((((f2[35] && i_ack) && !i_retry) && advance) && !killed) && !i_redirect) && (f2[33-:2] == epoch);
@@ -8747,7 +8768,8 @@ module arm925t_front_decode (
 	o_address,
 	o_request,
 	o_stall,
-	o_dbg_fetch
+	o_dbg_fetch,
+	o_ahead
 );
 	parameter [31:0] RESET_VECTOR = 0;
 	input wire i_clk;
@@ -8868,6 +8890,10 @@ module arm925t_front_decode (
 	output wire o_request;
 	output wire o_stall;
 	output wire [1:0] o_dbg_fetch;
+	output wire [3:0] o_ahead;
+	wire [3:0] f_queued;
+	wire [2:0] o_held;
+	assign o_ahead = f_queued + {1'b0, o_held};
 	wire f_valid;
 	wire f_thumb;
 	wire f_fault;
@@ -8912,6 +8938,7 @@ module arm925t_front_decode (
 		.o_request(o_request),
 		.o_stall(o_stall),
 		.o_dbg_fetch(o_dbg_fetch),
+		.o_queued(f_queued),
 		.i_ready(o_ready),
 		.o_valid(f_valid),
 		.o_pc(f_pc),
@@ -9022,6 +9049,7 @@ module arm925t_front_decode (
 		.o_ras_pointer(o_ras_pointer),
 		.o_ras_count(o_ras_count),
 		.o_hazard(o_hazard),
+		.o_held(o_held),
 		.o_redirect(o_redirect),
 		.o_redirect_thumb(o_redirect_thumb),
 		.o_redirect_target(o_redirect_target),
@@ -9047,6 +9075,7 @@ module arm925t_icache_fsm (
 	o_fsr,
 	o_far,
 	o_err2,
+	i_fill_ok,
 	o_fill_pending,
 	o_fill_done,
 	o_fill_fault,
@@ -9123,6 +9152,7 @@ module arm925t_icache_fsm (
 	output reg [7:0] o_fsr;
 	output reg [31:0] o_far;
 	output reg o_err2;
+	input wire i_fill_ok;
 	output wire o_fill_pending;
 	output wire o_fill_done;
 	output wire o_fill_fault;
@@ -9645,7 +9675,9 @@ module arm925t_icache_fsm (
 									o_cache_way = i_cache_way;
 								end
 							default:
-								if (i_cache_tag_valid && cache_dirty) begin
+								if (!i_fill_ok)
+									;
+								else if (i_cache_tag_valid && cache_dirty) begin
 									adr_ctr_nxt = 0;
 									state_nxt = CLEAN_SINGLE;
 								end
@@ -9869,6 +9901,8 @@ module arm925t_icache (
 	o_fill_pending,
 	o_fill_done,
 	o_fill_fault,
+	i_fill_ok,
+	o_gate,
 	o_dbg_icache,
 	i_mmu_en,
 	i_cache_en,
@@ -9937,6 +9971,8 @@ module arm925t_icache (
 	output wire o_fill_pending;
 	output wire o_fill_done;
 	output wire o_fill_fault;
+	input wire i_fill_ok;
+	output wire o_gate;
 	output wire [3:0] o_dbg_icache;
 	input wire i_mmu_en;
 	input wire i_cache_en;
@@ -10252,6 +10288,7 @@ module arm925t_icache (
 		.i_busy(tlb_busy),
 		.o_err2(o_err2),
 		.o_fill_pending(o_fill_pending),
+		.i_fill_ok(i_fill_ok),
 		.o_fill_done(o_fill_done),
 		.o_fill_fault(o_fill_fault),
 		.o_dbg_icache(o_dbg_icache[1:0]),
@@ -10348,6 +10385,7 @@ module arm925t_icache (
 		.i_wb_ack(wb_ack[1])
 	);
 	assign o_data_early = (raw_cache_word_sel ? raw_cache_words[(WAYS > 1 ? 1 : 0) * 32+:32] : raw_cache_words[0+:32]);
+	assign o_gate = (((idle && i_cache_en) && tlb_cacheable) && !i_cache_inv_req) && !i_cache_clean_req;
 	assign o_hit = ((((idle && i_cache_en) && tlb_cacheable) && tr_cache_hit) && !tlb_busy) && !tlb_fault;
 	generate
 		if (1) begin : g_short_response
@@ -14071,6 +14109,8 @@ module arm925t_top (
 	wire icache_fill_pending;
 	wire icache_fill_done;
 	wire icache_fill_fault;
+	wire instr_fill_ok;
+	wire icache_gate;
 	wire cpu_dwe_check;
 	wire cpu_dre_check;
 	wire s_reset;
@@ -14126,6 +14166,8 @@ module arm925t_top (
 		.o_dbg_wb_cpsr_nxt(o_dbg_wb_cpsr_nxt),
 		.o_dbg_stall(o_dbg_stall),
 		.o_dbg_fetch(dbg_fetch),
+		.o_instr_fill_ok(instr_fill_ok),
+		.i_icache_gate(icache_gate),
 		.o_data_stall(arm9_data_stall),
 		.i_data_fill_busy(data_fill_busy),
 		.i_data_post_full(data_post_full),
@@ -14400,6 +14442,8 @@ module arm925t_top (
 		.o_dbg_icache(dbg_icache),
 		.o_err2(icache_err2),
 		.o_fill_pending(icache_fill_pending),
+		.i_fill_ok(instr_fill_ok),
+		.o_gate(icache_gate),
 		.o_fill_done(icache_fill_done),
 		.o_fill_fault(icache_fill_fault),
 		.o_wb_stb(),

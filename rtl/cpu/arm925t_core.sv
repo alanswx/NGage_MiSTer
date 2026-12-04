@@ -231,7 +231,11 @@ output  logic [31:0]                     o_dbg_wb_cpsr_nxt,
 // issue, shifter and decode stalls, the ALU's flush (a branch the predictor
 // got wrong) and the writeback's (an exception, a CP15 fence).
 output  logic [7:0]                      o_dbg_stall,
-output logic [1:0] o_dbg_fetch
+output logic [1:0] o_dbg_fetch,
+// FILL_GATE: the I-cache may start a line fill; a lookup it leaves
+// unanswered now is a miss
+output logic o_instr_fill_ok,
+input logic i_icache_gate
 
 );
 
@@ -266,8 +270,30 @@ output logic [1:0] o_dbg_fetch
     // clock late, not short.
     (* dont_retime *) logic mem_wait;
     logic reload_store;
+    // FILL_GATE. This pipeline fetches up to a dozen instructions ahead of
+    // execute, the ARM9 two. A fetch that missed started its line fill at
+    // once, also when an instruction ahead of it then jumped away: a jump
+    // the predictor had not seen cost a fill of the line behind it (16
+    // clocks at the phone's pace, and a line of the cache) before its
+    // target could be fetched. The phone fills that line only when the
+    // jump is one of the last two words of its line (QDProbe's two sleds:
+    // 40.6 clocks a stub against 20.6; this CPU 42.5 for both on the
+    // board, 2026-12-04). With the ARM9's cycle counts a fill starts when
+    // the missing word is what the ARM9 would be fetching: no more than
+    // two instructions between the fetch and the end of A. Until then the
+    // I-cache leaves the lookup unanswered, and a redirect takes it away.
+    // The wait is the pipeline's own time (the instructions ahead are
+    // executing), not memory's. After 255 clocks the fill starts anyway.
+    logic [3:0] f_ahead;
+    logic [7:0] gate_wait;
+    wire few_ahead=({1'b0,f_ahead}+{4'd0,a_a_valid})<=5'd2;
+    assign o_instr_fill_ok=!i_account||few_ahead||gate_wait==8'hFF;
+    wire fill_gated=i_icache_gate&&!o_instr_fill_ok;
     always_ff @(posedge i_clk)
-        mem_wait<=!i_reset&&((request&&!request_done)||i_data_fill_busy||o_dbg_fetch[1]||
+        if(i_reset||o_instr_fill_ok||!o_dbg_fetch[1])gate_wait<=0;
+        else gate_wait<=gate_wait+1'b1;
+    always_ff @(posedge i_clk)
+        mem_wait<=!i_reset&&((request&&!request_done)||i_data_fill_busy||(o_dbg_fetch[1]&&!fill_gated)||
             (i_data_post_full&&reload_store));
     logic [3:0][1:0][1:0] d_forward_match;
     logic [3:0][4:0] d_forward_grant;
@@ -1034,7 +1060,7 @@ output logic [1:0] o_dbg_fetch
         .o_address_check(f_address_check),
         .o_address(f_address),
         .o_request(o_instr_wb_stb),
-        .o_stall(o_code_stall),.o_dbg_fetch(o_dbg_fetch)
+        .o_stall(o_code_stall),.o_dbg_fetch(o_dbg_fetch),.o_ahead(f_ahead)
     );
     arm925t_execute u_execute (
         .i_pending(d_pending),.i_admit(backend_ready),.i_load_wait(d_load_wait),

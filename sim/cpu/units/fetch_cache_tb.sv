@@ -16,7 +16,7 @@ module fetch_cache_tb;
     logic [31:0] bus_data=0;
     int cycles=0,checks=0,beats=0;
     arm925t_fetch frontend (
-        .i_clk(clk),.i_reset(reset),.i_redirect(redirect),.i_redirect_thumb(1'b0),
+        .i_clk(clk),.i_reset(reset),.i_redirect(redirect),.i_redirect_thumb(1'b0),.o_queued(),
         .i_redirect_target(target),.i_redirect_pointer(3'd0),.i_redirect_count(4'd0),
         .i_redirect_action(2'd3),.i_redirect_link(32'd0),.i_predictor_clear(1'b0),
         .i_update(update),.i_update_pc(update_pc),.i_update_target(update_target),
@@ -29,7 +29,7 @@ module fetch_cache_tb;
         .o_pc(pc),.o_word(word_data),.o_fault(fault),.o_predicted(predicted),.o_pred_target(pred_target)
     );
     arm925t_icache #(.CACHE_SIZE(16384),.WAYS(2),.CACHE_LINE(16)) cache (
-        .i_clk(clk),.i_reset(reset),.i_small(1'b0),.i_stall(stall),.i_address_check(addr_check),
+        .i_clk(clk),.i_reset(reset),.i_small(1'b0),.i_fill_ok(1'b1),.o_gate(),.i_stall(stall),.i_address_check(addr_check),
         .i_wr_check(1'b0),.i_rd_check(1'b1),.i_address(addr),.i_address_nxt(addr_next),
         .i_rd(request),.i_wr(1'b0),.i_ben(4'hf),.i_dat(32'd0),.o_dat(data),
         .o_ack(ack),.o_err(error),.o_err2(retry),.o_fill_pending(fill_pending),

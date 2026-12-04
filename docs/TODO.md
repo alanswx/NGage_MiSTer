@@ -169,9 +169,10 @@ needs looking at again under the original NOS before it is worked on.
   question, see the log). Measured: the phone misses from 65 pages on
   either side, about 30 clocks a miss (the data side 45 in one of two
   runs); the core does not miss up to 384 data pages and 120 code pages.
-- [ ] The phone completes the fill of a line it fetched behind a taken
-  branch, and its I-cache replaces at random (three lines in a set miss
-  two times in three, here every time). Neither is modelled (medium).
+- [ ] The phone's I-cache replaces at random (three lines in a set miss
+  two times in three, here every time). Not modelled (medium). (The
+  line the phone fetches behind a taken branch is filled as the phone
+  fills it since 2026-12-04: FILL_GATE, below.)
 
 ## Speed fidelity (the core is slower than the phone here)
 
@@ -223,7 +224,16 @@ Found by QDProbe on 2026-11-30. The aim is never below the phone.
   the exception's entry and return, each a redirect from retirement,
   are the likely part.
 - [ ] A jump to a code line that is not in the cache and does not follow
-  the last one filled: a sled stub costs 32.9 against 20.6.
+  the last one filled: a sled stub cost 32.9 against 20.6, and 42.5 with
+  the SDRAM at the phone's pace. The fetch runs a dozen instructions
+  ahead and filled the line behind every jump the predictor had not
+  seen; the phone fills it only behind a jump in the last two words of
+  a line. Since 2026-12-04 (branch `accuracy`, FILL_GATE in docs/CPU.md)
+  a fill waits until the missing word is what the ARM9 would be
+  fetching: 23.3 clocks a stub on the system bench (and 43.5 against
+  the phone's 40.6 for the sled whose jumps are in the third word).
+  What is left is the jump itself, the entry above. Not yet on the
+  board.
 
 ## Things a player can run into
 

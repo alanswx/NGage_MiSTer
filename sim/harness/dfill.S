@@ -34,6 +34,15 @@
 @          buffer empties (QDProbe's m.burst): clocks a burst = ticks *
 @          3 / 64, less b0's; the phone's are 17.7, 66.4 and 115.6 (its
 @          seventeenth store is the first to wait)
+@   sa, sb  no loads: two sleds of 2048 stubs of code, 32 bytes apart
+@          (64 KB, every other line; made at the start), as QDProbe's:
+@          a stub counts down and jumps to the next by a register. Stub
+@          A's jump is its third word, stub B's its second. The ARM9
+@          fetches two words behind what it executes, so the phone fills
+@          the line behind A's jump too (40.6 clocks a stub) and not
+@          behind B's (20.6); this pipeline fetches further ahead and
+@          filled it behind both until 2026-12-04 (arm925t_core,
+@          FILL_GATE). Clocks a stub = ticks * 3 / 2048
 @   ifill  no loads: 1024 lines of straight code (16 KB) behind an
 @          invalidate of the I-cache, so every line is fetched from flash
 @          again (from the flash cache: the first run put the lines there).
@@ -50,6 +59,8 @@
 						@ program's own may sit dirty in it
 	.equ	BUFA,	0x0A400000
 	.equ	BUFB,	0x0A800000
+	.equ	SLEDA,	0x0A900000
+	.equ	SLEDB,	0x0A940000
 	.equ	TMR1,	0x0C120A20		@ UPP timer 1
 	.equ	N,	8192
 	.equ	CR_M, 0x0001
@@ -116,6 +127,14 @@ start:
 	str	r1, [r0, #0x10]
 	mov	r1, #2
 	str	r1, [r0, #0x04]
+
+	@ the sleds (stores to lines that are not in the cache: posted)
+	ldr	r0, =SLEDA
+	ldr	r1, =stub_a
+	bl	mksled
+	ldr	r0, =SLEDB
+	ldr	r1, =stub_b
+	bl	mksled
 
 	ldr	r0, =s_hello
 	bl	puts
@@ -300,6 +319,52 @@ l_b\n:
 	BURST	32
 
 	.align	5
+l_sa:
+	mov	r6, lr
+	ldr	r7, =SLEDA
+	mov	r1, #2048
+	mov	r2, #(32 - 16)
+	mov	lr, pc
+	mov	pc, r7
+	mov	pc, r6
+	.ltorg
+	.align	5
+l_sb:
+	mov	r6, lr
+	ldr	r7, =SLEDB
+	mov	r1, #2048
+	mov	r2, #(32 - 12)
+	mov	lr, pc
+	mov	pc, r7
+	mov	pc, r6
+	.ltorg
+stub_a:
+	subs	r1, r1, #1
+	bxeq	lr
+	add	pc, pc, r2
+	nop
+stub_b:
+	subs	r1, r1, #1
+	addne	pc, pc, r2
+	bx	lr
+	nop
+@ r0 = a sled, r1 = its stub's four words
+mksled:
+	mov	r2, #2048
+1:	ldr	r3, [r1]
+	str	r3, [r0]
+	ldr	r3, [r1, #4]
+	str	r3, [r0, #4]
+	ldr	r3, [r1, #8]
+	str	r3, [r0, #8]
+	ldr	r3, [r1, #12]
+	str	r3, [r0, #12]
+	add	r0, r0, #32
+	subs	r2, r2, #1
+	bne	1b
+	mov	pc, lr
+
+	.align	5
 l_ifill:
 	mov	r1, #0
 	mcr	p15, 0, r1, c7, c5, 0		@ invalidate the I-cache
@@ -339,6 +404,7 @@ table:
 	.word	l_hit8, n_hit8, l_seq8, n_seq8, l_hit8i, n_hit8i, l_seq8i, n_seq8i
 	.word	l_wseq, n_wseq, l_wfar, n_wfar, l_wkb, n_wkb
 	.word	l_b0, n_b0, l_b16, n_b16, l_b24, n_b24, l_b32, n_b32
+	.word	l_sa, n_sa, l_sb, n_sb
 	.word	l_ifill, n_ifill, 0
 n_hit:	.asciz	"hit"
 n_seq:	.asciz	"seq"
@@ -358,6 +424,8 @@ n_b0:	.asciz	"b0"
 n_b16:	.asciz	"b16"
 n_b24:	.asciz	"b24"
 n_b32:	.asciz	"b32"
+n_sa:	.asciz	"sa"
+n_sb:	.asciz	"sb"
 n_ifill: .asciz	"ifill"
 s_hello: .asciz	"dfill: start\n"
 s_name:	.asciz	"dfill: "

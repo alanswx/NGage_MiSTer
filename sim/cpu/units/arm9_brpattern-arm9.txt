@@ -17,5 +17,5 @@ two_of_three 743
 three_of_four 501
 word 538
 random 1232 1232 1161 1161
-random_ref 1029 1029 891 891
+random_ref 1029 1029 851 851
 thumb_alternate 245

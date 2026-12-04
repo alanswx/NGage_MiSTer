@@ -406,6 +406,8 @@ int main(int argc, char **argv) {
 		case 0x58: return (uint32_t)tlb_walks[2];   // I-side walks
 		case 0x5C: return (uint32_t)tlb_walks[3];
 		case 0x4C: return ic_first_mask;
+		case 0x60: return (uint32_t)icache_events[2];   // I-cache line fills
+		case 0x64: return big_caches ? 0 : 1;           // the phone's setting: its caches and cycle counts
 		default: return 0;
 		}
 	};

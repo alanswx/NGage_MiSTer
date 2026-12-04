@@ -13159,3 +13159,67 @@ the stream's own megabyte about every 46th store.
 - Twenty seeds: worse corner mean -2.335 ns, best -2.053 (seed 100);
   the tree before -2.259 and -1.861. Within what one netlist's draw
   moves.
+
+**The instruction side, with the bus at the phone's pace.** QDProbe's
+code rows on the board (0bc0b5f, seed 7) are where the core is now
+slower than the phone: a stub of the first sled 26.4 clocks with a new
+line each time (the phone 20.6) and 10.2 with the sled in the cache
+(5.2); the second sled 42.5 for stubs 32 bytes apart (20.6); the cold
+call 54,000 clocks (42,000). Until the pace the module's quick line
+fills had hidden it (20.0 for the first row before).
+- The jump itself: a jump the predictor has not seen is resolved in A,
+  10 clocks from fetch to fetch, where the ARM9 takes 3; the cycle
+  counts cannot give that back in a chain of such jumps. The table
+  tells 32 of the sled's jump sites apart (256 entries by PC bits 8 to
+  1, the stubs 16 bytes apart). Open: the table's size and index.
+- The line behind the jump: FILL_GATE (docs/CPU.md). The fetch misses
+  the line behind a jump before the jump is executed and filled it;
+  the phone only fetches two words behind what it executes. Now the
+  I-cache holds a miss until no more than two instructions are between
+  the fetch and the end of A. In the CPU bench the two sleds fill 94
+  and 47 lines for 48 stubs (94 and 96 without the gate); on the system
+  bench a stub of the second sled takes 23.3 clocks. flashcopy makes
+  6,227 line fills (8,360) in the clocks it took before (8,048,922;
+  8,048,912): its fills behind jumps ran under the flash reads of its
+  data. Straight code that misses every line: 10.1 clocks a line over
+  its four instructions, 7.1 before.
+- A slip on the way: the clocks of the gate's wait must not count as a
+  memory wait, and the first form took every unanswered lookup with
+  the cache idle for one, an uncached fetch's first clock too. The
+  pinned tests' start-up (caches off) ran a third shorter by it, and
+  flashcopy 2 % (7,887,565 clocks: a figure of that form, not of the
+  gate). The I-cache now says when an unanswered lookup is a miss it
+  could fill.
+- The line behind a jump in a line's last two words, which the phone
+  fills, is filled here when the cache is free to look it up before
+  the jump is gone: the pipeline executes a line's first words while
+  the rest of the line arrives. At the phone's SDRAM pace it is (sled
+  A 43.5 clocks a stub on the system bench); in the CPU bench with
+  three clocks a beat and more it is not. The test asks 47 to 94 lines
+  of that sled and 46 to 48 of the other.
+- The pinned tests' counts with the phone's setting: nine windows
+  shorter, each a jump or a serial instruction that had a line filled
+  behind it in some visits (ldm with the PC 13 in every visit, 13 and
+  19 before; mcr 17 for 19 to 26).
+
+**The store path on the board** (03d39a6, seed 100, from RAM;
+`core-storepath-seed100-real-20261204.txt`). The phone's figure in
+brackets.
+- QDProbe: a store 4, 16, 32, 64 and 256 bytes on 6.11, 6.21, 6.40,
+  6.79 and 8.80 clocks (6.17, 6.28, 6.47, 6.76, 8.90); the stores over
+  64 lines 6.02 (6.09; 7.42 before); bursts of 16, 24 and 32 stores
+  286.2, 330.8 and 385.7 (280.8, 329.6, 378.8; 302.8 and 339.9 before
+  for the last two); the firmware's copy of 64 bytes 120.4 (116.5;
+  131.9 before), of a picture 3.69 clocks a byte (3.63).
+- Of the probe's 324 rows, outside the flash's and the TLBs' (both still
+  to come) the ones more than 4 % from the phone are: on the quick
+  side a load then a store over a big buffer and a store then a load
+  (55.1 and 31.6 against 57.5 and 32.9); on the slow side only code
+  rows: the two sleds, the cold call, User::TickCount (74.1 against
+  61.7), the random branch and the 32-bit pattern.
+- SPMark04 with the phone's setting: 3D Game 8.30 fps (8.05), FillRate
+  1.66 (1.73), PolyCount 25.41 (27.52), 2D Image 37.37 (37.33), Image
+  Scaling 1.67 (1.58), JPEG 168.26 (156.78). With 32 KB: 9.36, 1.80,
+  37.48, 38.22, 1.97, 173.45 (FillRate 1.73 before: the walks). Tony
+  Hawk into play.
+- FillRate and PolyCount did not move: they are not the store path's.
