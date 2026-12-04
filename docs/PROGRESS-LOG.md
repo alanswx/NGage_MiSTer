@@ -13090,3 +13090,72 @@ Hawk into play, QDProbe with the phone's caches
   by 8 %, 2D Image by 0.5 %. Two rows are slower than the phone's and
   can bear on them: the stores over 64 lines 7.42 (6.09), and the
   firmware's copy of 64 bytes 131.9 (116.5).
+
+**The copy routine: two errors in the cycle counts** (bd27143). The
+firmware's copy of 64 bytes read 131.9 clocks on the board with the
+counts on (116.5 on the phone; 111.2 without the counts). The routine
+(EUser's Mem::Copy, 0x503a1d38) in the CPU bench, with a trace of the
+count clock by clock: 120 clocks a call where the ARM9's costs add up
+to 109.
+- The interlock was charged behind a load whose condition had failed.
+  The routine's tail is pairs of ldrb and strb by condition, the strb
+  reading the ldrb's register: eleven clocks a call. The phone's time
+  has none for the pairs that fail; execute keeps whether the last
+  instruction was a load that was carried out.
+- Every clock W was held counted as a wait for memory, the two reload
+  clocks behind a hold too. A wait is now W's request unanswered, a
+  line being filled, or the fetch waiting for its cache.
+- 109 in the bench with both; `arm9_phone`'s 28 kernels unchanged.
+
+**A walk for a page the TLB held** (READ_SAME in `arm925t_tlb`). The
+stores over 64 lines, 7.42 clocks a store on the board against the
+phone's 6.09, on the system bench with a trace of the bus: in a stream
+of stores the bus bounds, the SDRAM read the level-1 table's entry for
+the stream's own megabyte about every 46th store.
+- The D-TLB's buffers are read for the address in A and the check a
+  clock later is for the access in M. A store the full write buffer
+  cannot take stays in W, and the check is W's again; in the first clock
+  of that hold its entries were read for the instruction behind (the
+  loop's branch: another megabyte, no entry). While the cache holds,
+  nothing registers. When the buffer took the store in that very clock,
+  the check registered a miss, and a walk followed for nothing: the
+  store had gone on the check made before.
+- It is as old as the posted stores (2026-11-09). With the module's
+  SDRAM a store rarely waited; at the phone's pace every store of such
+  a stream waits, one clock when the phases fall so.
+- A check whose entries were read for another address than its own is
+  stale (as the one behind an install already was): it starts no walk,
+  and the TLB is busy until the next check.
+- Test `arm9_store_hold_rtl`: five kinds of store stream at fourteen
+  memory latencies, no walk. It fails on the sources before (both
+  cache settings) and passes now.
+
+**The store rows.** With the trace at hand, against QDProbe's rows
+(`make -C sim dfill` has the loops now: wseq, wfar, wkb, b0 to b32):
+- A burst. The phone's seventeenth store is the first to wait (16, 24
+  and 32 stores: 17.7, 66.4, 115.6 clocks); the queue of sixteen made
+  it the twentieth, three words having left by then (40 and 74 on the
+  bench, 21 and 37 less than the phone on the board). Full at thirteen:
+  20.2, 68.6, 118.9.
+- Behind a held store the reload that brings the next store to W ran
+  while the buffer was still full: two clocks a store the count took for
+  the pipeline's own. They are the buffer's (the phone's store waits
+  from the store before it on).
+- A write in another row than the write before it: the phone's stores
+  32, 64 and 256 bytes apart cost 6.47, 6.76 and 8.90 clocks, which is
+  11 to 12 for the change of row where a read's is 7.7. The bus takes
+  11 behind a write (8.77 a store 256 bytes apart on the bench; 8.12
+  on the board before).
+- On the bench now: a store 16 bytes on 6.22 clocks (the phone 6.28),
+  over 64 lines 6.03 (6.09), 256 bytes on 8.77 (8.90).
+- Not followed: a load then a store over a big buffer is 4 % quick on
+  the board (55.1 against 57.5), a store then a load too (31.6 against
+  32.9).
+- Checks on the tree with all of it (the walk, the buffer, the row):
+  CPU suite 378 of 378 in the four runs, units, lint, the bus bench,
+  `make test` (134,675,438 clocks; 131,212,873 before the cycle counts'
+  fix), flashcopy 8,048,912 (7,640,643: its stores wait sooner and
+  change rows), dfill with the new loops 6,203,575.
+- Twenty seeds: worse corner mean -2.335 ns, best -2.053 (seed 100);
+  the tree before -2.259 and -1.861. Within what one netlist's draw
+  moves.

@@ -5,9 +5,16 @@
 // must keep later memory transactions behind o_busy (including the last
 // pop/new-push bubble). CYC/payload describe the next registered bus beat.
 //
-// Sixteen entries: the phone's write buffer takes 16 to 17 words before a
-// store waits (QDProbe, 2026-11-30; TI SPRU671 gives 17). Four until
-// 2026-12-03. The entries are LUT RAM: the read is by index in the same
+// Sixteen entries, full at thirteen. On the phone the seventeenth store of
+// a burst is the first that waits, and it and every store behind it then
+// goes in 6.1 clocks after the one before (QDProbe's m.burst, 2026-11-30:
+// 16, 24 and 32 stores cost 17.7, 66.4 and 115.6 clocks; TI SPRU671 gives
+// a buffer of 17 words). This queue hands its first word to the bus three
+// clocks after it came and one every six clocks from then, so three have
+// left by the seventeenth store: full at sixteen made the twentieth store
+// the first to wait (40 and 74 clocks on the system bench), full at
+// thirteen the seventeenth. Four entries until 2026-12-03, full at
+// sixteen until 2026-12-04. The entries are LUT RAM: the read is by index in the same
 // clock, and the one slot a push writes is never the one that is used in
 // that clock (it is read only when the queue holds nothing beyond the entry
 // being taken, and o_cyc_nxt is low then), so no read-during-write check is
@@ -23,6 +30,7 @@ module arm925t_store_queue #(
     output logic [3:0] o_ben_nxt
 );
     localparam integer DEPTH = 1 << AW;
+    localparam integer FULL = 13;
     (* ramstyle = "MLAB, no_rw_check" *) logic [67:0] entries [0:DEPTH-1];
     logic [AW-1:0] head, tail, read_index;
     logic [AW:0] count, count_nxt;
@@ -48,7 +56,7 @@ module arm925t_store_queue #(
             o_full <= 1'b0;
         end else begin
             count <= count_nxt;
-            o_full <= count_nxt == DEPTH;
+            o_full <= count_nxt >= FULL[AW:0];
             if (i_push) begin
                 entries[tail] <= {i_address, i_data, i_ben};
                 tail <= tail + 1'b1;

@@ -22,6 +22,18 @@
 @   hit8, seq8    hit and seq with eight adds of the loaded word after it
 @   hit8i, seq8i  the same with eight adds that do not use the word: what
 @          of a fill the instructions behind the load can run under
+@   wseq, wfar  no loads: a store a pass to a line that is not in the
+@          cache (posted, no line is fetched), 16 and 256 bytes on: what
+@          the write buffer and the bus give a stream of stores, and a
+@          change of row behind a write (every fourth store of wfar)
+@   wkb    the same over 64 lines of one row, 128 times (QDProbe's
+@          m.write_hit): until 2026-12-04 the D-TLB walked again for
+@          about every 46th of these stores (arm925t_tlb, READ_SAME)
+@   b0, b16, b24, b32  64 bursts of that many stores, one after another,
+@          each followed by 64 passes of an empty loop in which the write
+@          buffer empties (QDProbe's m.burst): clocks a burst = ticks *
+@          3 / 64, less b0's; the phone's are 17.7, 66.4 and 115.6 (its
+@          seventeenth store is the first to wait)
 @   ifill  no loads: 1024 lines of straight code (16 KB) behind an
 @          invalidate of the I-cache, so every line is fetched from flash
 @          again (from the flash cache: the first run put the lines there).
@@ -245,6 +257,49 @@ l_seq8i:
 	mov	pc, lr
 
 	.align	5
+l_wseq:
+1:	str	r6, [r0], #16
+	subs	r2, r2, #1
+	bne	1b
+	mov	pc, lr
+	.align	5
+l_wfar:
+1:	str	r6, [r0], #256
+	subs	r2, r2, #1
+	bne	1b
+	mov	pc, lr
+	.align	5
+l_wkb:
+	mov	r7, #128
+1:	ldr	r4, =BUFA
+	mov	r1, #64
+2:	str	r6, [r4], #16
+	subs	r1, r1, #1
+	bne	2b
+	subs	r7, r7, #1
+	bne	1b
+	mov	pc, lr
+	.ltorg
+	.macro	BURST n
+	.align	5
+l_b\n:
+	mov	r7, #64
+1:	.rept	\n
+	str	r6, [r0], #16
+	.endr
+	mov	r1, #64
+3:	subs	r1, r1, #1
+	bne	3b
+	subs	r7, r7, #1
+	bne	1b
+	mov	pc, lr
+	.endm
+	BURST	0
+	BURST	16
+	BURST	24
+	BURST	32
+
+	.align	5
 l_ifill:
 	mov	r1, #0
 	mcr	p15, 0, r1, c7, c5, 0		@ invalidate the I-cache
@@ -282,6 +337,8 @@ table:
 	.word	l_hit, n_hit, l_seq, n_seq, l_use, n_use, l_row, n_row
 	.word	l_copy, n_copy, l_two, n_two, l_rmw, n_rmw
 	.word	l_hit8, n_hit8, l_seq8, n_seq8, l_hit8i, n_hit8i, l_seq8i, n_seq8i
+	.word	l_wseq, n_wseq, l_wfar, n_wfar, l_wkb, n_wkb
+	.word	l_b0, n_b0, l_b16, n_b16, l_b24, n_b24, l_b32, n_b32
 	.word	l_ifill, n_ifill, 0
 n_hit:	.asciz	"hit"
 n_seq:	.asciz	"seq"
@@ -294,6 +351,13 @@ n_hit8:	.asciz	"hit8"
 n_seq8:	.asciz	"seq8"
 n_hit8i: .asciz	"hit8i"
 n_seq8i: .asciz	"seq8i"
+n_wseq:	.asciz	"wseq"
+n_wfar:	.asciz	"wfar"
+n_wkb:	.asciz	"wkb"
+n_b0:	.asciz	"b0"
+n_b16:	.asciz	"b16"
+n_b24:	.asciz	"b24"
+n_b32:	.asciz	"b32"
 n_ifill: .asciz	"ifill"
 s_hello: .asciz	"dfill: start\n"
 s_name:	.asciz	"dfill: "

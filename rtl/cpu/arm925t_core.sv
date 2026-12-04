@@ -162,6 +162,7 @@ output logic      [CPSR_MODE:0]           o_mem_cpsr,
 output logic                             o_code_stall,
 output logic                             o_data_stall,
 input logic                              i_data_fill_busy,
+input logic                              i_data_post_full,       // ACCOUNT: the write buffer takes no store
 input logic                              i_data_fill_busy_nxt,   // REQ_FF
 // The D-cache kept the waiting request's lookups through the end of the
 // fill: in the clock the fill has ended (i_data_fill_kept; its next value
@@ -259,10 +260,15 @@ output logic [1:0] o_dbg_fetch
     // uncached access, a store the full write buffer cannot take), a line
     // being filled, the fetch waiting for its cache. Not every clock W is
     // held: the reloads behind a hold and a wait for anything else are the
-    // pipeline's own time. A register: the count is a clock late, not short.
+    // pipeline's own time, but for the reload that brings a store to W while
+    // the write buffer is full: that store waits for the buffer on the
+    // phone too, from the store before it on. A register: the count is a
+    // clock late, not short.
     (* dont_retime *) logic mem_wait;
+    logic reload_store;
     always_ff @(posedge i_clk)
-        mem_wait<=!i_reset&&((request&&!request_done)||i_data_fill_busy||o_dbg_fetch[1]);
+        mem_wait<=!i_reset&&((request&&!request_done)||i_data_fill_busy||o_dbg_fetch[1]||
+            (i_data_post_full&&reload_store));
     logic [3:0][1:0][1:0] d_forward_match;
     logic [3:0][4:0] d_forward_grant;
     logic [1:0][1:0] forward_write;
@@ -752,6 +758,7 @@ output logic [1:0] o_dbg_fetch
     // REG_DONE: a non-fast acknowledge waits in late_done for one clock;
     // the request is withdrawn from the cache in that clock.
     assign request=request_live&&!late_done;
+    assign reload_store=(memory_state==RELOAD0||memory_state==RELOAD1)&&m.valid&&m.memory&&m.store;
     wire ack_now=request&&i_data_ack_fast;
     assign request_done=ack_now||late_done;
     assign resp_err=(late_done?late_err:ack_now&&i_data_err_fast);

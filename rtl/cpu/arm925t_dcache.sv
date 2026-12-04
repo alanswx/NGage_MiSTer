@@ -49,6 +49,7 @@ input   logic            i_small,        // ARM925T: behave as SMALL_SIZE; chang
 // RAM stall.
 input   logic            i_stall,
 output  logic            o_fill_busy,
+output  logic            o_post_full,   // ARM925T: the write buffer takes no store (the core's cycle count)
 
 // Signals to check (Provide 1 cycle before TLB+cache access).
 input   logic   [31:0]   i_address_check,
@@ -201,6 +202,7 @@ logic                            fill_busy;
 logic [3:0]                      cf_dbg_dcache;
 logic                            clean_line_event;
 assign o_fill_busy = fill_busy;
+assign o_post_full = post_full;
 assign o_short_data = tr_cache_word;
 assign o_short_hit = tr_cache_hit && tlb_hit_ok_short;
 // ARM925T: during a fill, the line it evicts keeps its tag until UNLOCK_REG

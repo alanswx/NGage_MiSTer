@@ -551,12 +551,31 @@ assign o_wt = wt;
 // ARM925T, CHECK_WALK: an install or consumed fault makes the registered
 // check stale until it registers again (at the next edge without i_hold).
 // In particular, a consumed abort must not restart its old miss check.
+//
+// READ_SAME: so does a check whose entries were read for another address.
+// The buffers read at i_address_nxt and the check a clock later is for
+// i_address_check; the pipeline keeps the two the same address but for
+// one clock: the access in W is not done (a store the full write buffer
+// cannot take), the check is W's again, and the read before it was the
+// next instruction's. While the cache holds, nothing registers. When the
+// hold ended after that one clock, the check registered a miss for a page
+// the TLB held and a walk followed, after the store itself had gone into
+// the buffer on the check made before: one or two reads of the tables for
+// nothing, about every 46th store of a stream the bus bounds (found
+// 2026-12-04 with the SDRAM at the phone's pace: 7.4 clocks a store where
+// the bus gives 6.1). Such a check starts no walk; the TLB is busy until
+// the next check, as after an install.
+logic [31:10] read_va;
+always_ff @(posedge i_clk) read_va <= i_address_nxt[31:10];
+wire read_other = read_va != i_address_check[31:10];
+
 always_ff @(posedge i_clk)
         if (i_reset || !CHECK_WALK) check_stale <= 1'b0;
         else if (setlb_wen || sptlb_wen || lptlb_wen || fptlb_wen || (o_fault && i_access_done)) check_stale <= 1'b1;
-        else if (!i_hold) check_stale <= 1'b0;
+        else if (!i_hold) check_stale <= read_other && (i_rd_check || i_wr_check);
 
 assign o_busy = fsm_busy || (check_stale && walk && i_mmu_en);
+
 
 endmodule : arm925t_tlb
 

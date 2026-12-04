@@ -243,7 +243,7 @@ logic [5:0] dc_lock_owner_hold, dc_lock_owner_advance;
 logic dc_lock_owner_move;
 logic [31:0]     dc_reg_data;
 logic            icache_err2, dcache_err2;
-logic arm9_data_stall, data_fill_busy;
+logic arm9_data_stall, data_fill_busy, data_post_full;
 logic [31:0] ic_data_early;
 logic ic_hit;
 logic            icache_fill_pending, icache_fill_done, icache_fill_fault;
@@ -310,6 +310,7 @@ arm925t_core #(
 // Clock and reset.
 .o_data_stall           (arm9_data_stall),
 .i_data_fill_busy       (data_fill_busy),
+.i_data_post_full       (data_post_full),
 .i_clk                  (i_clk),
 .i_reset                (s_reset),
 
@@ -489,6 +490,7 @@ u_data_cache (
 .i_clk                  (i_clk),
 .i_stall                (arm9_data_stall),
 .o_fill_busy            (data_fill_busy),
+.o_post_full            (data_post_full),
 .i_reset                (s_reset),
 .i_small                (i_small_caches),
 .i_address              (cpu_daddr      ),

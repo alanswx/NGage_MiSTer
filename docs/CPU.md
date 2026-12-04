@@ -264,14 +264,19 @@ count, but for the unsigned long ones); a block transfer a clock a
 word, one more for a load, three more with the PC; SWI and an undefined
 instruction 3; an instruction whose condition fails 1; and an
 instruction that reads the register the one ahead of it loaded 1 more,
-2 behind a byte or halfword load (decode says so). Where the pipeline is
+2 behind a byte or halfword load (decode says so; not behind a load
+whose condition failed, which the phone's time for the firmware's copy
+routine shows). Where the pipeline is
 the slower one (a redirect costs it 7 clocks more than a right
 prediction, the ARM9's taken branch 2 more than an untaken one) the
 count goes below zero and what follows runs freely until it is made up,
 to 4,096 clocks. Clocks in which the phone's CPU would be waiting for
-memory as this one is (W held by the cache, a line being filled, the
-fetch waiting for its cache) are not counted: the memory bus keeps the
-phone's pace itself (`rtl/upp/upp_bus.sv`, PACE). With "CPU caches:
+memory as this one is are not counted: W's request unanswered (a miss, a
+walk, an uncached access, a store the full write buffer cannot take), a
+line being filled, the fetch waiting for its cache, and the reload that
+brings a store to W while the write buffer is full. The reloads behind
+any other hold are the pipeline's own clocks and are counted. The memory
+bus keeps the phone's pace itself (`rtl/upp/upp_bus.sv`, PACE). With "CPU caches:
 32 KB" the account is off and the pipeline runs as described above: that
 setting is the fast one.
 
@@ -495,11 +500,17 @@ Functional:
   bufferable uncached stores (C=0, B=1) are posted too (Table 2). The
   queue drains in order ahead of any later fill, table walk or
   maintenance write, c7,c10,4 waits for it, and a bus error on a posted
-  write is dropped. Still unlike the part: sixteen entries where TI gives
-  17 words (the phone measures 16 to 17), and they drained at the
-  SDRAM's speed here (3.1 clocks a word against the phone's 6.1), so a
-  burst first waited after about 24 stores, not 17 (on branch `accuracy`
-  the bus paces a written word to 6 clocks since 2026-12-04); an
+  write is dropped. Its size is not the part's (TI gives 17 words) but
+  what the phone's bursts show: there the seventeenth store of a burst is
+  the first to wait, and each store from then goes in 6.1 clocks after
+  the one before (16, 24 and 32 stores cost 17.7, 66.4 and 115.6
+  clocks). On branch `accuracy` (2026-12-04) the bus takes a word every
+  6 clocks, the first three clocks after it came, and the queue is full
+  at thirteen of its sixteen entries, which makes the seventeenth store
+  the first to wait here too (20, 69 and 119 clocks, `make -C sim
+  dfill`). Until then it was full at sixteen and drained at the module's
+  speed (3.1 clocks a word): a burst first waited after about 24
+  stores. An
   uncached SWP stays
   synchronous; a store miss whose victim is
   a dirty copy of the same physical line cleans and fills as before; with
@@ -519,7 +530,15 @@ Functional:
   it (two sections 64 MB apart share an entry; not measured in the
   firmware). The instruction side walks a page twice
   after a miss (the next fetch address is checked against the entry from
-  before the install). TLB lockdown has no effect.
+  before the install). TLB lockdown has no effect. Until 2026-12-04 the
+  data side also walked for a page it held when a store had waited
+  exactly one clock for the write buffer: the check after the hold used
+  entries read for the next instruction's address, and a miss was
+  registered after the store had gone into the buffer on the check
+  before. With the SDRAM at the phone's pace that was about every 46th
+  store of a stream the bus bounds (7.4 clocks a store on the board for
+  the phone's 6.1). Such a check starts no walk now (`arm925t_tlb`,
+  READ_SAME; test `arm9_store_hold_rtl`).
 - An external abort on a cacheable line fill or write-back is ignored (the
   line is filled with the data returned). External aborts on uncached
   accesses and table walks are reported.
@@ -581,7 +600,7 @@ docs/PROGRESS-LOG.md (2026-11-30):
 | D line fill from SDRAM after a row change | 28.5 | 22.9 |
 | D line fill from flash | 46 | 10.8 |
 | Store to SDRAM, sustained | 6.1 a word | 3.1 a word |
-| Write buffer | 16 to 17 words | 4 to 6 words; since 2026-12-03 sixteen entries, a burst first waits after about 24 |
+| Write buffer | 16 to 17 words | 4 to 6 words; since 2026-12-03 sixteen entries, a burst first waits after about 24; on branch `accuracy` after 16 |
 | Dirty line's write-back | 32 | 8.5 to 13.6 |
 | TLB entries, data and code | 64 and 64 | no miss up to 384 and 120 pages |
 | TLB miss | about 30 (the data side 45 in one of two runs) | not measured |

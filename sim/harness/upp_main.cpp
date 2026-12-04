@@ -431,12 +431,12 @@ struct Bench {
 // line fill's first beat comes RD clocks after it is seen when its row is
 // the last access's and ROW more when it is not, and the other beats two
 // clocks apart; word writes one after another are WR clocks apart, and
-// ROW more when the row changes; a fill behind a write waits for the
-// write's time; the on-chip RAM's copy is answered as the module gives it.
+// ROWW more when the row changes (a write behind a write: more than the
+// read's ROW); a fill behind a write waits for the write's time; the on-chip RAM's copy is answered as the module gives it.
 // (A refresh makes an access later, never earlier: the exact figures are
 // asked of most accesses, the lower bound of all.)
 void pace(Bench &b) {
-	const uint64_t RD = 10, ROW = 8, WR = 6;   // upp_bus's SDR_RD_CLKS, SDR_ROW_CLKS, SDR_WR_CLKS, as the bench counts a latency
+	const uint64_t RD = 10, ROW = 8, ROWW = 11, WR = 6;   // upp_bus's SDR_RD_CLKS, SDR_ROW_CLKS, SDR_ROW_WR_CLKS, SDR_WR_CLKS, as the bench counts a latency
 	const uint32_t A = 0x0A340000u, B = 0x0A348400u;   // two rows
 	uint64_t exact = 0, asked = 0;
 	auto quiet = [&]() { for (int i = 0; i < 40; i++) b.tick(); };
@@ -466,7 +466,7 @@ void pace(Bench &b) {
 			b.run(b.single(true, ((rows && (n & 1)) ? B : A) + 4 * (n + 1), 0xF, 0x11110000u + n, "pace: write"));
 			if (n == 0) t0 = b.ack_cyc;
 		}
-		uint64_t per = rows ? WR + ROW : WR, took = b.ack_cyc - t0;
+		uint64_t per = rows ? WR + ROWW : WR, took = b.ack_cyc - t0;
 		CHECK(took >= N * per, "%d word writes %s took %llu clocks, the phone's %llu", N, rows ? "in two rows by turns" : "in a row",
 			(unsigned long long)took, (unsigned long long)(N * per));
 		asked++; if (took <= N * per + 2) exact++;

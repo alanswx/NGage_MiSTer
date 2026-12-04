@@ -1548,6 +1548,7 @@ module arm925t_core (
 	o_code_stall,
 	o_data_stall,
 	i_data_fill_busy,
+	i_data_post_full,
 	i_data_fill_busy_nxt,
 	i_data_fill_keep_nxt,
 	i_data_fill_kept,
@@ -1671,6 +1672,7 @@ module arm925t_core (
 	output wire o_code_stall;
 	output wire o_data_stall;
 	input wire i_data_fill_busy;
+	input wire i_data_post_full;
 	input wire i_data_fill_busy_nxt;
 	input wire i_data_fill_keep_nxt;
 	input wire i_data_fill_kept;
@@ -1750,9 +1752,10 @@ module arm925t_core (
 	wire a_may_flag;
 	wire [1:0] d_use_load;
 	(* dont_retime *) reg mem_wait;
+	wire reload_store;
 	wire request;
 	wire request_done;
-	always @(posedge i_clk) mem_wait <= !i_reset && (((request && !request_done) || i_data_fill_busy) || o_dbg_fetch[1]);
+	always @(posedge i_clk) mem_wait <= !i_reset && ((((request && !request_done) || i_data_fill_busy) || o_dbg_fetch[1]) || (i_data_post_full && reload_store));
 	wire [15:0] d_forward_match;
 	wire [19:0] d_forward_grant;
 	reg [3:0] forward_write;
@@ -2349,6 +2352,7 @@ module arm925t_core (
 	assign w_exception = w_cls[5];
 	assign cp_request = (((w[543] && w_cp) && !w_exception) && (cp_read || (!i_dc_lock_any && !i_data_fill_busy))) && !wb_flush;
 	assign request = request_live && !late_done;
+	assign reload_store = ((((memory_state == 4'd2) || (memory_state == 4'd3)) && m[543]) && m[537]) && m[536];
 	wire ack_now = request && i_data_ack_fast;
 	assign request_done = ack_now || late_done;
 	assign resp_err = (late_done ? late_err : ack_now && i_data_err_fast);
@@ -5039,6 +5043,7 @@ module arm925t_dcache (
 	i_small,
 	i_stall,
 	o_fill_busy,
+	o_post_full,
 	i_address_check,
 	i_wr_check,
 	i_rd_check,
@@ -5136,6 +5141,7 @@ module arm925t_dcache (
 	input wire i_small;
 	input wire i_stall;
 	output wire o_fill_busy;
+	output wire o_post_full;
 	input wire [31:0] i_address_check;
 	input wire i_wr_check;
 	input wire i_rd_check;
@@ -5471,6 +5477,8 @@ module arm925t_dcache (
 	wire [3:0] cf_dbg_dcache;
 	reg clean_line_event;
 	assign o_fill_busy = fill_busy;
+	wire post_full;
+	assign o_post_full = post_full;
 	assign o_short_data = tr_cache_word;
 	assign o_short_hit = tr_cache_hit && tlb_hit_ok_short;
 	assign o_short_trust = live_trust;
@@ -5488,7 +5496,6 @@ module arm925t_dcache (
 	wire unused;
 	assign wb_cti[2] = CTI_EOB;
 	assign unused = |{wb_err[1]};
-	wire post_full;
 	wire post_push;
 	wire victim_writeback_busy;
 	arm925t_dcache_fsm #(
@@ -11829,6 +11836,7 @@ module arm925t_store_queue (
 	output wire [31:0] o_data_nxt;
 	output wire [3:0] o_ben_nxt;
 	localparam integer DEPTH = 1 << AW;
+	localparam integer FULL = 13;
 	(* ramstyle = "MLAB, no_rw_check" *) reg [67:0] entries [0:DEPTH - 1];
 	reg [AW - 1:0] head;
 	reg [AW - 1:0] tail;
@@ -11859,7 +11867,7 @@ module arm925t_store_queue (
 		end
 		else begin
 			count <= count_nxt;
-			o_full <= count_nxt == DEPTH;
+			o_full <= count_nxt >= FULL[AW:0];
 			if (i_push) begin
 				entries[tail] <= {i_address, i_data, i_ben};
 				tail <= tail + 1'b1;
@@ -13508,13 +13516,16 @@ module arm925t_tlb (
 		.o_wb_adr_nxt(o_wb_adr_nxt)
 	);
 	assign o_wt = wt;
+	reg [31:10] read_va;
+	always @(posedge i_clk) read_va <= i_address_nxt[31:10];
+	wire read_other = read_va != i_address_check[31:10];
 	always @(posedge i_clk)
 		if (i_reset || !CHECK_WALK)
 			check_stale <= 1'b0;
 		else if ((((setlb_wen || sptlb_wen) || lptlb_wen) || fptlb_wen) || (o_fault && i_access_done))
 			check_stale <= 1'b1;
 		else if (!i_hold)
-			check_stale <= 1'b0;
+			check_stale <= read_other && (i_rd_check || i_wr_check);
 	assign o_busy = fsm_busy || ((check_stale && walk) && i_mmu_en);
 endmodule
 module arm925t_top (
@@ -14054,6 +14065,7 @@ module arm925t_top (
 	wire icache_err2;
 	wire arm9_data_stall;
 	wire data_fill_busy;
+	wire data_post_full;
 	wire [31:0] ic_data_early;
 	wire ic_hit;
 	wire icache_fill_pending;
@@ -14116,6 +14128,7 @@ module arm925t_top (
 		.o_dbg_fetch(dbg_fetch),
 		.o_data_stall(arm9_data_stall),
 		.i_data_fill_busy(data_fill_busy),
+		.i_data_post_full(data_post_full),
 		.i_clk(i_clk),
 		.i_reset(s_reset),
 		.o_instr_wb_adr(cpu_iaddr),
@@ -14261,6 +14274,7 @@ module arm925t_top (
 		.i_clk(i_clk),
 		.i_stall(arm9_data_stall),
 		.o_fill_busy(data_fill_busy),
+		.o_post_full(data_post_full),
 		.i_reset(s_reset),
 		.i_small(i_small_caches),
 		.i_address(cpu_daddr),

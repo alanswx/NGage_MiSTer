@@ -49,7 +49,10 @@
 //     SDR_RD_CLKS after it is seen and the following beats SDR_BEAT_CLKS
 //     apart, the request after a write no earlier than SDR_WR_CLKS (a
 //     word) or SDR_LINE_WR_CLKS (a line) after the write's, and
-//     SDR_ROW_CLKS more for an access whose row is not the last access's.
+//     SDR_ROW_CLKS more for an access whose row is not the last access's
+//     (SDR_ROW_WR_CLKS for a write behind a write: stores 32, 64 and 256
+//     bytes apart cost the phone 6.47, 6.76 and 8.90 clocks each, 11 to 12
+//     for the change of row where a read's is 7.7).
 //     The on-chip RAM's copy in the module is not paced (it is the ASIC's
 //     own RAM on the phone);
 //   * flash: in read-array mode (fl*_array), a read burst is one 16-byte line
@@ -91,6 +94,7 @@ module upp_bus #(
 	parameter int          SDR_RD_CLKS      = 10,
 	parameter int          SDR_BEAT_CLKS    = 2,
 	parameter int          SDR_ROW_CLKS     = 8,
+	parameter int          SDR_ROW_WR_CLKS  = 11,
 	parameter int          SDR_WR_CLKS      = 6,
 	parameter int          SDR_LINE_WR_CLKS = 14
 ) (
@@ -333,10 +337,11 @@ module upp_bus #(
 	logic [5:0]  sdr_hold = 6'd0;        // clocks before the next request may be made
 	logic [24:10] row_q;                 // the row of the last paced access
 	logic        row_v = 1'b0;
+	logic        row_we = 1'b0;          // ... which was a write
 	logic        sdr_req_d = 1'b0, rd_first = 1'b0;
 	wire         sdr_issue = sdr_req && !sdr_req_d;                // the clock after a request was made
 	wire         row_new   = !row_v || sdr_addr[24:10] != row_q;
-	wire [5:0]   row_clks  = row_new ? 6'(SDR_ROW_CLKS) : 6'd0;
+	wire [5:0]   row_clks  = !row_new ? 6'd0 : (sdr_we && row_we) ? 6'(SDR_ROW_WR_CLKS) : 6'(SDR_ROW_CLKS);
 	wire         sdr_free = !sdr_req && sdr_hold == 6'd0;
 	assign       sdr_pair = 1'b0;        // no pair reads: the controller's read-ahead is not used
 
@@ -791,6 +796,7 @@ module upp_bus #(
 		if (sdr_issue && !sdr_addr[24]) begin
 			row_q <= sdr_addr[24:10];
 			row_v <= 1'b1;
+			row_we <= sdr_we;
 			if (sdr_we) sdr_hold <= 6'((sdr_line ? SDR_LINE_WR_CLKS : SDR_WR_CLKS) - 2) + row_clks;
 			else if (rd_first) rd_wait <= 6'(SDR_RD_CLKS - 3) + row_clks;
 		end
@@ -799,6 +805,7 @@ module upp_bus #(
 			rd_wait  <= 6'd0;
 			sdr_hold <= 6'd0;
 			row_v    <= 1'b0;
+			row_we   <= 1'b0;
 			rd_first <= 1'b0;
 			state    <= S_IDLE;
 			ack_q    <= 1'b0;
