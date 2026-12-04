@@ -204,6 +204,19 @@ pass, 11.6 before); three of four needs a third outcome and is as it was,
 and a branch on a random bit costs what it did, 9.0 clocks a pass against
 the 5.6 of its two paths (half its passes are redirected, 7 clocks each).
 
+The table and the return stack are emptied by a write of the CP15
+control register and by reset, by nothing else (PRED_KEEP, 2026-12-04). A
+prediction is a hint: A checks every predicted instruction against what
+it does, a stale entry like any other, so nothing has to be forgotten
+when the address space or the mode changes. Until then every coprocessor
+write and every MSR that redirects (a change of mode, a write of the
+SPSR) emptied both. The firmware's kernel does those on the way into and
+out of every call (the SPSR, the domain register, the scheduler's mode),
+4,800 to 9,400 times a second in the games, and the code behind each
+call learned its branches and returns again, 7 clocks each. Four calls
+and their returns behind a write of the SPSR took 65 clocks for the 30
+they take alone; they take 30 now (`arm9_pred_keep_rtl`).
+
 A branch that was predicted wrongly, or not at all, is redirected from A
 when A has its target as a register: a conditional branch, BX, and (since
 2026-12-03, PC_EARLY in `arm925t_execute`) a data-processing write of the

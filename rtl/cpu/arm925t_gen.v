@@ -2516,7 +2516,7 @@ module arm925t_core (
 		else begin
 			w_serial_continue <= ((wb_complete && cp_read) && (w[92+:6] == 15)) && !wb_exception;
 			wb_flush <= wb_redirect;
-			predictor_clear <= (wb_redirect && w[542]) && ((w[8-:4] == CP) || (w[8-:4] == MSR));
+			predictor_clear <= ((wb_redirect && w[542]) && (w[8-:4] == CP)) && (w[482:479] == 4'd1);
 			wb_repair_pointer <= w[15-:3];
 			wb_repair_count <= w[12-:4];
 			wb_repair_link <= {w[206:176], w[541]};

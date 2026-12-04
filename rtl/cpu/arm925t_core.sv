@@ -903,7 +903,18 @@ input logic i_icache_gate
             w_train<=0;w_train_pc<=0;w_train_target<=0;w_train_thumb<=0;w_train_hit<=0;w_train_state<=0;w_train_kind<=0;
         end else begin
             w_serial_continue<=wb_complete&&cp_read&&w.dest[0]==15&&!wb_exception;
-            wb_flush<=wb_redirect;predictor_clear<=wb_redirect&&w.pass&&(w.kind==CP||w.kind==MSR);
+            // PRED_KEEP: the predictor is emptied by a write of the CP15
+            // control register only (the MMU or a cache switched: another
+            // address space). Until 2026-12-04 by every coprocessor write
+            // and every MSR that redirects (a mode change, a write of the
+            // SPSR). The firmware's kernel does those on the way into and
+            // out of every call (the domain register and the SPSR, the
+            // scheduler's mode), 4,800 to 9,400 times a second in the
+            // games, and what followed each one learned every branch and
+            // return again at this pipeline's 7 clocks for a wrong one.
+            // A prediction is a hint: A checks every predicted instruction
+            // against what it does, a stale entry like any other.
+            wb_flush<=wb_redirect;predictor_clear<=wb_redirect&&w.pass&&w.kind==CP&&w.ins[19:16]==4'd1;
             // W's pre-instruction checkpoint owns this recovery. Restore it
             // and apply only the retiring instruction's actual action once.
             // An exception cancels that instruction; it has no RAS action.

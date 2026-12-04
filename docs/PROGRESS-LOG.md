@@ -13223,3 +13223,29 @@ brackets.
   37.48, 38.22, 1.97, 173.45 (FillRate 1.73 before: the walks). Tony
   Hawk into play.
 - FillRate and PolyCount did not move: they are not the store path's.
+
+**The predictor was emptied at every kernel call** (PRED_KEEP).
+Looking for what makes User::TickCount 74 clocks for the phone's 62: the
+core emptied the predictor's table and return stack at every
+coprocessor write and every MSR that redirects (a change of mode, a
+write of the SPSR), since the pipeline's first integration. The kernel's
+call path (ekern, 0x503215xx) writes the SPSR, switches to Undefined
+mode and back for the scheduler, and writes the domain register on its
+way out. The board's counters of 2026-11-10 give 4,828 to 9,447 SWIs a
+second in the games.
+- Nothing needs it: A checks every predicted instruction against what
+  it does (a predicted one that is no branch at all is redirected to
+  the next), and the entries are tagged with the whole address and the
+  instruction set.
+- The clear stays for a write of the CP15 control register.
+- CPU bench, four calls and their returns on the sixth visit, clocks:
+  alone 30; behind a write of the SPSR 65, two changes of mode 75, a
+  write of the domain register 71. Now 30, 35 and 31. With the caches
+  as built: 14 alone; 65, 75, 71 before; 25, 35, 31 now (the serial
+  instruction's own refetch). Test `arm9_pred_keep_rtl`.
+- Checks with the gate and the kept predictor: CPU suite 384 of 384 in
+  the four runs, units, lint, the bus bench, `make test`, dfill
+  6,582,175 clocks, flashcopy 8,032,476 (8,048,922 with the gate alone:
+  2,404 fewer redirects from A).
+- Twenty seeds of the gate alone: worse corner mean -2.064 ns, best
+  -1.503 (seed 50); the tree before -2.335 and -2.053.

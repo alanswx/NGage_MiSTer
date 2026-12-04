@@ -220,9 +220,14 @@ Found by QDProbe on 2026-11-30. The aim is never below the phone.
   whether it is the whole of the difference.
 - [ ] A small system call in a loop: User::TickCount 73.8 clocks against
   57.7 to 61.7. It did not move with the reloaded register, and by two
-  clocks with the earlier redirect of a jump by a register. Not traced:
-  the exception's entry and return, each a redirect from retirement,
-  are the likely part.
+  clocks with the earlier redirect of a jump by a register. Found
+  2026-12-04: the kernel writes the SPSR and the domain register and
+  changes mode around every call, and each of those emptied the branch
+  predictor, so the code behind every call (4,800 to 9,400 a second in
+  the games) learned its branches again. The predictor keeps its
+  entries now (PRED_KEEP in docs/CPU.md). Not yet on the board; what
+  remains after it is the exception's entry and return, each a redirect
+  from retirement.
 - [ ] A jump to a code line that is not in the cache and does not follow
   the last one filled: a sled stub cost 32.9 against 20.6, and 42.5 with
   the SDRAM at the phone's pace. The fetch runs a dozen instructions
