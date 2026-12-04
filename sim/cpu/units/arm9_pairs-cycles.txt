@@ -1,0 +1,52 @@
+# What pairs of instructions cost the pipeline (arm9_pairs), warmed 0:0, the
+# caches as built (the cycle account off). Name, clocks of the window on the
+# last visit: sixteen of the pattern and the marker behind them. Measured
+# 2026-12-04 with LATE_SHIFT. The pattern's clocks here and on the ARM9:
+#   plain                2.00   2   two additions
+#   use_alu              3.00   3   a load, added
+#   use_far              3.00   3   a load, added two instructions on
+#   use_amount           5.00   4   a load, as the amount of a shift
+#   amount               3.00   3   a shift by a register
+#   use_value            3.00   3   a load, shifted (LATE_SHIFT)
+#   use_value2           4.00   3   a load, as the shifted operand of an AND
+#   use_plain_of_shift   3.00   3   a load, as the other operand of it
+#   use_base             3.00   3   a load, as the base of a load
+#   use_index            4.00   3   a load, as the scaled index of a load
+#   use_mul_rs           5.00   5   a load, as the multiplier (a byte)
+#   use_mul_rm           5.00   5   a load, as the multiplicand
+#   use_mul_far          5.00   5   a load, multiplied two instructions on
+#   mul                  3.06   4   a multiply by a byte
+#   mul_use              3.06   4   a product, added
+#   mul_mul              4.06   6   two multiplies
+#   mul3                 9.06  12   the loop's three products
+#   shifts               6.00   5   the loop's packing of a 4-4-4 colour
+#   sum_shift            2.00   2   a sum, shifted (LATE_SHIFT)
+#   use_store_base       3.00   3   a load, as the base of a store
+#   bytes                4.00   4   two bytes of a word
+# Slower than the ARM9 are what S must have a clock early and the
+# instruction ahead makes: the amount of a shift from a load, a load or a
+# shift as the shifted operand of an operation that also adds or of an
+# address (use_amount, use_value2, use_index, one of the shifts in
+# "shifts"). Before LATE_SHIFT also use_value (4.00), sum_shift (3.00) and
+# both in "shifts" (7.00).
+plain 33
+use_alu 49
+use_far 49
+use_amount 81
+amount 49
+use_value 49
+use_value2 65
+use_plain_of_shift 49
+use_base 49
+use_index 65
+use_mul_rs 81
+use_mul_rm 81
+use_mul_far 81
+mul 50
+mul_use 50
+mul_mul 66
+mul3 146
+shifts 97
+sum_shift 33
+use_store_base 49
+bytes 65

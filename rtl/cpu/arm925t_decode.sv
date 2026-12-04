@@ -91,6 +91,7 @@ module arm925t_decode  (
     // instruction ahead of it loaded: 1 a word, 2 a byte or a halfword.
     output logic [1:0] o_use_load,
     output logic o_link_call,   // LINK_CALL: the instruction ahead was "mov lr, pc"
+    output logic o_late_shift,  // LATE_SHIFT: a plain shift, done in A
     input logic i_ready,
     input logic i_ready_payload,   // i_ready without the terms that also flush decode
     output logic o_valid,
@@ -399,6 +400,24 @@ module arm925t_decode  (
         fast_branch.first=1;fast_branch.last=1;fast_branch.direct=1;
         fast_branch.target=i_thumb?fast_thumb_sum:fast_arm_sum;
     end
+    // LATE_SHIFT. This pipeline shifts in S and adds in A, so an instruction
+    // whose shifted operand is the result of the one ahead waits a clock
+    // for it (two behind a load), which the ARM9, shifting and adding in
+    // one stage, does not. Compiled code is full of it: a sum and its
+    // shift, a loaded word and its fields ("add lr, lr, sl; lsr r9, lr, #8";
+    // "ldr ip, [..]; lsr lr, ip, #16"). The inner loop of SPMark04's
+    // FillRate test took 92 clocks a pixel here against the ARM9's 88,
+    // with nothing for the cycle account to hold back. A plain shift, MOV
+    // with a shift by a constant and no flags, has nothing to add: its Rm
+    // is taken in A like any unshifted operand and A shifts it, beside the
+    // ALU (arm925t_execute). Not RRX (the carry), not the PC as source or
+    // destination. (ARM only: Thumb's shifts set the flags.)
+    /* verilator lint_off UNUSEDSIGNAL */
+    function automatic logic late_shift_ins(input logic [31:0] ins);
+        return ins[27:25]==3'b000&&ins[24:21]==4'hd&&!ins[20]&&!ins[4]&&ins[11:5]!=0&&
+            !(ins[6:5]==2'b11&&ins[11:7]==0)&&ins[15:12]!=4'd15&&ins[3:0]!=4'd15;
+    endfunction
+    /* verilator lint_on UNUSEDSIGNAL */
     always_comb begin
         decoded=decoded_t'(0);decoded.p=front;
         decoded.kind=(kind0&{4{head_select[0]}})|(kind1&{4{head_select[1]}});
@@ -465,9 +484,10 @@ module arm925t_decode  (
         endcase
         // Needed before S/A: shifted Rm, register shift count, multiply
         // factors. Bases, unshifted words, store data and accumulators are late.
+        // LATE_SHIFT: not the Rm of a plain shift, which A shifts itself.
         case(decoded.kind)
             K_DP:begin
-                decoded.early[1]=decoded.used[1]&&front.ins[11:4]!=0;
+                decoded.early[1]=decoded.used[1]&&front.ins[11:4]!=0&&!late_shift_ins(front.ins);
                 decoded.early[2]=decoded.reg_shift;
             end
             K_MEM:begin
@@ -630,6 +650,8 @@ module arm925t_decode  (
     // which is the address behind it.
     (* dont_retime *) logic prev_link, link_call;
     assign o_link_call=link_call;
+    (* dont_retime *) logic late_shift;
+    assign o_late_shift=late_shift;
     assign next_remaining=clear_first(d2.remaining);
     assign next_register=first16(d2.remaining[14:0]);
     assign taken_match=d2.p.pred_target=={d2.target[31:1],d2.p.thumb};
@@ -709,6 +731,7 @@ module arm925t_decode  (
     function automatic logic [15:0] shift_controls(input decoded_t r);
         logic [1:0] t; logic [7:0] n; logic g;
         t=r.p.ins[6:5]; n={3'd0,r.p.ins[11:7]}; g=r.reg_shift;
+        if(r.kind==K_DP&&late_shift_ins(r.p.ins))begin t=0; n=0; g=1; end   // LATE_SHIFT: S passes Rm as it is
         if((r.kind==K_DP||r.kind==K_MSR)&&r.p.ins[25])begin t=3; n={3'd0,r.p.ins[11:8],1'b0}; g=1; end
         if(r.kind==K_MEM&&r.p.ins[27:26]==0)begin t=0; n=0; g=1; end
         if(r.kind!=K_DP&&r.kind!=K_MSR&&r.kind!=K_MEM)begin t=0; n=0; g=1; end
@@ -743,7 +766,7 @@ module arm925t_decode  (
     end
     // The S-entry payload loaded on payload_en (PAYLOAD_NORESET: in reset too).
 `define S_ENTRY_PAYLOAD \
-                issued<=d2;issued.last<=d2_last;values<=raw_values;self_dep<=d2_self_dep;waw<=d2_waw;use_load<=d2_use_load;link_call<=d2.first&&prev_link; \
+                issued<=d2;issued.last<=d2_last;values<=raw_values;self_dep<=d2_self_dep;waw<=d2_waw;use_load<=d2_use_load;link_call<=d2.first&&prev_link;late_shift<=d2.kind==K_DP&&!d2.p.fault&&late_shift_ins(d2.p.ins); \
                 for(int n=0;n<4;n++)tag_class_ff[n]<={d2.tag[n]==17,d2.tag[n]==15}; \
                 shift_pre_ff<={op1_class(d2),shift_controls(d2)}; \
                 write_through_data<={i_wr_data_c,i_wr_data_b,i_wr_data_a}; \

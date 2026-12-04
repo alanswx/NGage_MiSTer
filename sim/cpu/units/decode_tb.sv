@@ -34,6 +34,7 @@ module decode_tb;
     wire o_waw;
     wire [1:0] o_use_load;
     wire o_link_call;
+    wire o_late_shift;
     wire [3:0] i_flags=4'd0;
     wire i_a_may_flag=1'b1;   // COND_TRIM off: these benches' words are counted
     wire [18:0] o_shift_pre;
@@ -83,7 +84,7 @@ module decode_tb;
     logic [3:0] o_redirect_count;
     logic [1:0] o_redirect_action;
     arm925t_decode dut (.o_held(),.i_serial_continue(1'b1),.i_return_next_valid(1'b0),.i_return_next_tag(6'd0),.o_return_match(),.i_forward_tag('0),.i_advance_tag('0),.i_forward_advance(1'b0),.i_forward_load('0),.o_forward_grant(),.i_forward_write('0),.o_forward_match(),.i_load_tag('0),.i_w_load_hit(1'b0),.o_pending(),.i_load_valid('0),.i_load_speculate('0),.i_next_load_tag('0),.i_next_load_valid('0),.o_load_wait(),.*);
-    wire unused = &{1'b0,o_self_dep,o_waw,o_use_load,o_link_call,o_shift_pre,o_tag_class,o_ready,o_valid,o_pc,o_instruction,o_pc_base,o_next_pc,o_raw,o_mode,o_thumb,o_fault,o_force_align,o_reg_shift,o_kind,o_condition,o_tag,o_used,o_value,o_dest,o_first,o_last,o_reg_count,o_offset,o_writeback_offset,o_transfer_reg,o_branch_target,o_direct,o_match_taken,o_match_fallthrough,o_predicted,o_pred_hit,o_pred_target,o_pred_state,o_pred_kind,o_ras_pointer,o_ras_count,o_hazard,o_redirect,o_redirect_thumb,o_redirect_target,o_redirect_link,o_redirect_pointer,o_redirect_count,o_redirect_action};
+    wire unused = &{1'b0,o_self_dep,o_waw,o_use_load,o_link_call,o_late_shift,o_shift_pre,o_tag_class,o_ready,o_valid,o_pc,o_instruction,o_pc_base,o_next_pc,o_raw,o_mode,o_thumb,o_fault,o_force_align,o_reg_shift,o_kind,o_condition,o_tag,o_used,o_value,o_dest,o_first,o_last,o_reg_count,o_offset,o_writeback_offset,o_transfer_reg,o_branch_target,o_direct,o_match_taken,o_match_fallthrough,o_predicted,o_pred_hit,o_pred_target,o_pred_state,o_pred_kind,o_ras_pointer,o_ras_count,o_hazard,o_redirect,o_redirect_thumb,o_redirect_target,o_redirect_link,o_redirect_pointer,o_redirect_count,o_redirect_action};
     int checks=0,cycles=0,redirects=0;
     logic [31:0] last_target=0;
     logic last_thumb=0;
@@ -199,8 +200,15 @@ module decode_tb;
         // S-only locks hold shifted operands in D2, while plain ALU inputs
         // may enter S and carry a late token into A.
         i_early_valid=1;i_early_tag[0]=1;single(32'he1a02001,0);check(!o_hazard,"unshifted Rm permits late A pickup");tick();
-        send(32'he1a02081);repeat(4)tick();
-        check(o_hazard&&!o_valid,"shifted Rm waits in D2 for registered producer");
+        // LATE_SHIFT: a plain shift (MOV with a shift by a constant) takes its
+        // Rm late too and says so; any other shifted Rm (MVN here) waits.
+        single(32'he1a02081,0);check(!o_hazard&&o_late_shift&&o_early==0,"a plain shift takes Rm late");tick();
+        i_early_valid=0;i_early_tag=0;
+        single(32'he1b02081,0);check(o_early==2&&!o_late_shift,"with S the shift is S's (the flags)");tick();
+        single(32'he1a02061,0);check(o_early==2&&!o_late_shift,"RRX is not a plain shift");tick();
+        i_early_valid=1;i_early_tag[0]=1;
+        send(32'he1e02081);repeat(4)tick();
+        check(o_hazard&&!o_valid&&!o_late_shift,"shifted Rm waits in D2 for registered producer");
         i_early_valid=0;i_early_tag=0;tick();check(o_valid,"early source unlock admits S");tick();
         i_early_valid=1;i_early_tag[0]=4;send(32'he1a02413);repeat(4)tick();
         check(o_hazard&&!o_valid,"register shift amount waits in D2");
@@ -315,12 +323,12 @@ module decode_tb;
         // remain intact while the pending hazard changes behind it.
         for(int lane=0;lane<4;lane++)begin
             i_early_tag=0;i_early_tag[lane]=3;i_early_valid=0;
-            single(32'he1a02083,0);check(!o_hazard,"invalid pending lane permits shifted Rm");tick();
+            single(32'he1e02083,0);check(!o_hazard,"invalid pending lane permits shifted Rm");tick();
             i_early_valid=4'(1<<lane);i_early_tag[lane]=4;
-            single(32'he1a02083,0);check(!o_hazard,"different pending tag permits shifted Rm");tick();
-            i_early_tag[lane]=3;send(32'he1a02083);tick();
+            single(32'he1e02083,0);check(!o_hazard,"different pending tag permits shifted Rm");tick();
+            i_early_tag[lane]=3;send(32'he1e02083);tick();
             repeat(3)begin tick();check(o_hazard&&!o_valid,"each pending lane holds shifted Rm");end
-            i_early_valid=0;tick();check(o_valid&&o_instruction==32'he1a02083,"pending lane release admits once");tick();
+            i_early_valid=0;tick();check(o_valid&&o_instruction==32'he1e02083,"pending lane release admits once");tick();
         end
         i_early_tag=0;
         // Registered output and two D1 slots absorb a downstream hold.

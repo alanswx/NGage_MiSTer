@@ -20,7 +20,7 @@ ldr_independent 3
 ldr_alu 4
 ldr_base 4
 ldr_shift_amount 6
-ldr_shift_value 5
+ldr_shift_value 4
 ldr_store 4
 ldrb 4
 ldrh 4

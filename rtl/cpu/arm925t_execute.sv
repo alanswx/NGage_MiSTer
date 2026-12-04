@@ -69,6 +69,9 @@ module arm925t_execute  (
     input logic [1:0] i_use_load,
     input logic i_link_call,          // LINK_CALL (arm925t_decode): behind "mov lr, pc"
     output logic o_a_link_call,
+    // LATE_SHIFT (arm925t_decode): the S record is a plain shift; its Rm
+    // comes unshifted and late, and A shifts it.
+    input logic i_late_shift,
     input logic [63:0] i_return_select, // Registered background port C.
     input logic i_return_next_valid,i_return_ready,
     input logic [5:0] i_return_next_tag,
@@ -171,6 +174,8 @@ module arm925t_execute  (
         logic self_dep,waw,reg_shift;
         logic [1:0] use_load;
         logic link_call;
+        logic late_shift;
+        logic [4:0] late_rot;              // LATE_SHIFT: the rotation (the amount, negated for LSL)
         logic signed [7:0] wb_offset;
         logic [3:0][5:0] take;             // FREE_SELECT: one-hot late selects (take_of)
     } a_t;
@@ -341,6 +346,13 @@ module arm925t_execute  (
     end
     arm925t_alu u_alu(.i_a(left_a),.i_b(right_a),.i_op(a.op),.i_flags(flags),
         .i_shift_carry(a.carry_preserve?flags[1]:a.shift_carry),.o_result(alu_result),.o_flags(alu_flags));
+    // LATE_SHIFT: A's own shifter, beside the ALU, for a plain shift's late
+    // Rm. The amount and the kind are the instruction's.
+    logic [31:0] late_shifted;
+    logic late_carry_unused,late_preserve_unused,late_rrx_unused;
+    arm925t_rotate u_rotate_late(.i_value(right_a),.i_amount({3'd0,a.ins[11:7]}),.i_type(a.ins[6:5]),.i_rot(a.late_rot),
+        .i_register(1'b0),.i_carry(1'b0),.o_value(late_shifted),
+        .o_carry(late_carry_unused),.o_preserve(late_preserve_unused),.o_rrx(late_rrx_unused));
     // S/A captures multiplier operands. A private first clock registers four
     // half-products from those registers; forwarding never precedes a DSP.
     // Two carry-save layers and one final sum finish on the next clock.
@@ -523,7 +535,7 @@ module arm925t_execute  (
                 o_cpsr={flags,a.cpsr_low};o_cpsr_next={next_flags,a.cpsr_low};
                 o_write_flags=will_write_flags;
                 o_write=a.writes&{2{condition_pass&&!a.fault}};
-                o_result[0]=alu_result;o_result[1]=0;
+                o_result[0]=a.late_shift?late_shifted:alu_result;o_result[1]=0;
                 o_address=alu_result;o_store_data=store_a;
                 o_memory=(a.kind==MEM||a.kind==BLOCK||a.kind==SWP)&&condition_pass&&!a.fault;
                 o_store=(a.kind==SWP||((a.kind==MEM||a.kind==BLOCK)&&!a.ins[20]))&&condition_pass&&!a.fault;
@@ -660,7 +672,8 @@ module arm925t_execute  (
                 a.thumb<=i_thumb;a.fault<=i_fault;a.first<=i_first;a.last<=i_last;
                 a.direct<=i_direct;a.predicted<=i_predicted;a.match_taken<=i_match_taken;
                 a.match_fallthrough<=i_match_fallthrough;a.pred_hit<=i_pred_hit;a.pred_state<=i_pred_state;a.ras_pointer<=i_ras_pointer;a.ras_count<=i_ras_count;
-                a.spsr_tag<=i_tag[2];a.self_dep<=i_self_dep;a.waw<=i_waw;a.reg_shift<=i_reg_shift;a.use_load<=i_use_load;a.link_call<=i_link_call;a.dest<=i_dest;a.writes<=planned_writes;a.left<=operand[0];a.right<=shifted;
+                a.spsr_tag<=i_tag[2];a.self_dep<=i_self_dep;a.waw<=i_waw;a.reg_shift<=i_reg_shift;a.use_load<=i_use_load;a.link_call<=i_link_call;
+                a.late_shift<=i_late_shift;a.late_rot<=(i_instruction[6:5]==2'd0) ? 5'(-i_instruction[11:7]) : i_instruction[11:7];a.dest<=i_dest;a.writes<=planned_writes;a.left<=operand[0];a.right<=shifted;
                 a.store_data<=operand[3];a.special<=operand[2];a.cpsr_read<=tag_psr[2];
                 a.op<=i_instruction[24:21];a.set_flags<=i_instruction[20]||(i_kind==DP&&i_instruction[24:23]==2'b10);
                 a.shift_carry<=shift_carry;a.carry_preserve<=carry_preserve;a.rrx<=rrx;a.wb_offset<=i_writeback_offset;

@@ -1,0 +1,6 @@
+# The inner loop of SPMark04's FillRate test (arm9_texel), warmed 0:0, the
+# caches as built (the cycle account off): 64 pixels. Name, clocks of the
+# window on the last visit. Measured 2026-12-04 with LATE_SHIFT: 86.1 a
+# pixel (92.1 before it; the ARM9 takes 88, which is what the window has
+# with the account on, arm9_texel-arm9.txt).
+texel 5512

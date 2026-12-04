@@ -11,9 +11,10 @@ dp_regshift_pc 3 12
 ldr_independent 3 3
 ldr_alu 4 4
 # 2026-11-09, S_AGU = 0: the load takes its base without the early-address clock.
+# 2026-12-04, LATE_SHIFT: a plain shift takes a loaded word in A (ldr_shift_value 5 -> 4).
 ldr_base 4 4
 ldr_shift_amount 6 6
-ldr_shift_value 5 5
+ldr_shift_value 4 4
 ldr_store 4 4
 ldrb 4 4
 ldrh 4 4
