@@ -12,4 +12,4 @@
 stm8 9
 ldm8 9
 dependent_blocks 10
-multiply_pair_forward 8 8 7 7
+multiply_pair_forward 7

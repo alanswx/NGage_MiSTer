@@ -13058,3 +13058,35 @@ takes the phone's 6.0 clocks a load, a fill 20.2 (the phone 20.4 to
 dirty 47.3. The stores over 64 lines are the one row that does not fit
 (6.95 clocks a store against 6.09, where a big buffer gives 6.16): not
 traced.
+
+**The cycle counts on the board.** Twenty seeds of 2f665d0 (the cycle
+counts, the read still at 13): worse corner mean -2.325 ns, best -2.036
+(seed 31337); of 0bc0b5f (the read at 10): mean -2.259, best -1.861
+(seed 7). Both best seeds from RAM, SPMark04 once at each setting, Tony
+Hawk into play, QDProbe with the phone's caches
+(`core-account-seed31337-real-20261204.txt`,
+`core-account-rd10-seed7-real-20261204.txt`).
+
+| SPMark04 | phone | 2f665d0 Real | 0bc0b5f Real | 0bc0b5f 32 KB |
+| --- | --- | --- | --- | --- |
+| 3D Game, fps | 8.05 | 8.05 | 8.28 | 9.34 |
+| 3D FillRate, Mtexels/s | 1.73 | 1.60 | 1.67 | 1.73 |
+| 3D PolyCount, Ktriangles/s | 27.52 | 24.00 | 25.32 | 37.07 |
+| 2D Image, fps | 37.33 | 36.59 | 37.16 | 38.05 |
+| Image Scaling, bitmaps/s | 1.58 | 1.66 | 1.66 | 1.96 |
+| JPEG Encoding, Kpixels/s | 156.78 | 166.62 | 167.18 | 173.15 |
+
+- QDProbe's CPU rows on the board: 52 of 55 within 3 % of the phone's
+  (the loops, the taken and untaken branches, every multiply, the
+  shifts, the block transfers, the returns, the loads with and without
+  a use, Thumb). Outside: the 32-bit pattern of a branch 8.06 clocks
+  (7.44), the random branch 9.00 (8.51), both this pipeline's seven
+  clocks for a wrong direction; User::TickCount 74.1 (61.7).
+- The memory rows with the read at 10: a walk of lines 24.0 clocks a
+  load (23.7), 128 bytes apart 24.7 (24.6), lines in other rows 31.5
+  (31.3), a load over a big buffer 25.6 (25.5), a store 6.11 (6.17), a
+  load then a store 55.1 (57.5), the big copy 3.69 clocks a byte (3.63).
+- Under the phone with the read at 10: FillRate (30 s for 29), PolyCount
+  by 8 %, 2D Image by 0.5 %. Two rows are slower than the phone's and
+  can bear on them: the stores over 64 lines 7.42 (6.09), and the
+  firmware's copy of 64 bytes 131.9 (116.5).

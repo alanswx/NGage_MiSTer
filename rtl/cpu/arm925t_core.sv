@@ -255,12 +255,14 @@ output logic [1:0] o_dbg_fetch
     logic d_waw,a_waw,a_may_flag;
     logic [1:0] d_use_load;
     // ACCOUNT (arm925t_execute): the clocks the phone's CPU would wait for
-    // memory as this one does: W held by the cache, a line being filled, the
-    // fetch waiting for its cache. A register: the count is a clock late,
-    // not short.
+    // memory as this one does: W's request unanswered (a miss, a walk, an
+    // uncached access, a store the full write buffer cannot take), a line
+    // being filled, the fetch waiting for its cache. Not every clock W is
+    // held: the reloads behind a hold and a wait for anything else are the
+    // pipeline's own time. A register: the count is a clock late, not short.
     (* dont_retime *) logic mem_wait;
     always_ff @(posedge i_clk)
-        mem_wait<=!i_reset&&(memory_state==HOLD||memory_state==LOAD_RETURN||i_data_fill_busy||o_dbg_fetch[1]);
+        mem_wait<=!i_reset&&((request&&!request_done)||i_data_fill_busy||o_dbg_fetch[1]);
     logic [3:0][1:0][1:0] d_forward_match;
     logic [3:0][4:0] d_forward_grant;
     logic [1:0][1:0] forward_write;

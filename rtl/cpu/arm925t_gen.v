@@ -1750,7 +1750,9 @@ module arm925t_core (
 	wire a_may_flag;
 	wire [1:0] d_use_load;
 	(* dont_retime *) reg mem_wait;
-	always @(posedge i_clk) mem_wait <= !i_reset && ((((memory_state == 4'd1) || (memory_state == 4'd6)) || i_data_fill_busy) || o_dbg_fetch[1]);
+	wire request;
+	wire request_done;
+	always @(posedge i_clk) mem_wait <= !i_reset && (((request && !request_done) || i_data_fill_busy) || o_dbg_fetch[1]);
 	wire [15:0] d_forward_match;
 	wire [19:0] d_forward_grant;
 	reg [3:0] forward_write;
@@ -1974,8 +1976,6 @@ module arm925t_core (
 	reg wb_und;
 	wire w_exception;
 	wire w_serial;
-	wire request;
-	wire request_done;
 	wire retry;
 	wire defer_load;
 	wire backend_ready;
@@ -7724,6 +7724,7 @@ module arm925t_execute (
 	(* dont_retime *) reg throttle;
 	reg [4:0] cost;
 	reg [2:0] mul_m;
+	(* dont_retime *) reg loaded;
 	wire mul_signed = !((a[267-:4] == MULL) && !a[414]);
 	always @(*) begin
 		if (_sv2v_0)
@@ -7756,13 +7757,13 @@ module arm925t_execute (
 					default:
 						;
 				endcase
-			if (a[257])
+			if (a[257] && loaded)
 				cost = cost + {3'd0, a[33-:2]};
 		end
 	end
 	wire signed [13:0] owed_run = (i_mem_wait || (owed == OWED_FLOOR) ? owed : owed - 14'sd1);
 	wire signed [13:0] owed_next = (finish ? owed_run + $signed({9'd0, cost}) : owed_run);
-	always @(posedge i_clk)
+	always @(posedge i_clk) begin
 		if (i_reset || !i_account) begin
 			owed <= 0;
 			throttle <= 0;
@@ -7771,6 +7772,9 @@ module arm925t_execute (
 			owed <= owed_next;
 			throttle <= owed_next > 14'sd0;
 		end
+		if (finish && a[256])
+			loaded <= ((((a[267-:4] == MEM) || (a[267-:4] == BLOCK)) && a[412]) && condition_pass) && !a[258];
+	end
 	assign o_a_may_flag = a_valid && ((((((a[267-:4] == DP) || (a[267-:4] == MUL)) || (a[267-:4] == MULL)) && a[89]) || (a[267-:4] == MSR)) || (a[267-:4] == CP));
 	assign o_a_can_finish = finish;
 	assign o_a_can_finish_nohit = ((((((a_valid && !(|a_wait_nohit)) && !product_phase) && !mac_phase) && !i_flush) && !o_redirect) && !throttle) && i_ready;

@@ -398,12 +398,16 @@ module arm925t_execute  (
     // more, three more with the PC; SWI and an undefined instruction 3;
     // an instruction whose condition fails 1. An instruction that reads
     // the register the instruction ahead loaded pays the interlock: 1
-    // more, 2 behind a byte or halfword load.
+    // more, 2 behind a byte or halfword load; not behind a load whose
+    // condition failed (the firmware's copy routine has pairs of ldrb and
+    // strb by condition, and the phone's time for it has no interlock for
+    // the pairs that fail).
     localparam logic signed [13:0] OWED_FLOOR=-14'sd4096;
     (* dont_retime *) logic signed [13:0] owed;
     (* dont_retime *) logic throttle;
     logic [4:0] cost;
     logic [2:0] mul_m;
+    (* dont_retime *) logic loaded;   // the instruction that finished last was a load that was carried out
     wire mul_signed=!(a.kind==MULL&&!a.ins[22]);
     always_comb begin
         if(special_a[31:8]==24'd0||(mul_signed&&special_a[31:8]==24'hffffff))mul_m=3'd1;
@@ -427,14 +431,16 @@ module arm925t_execute  (
                 SWI,UND:cost=5'd3;
                 default:;
             endcase
-            if(a.first)cost=cost+{3'd0,a.use_load};
+            if(a.first&&loaded)cost=cost+{3'd0,a.use_load};
         end
     end
     wire signed [13:0] owed_run=(i_mem_wait||owed==OWED_FLOOR)?owed:owed-14'sd1;
     wire signed [13:0] owed_next=finish?owed_run+$signed({9'd0,cost}):owed_run;
-    always_ff @(posedge i_clk)
+    always_ff @(posedge i_clk) begin
         if(i_reset||!i_account)begin owed<=0;throttle<=0;end
         else begin owed<=owed_next;throttle<=owed_next>14'sd0;end
+        if(finish&&a.last)loaded<=(a.kind==MEM||a.kind==BLOCK)&&a.ins[20]&&condition_pass&&!a.fault;
+    end
     assign o_a_may_flag=a_valid&&(((a.kind==DP||a.kind==MUL||a.kind==MULL)&&a.set_flags)||a.kind==MSR||a.kind==CP);
     assign o_a_can_finish=finish;
     assign o_a_can_finish_nohit=a_valid&&!(|a_wait_nohit)&&!product_phase&&!mac_phase&&!i_flush&&!o_redirect&&!throttle&&i_ready;
