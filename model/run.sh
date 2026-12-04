@@ -41,6 +41,13 @@
 #                 through simulated branch predictor tables of several
 #                 sizes (model/plugins/btbsim.c); model/tools/btbstat.py
 #                 prints the report
+#   NGAGE_ICSIM   FILE,t0=SEC,t1=SEC: the instructions of guest seconds t0
+#                 to t1 through simulated instruction caches
+#                 (model/plugins/icsim.c); model/tools/icstat.py prints the
+#                 report
+#   NGAGE_HOT     FILE,t0=SEC,t1=SEC: the busiest blocks of guest seconds t0
+#                 to t1 with their code (model/plugins/hotblocks.c);
+#                 model/tools/hotblocks.py disassembles them
 #   NGAGE_ICOUNT  QEMU -icount setting (default shift=4,sleep=off: 16 ns per
 #                 instruction, idle time skipped); "none" for wall-clock time
 #   NGAGE_AUDIO   host audio driver for what the DSP plays, e.g. coreaudio

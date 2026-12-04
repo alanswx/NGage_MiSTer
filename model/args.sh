@@ -76,3 +76,13 @@ fi
 if [[ -n "${NGAGE_BTBSIM:-}" ]]; then
     qemu+=(-plugin "model/.build/btbsim.so,out=$NGAGE_BTBSIM")
 fi
+# NGAGE_ICSIM=FILE,t0=SEC,t1=SEC: the instructions of guest seconds t0 to t1
+# through simulated instruction caches (plugins/icsim.c; tools/icstat.py).
+if [[ -n "${NGAGE_ICSIM:-}" ]]; then
+    qemu+=(-plugin "model/.build/icsim.so,out=$NGAGE_ICSIM")
+fi
+# NGAGE_HOT=FILE,t0=SEC,t1=SEC: the busiest blocks of guest seconds t0 to t1
+# with their code (plugins/hotblocks.c; tools/hotblocks.py).
+if [[ -n "${NGAGE_HOT:-}" ]]; then
+    qemu+=(-plugin "model/.build/hotblocks.so,out=$NGAGE_HOT")
+fi

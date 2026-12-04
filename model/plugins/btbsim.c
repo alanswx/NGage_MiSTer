@@ -30,7 +30,9 @@
  *
  * Training as the core's: every branch executed writes its entry (a
  * conditional one also when it is not taken, with the counter one down),
- * calls push the return stack, returns pop it. The direction is the
+ * calls push the return stack and returns pop it when they are taken,
+ * conditional ones too (until the evening of 2026-12-04 the plugin left
+ * conditional BL and conditional returns out). The direction is the
  * entry's two-bit counter, or for the tables named so:
  *   history N   the branch's own last N outcomes choose one of 2^N two-bit
  *               counters in the entry, which decides when it is saturated
@@ -55,6 +57,10 @@
  *   linked N                   of the indirect ones, behind "mov lr, pc"
  *   table|name|ok|ok_nt|late_d|late|target|dir
  *   site ADDRESS COUNT          the first table's late and target events by branch
+ *   wrong ADDRESS COUNT WORD TO the core-like table's (2,048, two outcomes) wrong
+ *                               targets by branch, with the instruction and
+ *                               where it went the last time
+ *   went ADDRESS COUNT          the same events by where the branch went
  */
 #include <inttypes.h>
 #include <stdio.h>
@@ -65,7 +71,7 @@
 QEMU_PLUGIN_EXPORT int qemu_plugin_version = QEMU_PLUGIN_VERSION;
 
 enum { K_NONE, K_DIRECT, K_COND, K_CALL, K_RETURN, K_INDIRECT, K_CONDIND };
-typedef struct { uint32_t first, last, fall; uint8_t kind, thumb, linked; } Tb;
+typedef struct { uint32_t first, last, fall, word; uint8_t kind, thumb, linked, role; } Tb;   /* role: 1 call, 2 return */
 typedef struct { uint32_t site, target; uint8_t valid, ret, ctr, hist; uint8_t pat[16]; } Ent;
 typedef struct {
     const char *name;
@@ -111,8 +117,19 @@ static qemu_plugin_u64 insns;
 static uint64_t n0, n1 = UINT64_MAX;
 static bool done;
 static Tb *prev;
+/* prev ran to its last instruction. A block that reads a device register is
+   given up at that read and the rest of it runs as blocks of its own (QEMU's
+   cpu_io_recompile, with the instruction counter on): its start is reported,
+   its end never happens. Until the evening of 2026-12-04 the plugin took
+   every started block for a finished one, so the return behind a register
+   read was counted twice, the first time to the instruction behind the
+   read: 1.37 million wrong targets in FillRate's window that were its own
+   (ekern's read helper at 0x5031E6B0), and a return stack out of step
+   behind each. */
+static bool ended;
 static uint64_t branches, taken_n, exceptions, kinds[8], linked_n;
-static GHashTable *site_bad;
+static GHashTable *site_bad, *site_target, *site_word, *site_went, *went_n;
+#define CORE_LIKE 10        /* "2048, history 2 (as the core)" */
 
 static gint by_count(gconstpointer a, gconstpointer b, gpointer t)
 {
@@ -141,6 +158,21 @@ static void report(uint64_t n)
     for (GList *l = keys; l; l = l->next) {
         fprintf(fp, "site %08x %u\n", GPOINTER_TO_UINT(l->data), GPOINTER_TO_UINT(g_hash_table_lookup(site_bad, l->data)));
         if (++k >= 2000) break;
+    }
+    g_list_free(keys);
+    keys = g_list_sort_with_data(g_hash_table_get_keys(site_target), by_count, site_target);
+    k = 0;
+    for (GList *l = keys; l; l = l->next) {
+        fprintf(fp, "wrong %08x %u %08x %08x\n", GPOINTER_TO_UINT(l->data), GPOINTER_TO_UINT(g_hash_table_lookup(site_target, l->data)),
+                GPOINTER_TO_UINT(g_hash_table_lookup(site_word, l->data)), GPOINTER_TO_UINT(g_hash_table_lookup(site_went, l->data)));
+        if (++k >= 200) break;
+    }
+    g_list_free(keys);
+    keys = g_list_sort_with_data(g_hash_table_get_keys(went_n), by_count, went_n);
+    k = 0;
+    for (GList *l = keys; l; l = l->next) {
+        fprintf(fp, "went %08x %u\n", GPOINTER_TO_UINT(l->data), GPOINTER_TO_UINT(g_hash_table_lookup(went_n, l->data)));
+        if (++k >= 60) break;
     }
     g_list_free(keys);
     fclose(fp);
@@ -173,17 +205,25 @@ static inline void one(Table *t, const Tb *b, bool taken, uint32_t target, bool 
             else { t->late++; bad = true; }
         } else if (pred) t->dir++;
         else t->ok_nt++;
+        if (taken && pred && ptarget != target && t == &tables[CORE_LIKE]) {
+            gpointer k = GUINT_TO_POINTER(site);
+            g_hash_table_insert(site_target, k, GUINT_TO_POINTER(GPOINTER_TO_UINT(g_hash_table_lookup(site_target, k)) + 1));
+            g_hash_table_insert(site_word, k, GUINT_TO_POINTER(b->word));
+            g_hash_table_insert(site_went, k, GUINT_TO_POINTER(target));
+            k = GUINT_TO_POINTER(target);
+            g_hash_table_insert(went_n, k, GUINT_TO_POINTER(GPOINTER_TO_UINT(g_hash_table_lookup(went_n, k)) + 1));
+        }
         if (bad && first) {
             gpointer k = GUINT_TO_POINTER(site);
             g_hash_table_insert(site_bad, k, GUINT_TO_POINTER(GPOINTER_TO_UINT(g_hash_table_lookup(site_bad, k)) + 1));
         }
     }
     /* the return stack, as the redirects' repairs leave it */
-    if (taken && (b->kind == K_CALL || (t->link && b->linked))) {
+    if (taken && (b->role == 1 || (t->link && b->linked))) {
         t->ras[t->top & 7] = b->fall | b->thumb;
         t->top = (t->top + 1) & 7;
         if (t->depth < 8) t->depth++;
-    } else if (taken && b->kind == K_RETURN && t->depth) {
+    } else if (taken && b->role == 2 && t->depth) {
         t->top = (t->top - 1) & 7;
         t->depth--;
     }
@@ -202,7 +242,7 @@ static inline void one(Table *t, const Tb *b, bool taken, uint32_t target, bool 
                 e->hist = ((e->hist << 1) | taken) & mask;
             }
         }
-        e->valid = 1; e->site = site; e->ctr = ctr; e->ret = b->kind == K_RETURN;
+        e->valid = 1; e->site = site; e->ctr = ctr; e->ret = b->role == 2;
         if (taken) e->target = target; else if (!hit) e->target = 0;
     }
     if (t->global && cond) {
@@ -216,9 +256,19 @@ static void tb_exec(unsigned int vcpu, void *udata)
 {
     Tb *cur = udata;
     uint64_t n = qemu_plugin_u64_get(insns, vcpu);
-    if (n >= n1) { report(n); prev = cur; return; }
+    if (n >= n1) { report(n); prev = cur; ended = false; return; }
     bool counting = n >= n0;
-    if (prev) {
+    if (prev && !ended) {
+        /* given up inside: at a register read (the rest of it follows), or
+           by an exception (its handler follows) */
+        if (cur->first <= prev->first || cur->first > prev->last) {
+            if (counting) exceptions++;
+            for (size_t i = 0; i < NT; i++) {
+                Table *t = &tables[i];
+                if (t->cleared) { memset(t->e, 0, sizeof(Ent) * t->entries); t->depth = 0; }
+            }
+        }
+    } else if (prev) {
         bool taken = cur->first != prev->fall;
         if (prev->kind == K_NONE) {
             if (taken) {
@@ -235,30 +285,41 @@ static void tb_exec(unsigned int vcpu, void *udata)
         }
     }
     prev = cur;
+    ended = false;
 }
 
-static uint8_t classify(uint32_t w, size_t size)
+static void tb_last(unsigned int vcpu, void *udata) { ended = true; }
+
+/* What the instruction is as a transfer: K_ (how it is counted and predicted),
+   and whether it is a call or a return when it is taken, conditional or not
+   (the core takes a conditional BL for a call and a conditional return for
+   a return, arm925t_execute / arm925t_core). */
+static uint8_t classify(uint32_t w, size_t size, uint8_t *role)
 {
+    *role = 0;
     if (size == 2) {
         uint32_t h = w & 0xFFFF;
         if ((h & 0xF000) == 0xD000) return (h & 0x0F00) == 0x0F00 ? K_NONE : (h & 0x0F00) == 0x0E00 ? K_NONE : K_COND;
         if ((h & 0xF800) == 0xE000) return K_DIRECT;
-        if ((h & 0xF800) == 0xF800) return K_CALL;                         /* BL's second half */
-        if ((h & 0xFF87) == 0x4700) return ((h >> 3) & 15) == 14 ? K_RETURN : K_INDIRECT;   /* BX */
-        if ((h & 0xFF00) == 0xBD00) return K_RETURN;                        /* POP {.., pc} */
-        if ((h & 0xFC87) == 0x4487 && (h & 0x0300) != 0x0100) return ((h >> 3) & 15) == 14 ? K_RETURN : K_INDIRECT;  /* ADD/MOV pc */
+        if ((h & 0xF800) == 0xF800) { *role = 1; return K_CALL; }           /* BL's second half */
+        if ((h & 0xFF87) == 0x4700) { if (((h >> 3) & 15) == 14) { *role = 2; return K_RETURN; } return K_INDIRECT; }   /* BX */
+        if ((h & 0xFF00) == 0xBD00) { *role = 2; return K_RETURN; }         /* POP {.., pc} */
+        if ((h & 0xFC87) == 0x4487 && (h & 0x0300) != 0x0100) {             /* ADD/MOV pc */
+            if (((h >> 3) & 15) == 14) { *role = 2; return K_RETURN; }
+            return K_INDIRECT;
+        }
         return K_NONE;
     }
     uint32_t cond = w >> 28;
     bool al = cond == 14;
     if (cond == 15) return K_NONE;
     if ((w & 0x0F000000) == 0x0A000000) return al ? K_DIRECT : K_COND;
-    if ((w & 0x0F000000) == 0x0B000000) return al ? K_CALL : K_COND;
-    if ((w & 0x0FFFFFF0) == 0x012FFF10) return !al ? K_CONDIND : (w & 15) == 14 ? K_RETURN : K_INDIRECT;
-    if ((w & 0x0FFFFFFF) == 0x01A0F00E) return al ? K_RETURN : K_CONDIND;
-    if ((w & 0x0E108000) == 0x08108000) return al ? K_RETURN : K_CONDIND;  /* LDM with pc */
-    if ((w & 0x0C10F000) == 0x0410F000) return al ? K_INDIRECT : K_CONDIND; /* LDR pc */
-    if ((w & 0x0C00F000) == 0x0000F000 && (w & 0x01900000) != 0x01100000)   /* a data operation that writes pc */
+    if ((w & 0x0F000000) == 0x0B000000) { *role = 1; return al ? K_CALL : K_COND; }
+    if ((w & 0x0FFFFFF0) == 0x012FFF10) { if ((w & 15) == 14) *role = 2; return !al ? K_CONDIND : *role ? K_RETURN : K_INDIRECT; }
+    if ((w & 0x0FFFFFFF) == 0x01A0F00E) { *role = 2; return al ? K_RETURN : K_CONDIND; }
+    if ((w & 0x0E108000) == 0x08108000) { *role = 2; return al ? K_RETURN : K_CONDIND; }   /* LDM with pc */
+    if ((w & 0x0C10F000) == 0x0410F000) return al ? K_INDIRECT : K_CONDIND;  /* LDR pc */
+    if ((w & 0x0C00F000) == 0x0000F000 && (w & 0x01900000) != 0x01100000)    /* a data operation that writes pc */
         return al ? K_INDIRECT : K_CONDIND;
     return K_NONE;
 }
@@ -275,7 +336,8 @@ static void tb_trans(struct qemu_plugin_tb *tb, void *udata)
     b->last = (uint32_t)qemu_plugin_insn_vaddr(insn);
     b->fall = b->last + (uint32_t)size;
     b->thumb = size == 2;
-    b->kind = classify(w, size);
+    b->kind = classify(w, size, &b->role);
+    b->word = w;
     if (n >= 2 && size == 4 && (b->kind == K_INDIRECT || b->kind == K_CONDIND)) {
         struct qemu_plugin_insn *before = qemu_plugin_tb_get_insn(tb, n - 2);
         uint32_t wb = 0;
@@ -283,6 +345,7 @@ static void tb_trans(struct qemu_plugin_tb *tb, void *udata)
             b->linked = 1;
     }
     qemu_plugin_register_vcpu_tb_exec_cb(tb, tb_exec, QEMU_PLUGIN_CB_NO_REGS, b);
+    qemu_plugin_register_vcpu_insn_exec_cb(insn, tb_last, QEMU_PLUGIN_CB_NO_REGS, NULL);
     qemu_plugin_register_vcpu_tb_exec_inline_per_vcpu(tb, QEMU_PLUGIN_INLINE_ADD_U64, insns, n);
 }
 
@@ -301,6 +364,10 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_
         memset(tables[i].pht, 1, 4096);
     }
     site_bad = g_hash_table_new(g_direct_hash, g_direct_equal);
+    site_target = g_hash_table_new(g_direct_hash, g_direct_equal);
+    site_word = g_hash_table_new(g_direct_hash, g_direct_equal);
+    site_went = g_hash_table_new(g_direct_hash, g_direct_equal);
+    went_n = g_hash_table_new(g_direct_hash, g_direct_equal);
     score = qemu_plugin_scoreboard_new(sizeof(uint64_t));
     insns = qemu_plugin_scoreboard_u64(score);
     qemu_plugin_register_vcpu_tb_trans_cb(id, tb_trans, NULL);
