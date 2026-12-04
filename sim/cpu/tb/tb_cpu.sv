@@ -66,6 +66,9 @@ module tb_cpu #(
 	// section; the walked and the missed (checked) addresses; for the pipeline the
 	// memory pipeline's state and W's request when a D-side walk starts
 	output logic [3:0]    p_tlbwalk,
+	// the pipeline emptied and fetched again: [0] from execute (a branch
+	// that went another way than predicted), [1] from retirement
+	output logic [1:0]    p_redirect,
 	output logic [31:0]   p_dwalk_va, p_dwalk_miss_va, p_iwalk_va, p_iwalk_miss_va,
 	output logic [4:0]    p_dwalk_ctx,
 	// CP15 state: translation table base, domain access, MMU enable
@@ -163,6 +166,7 @@ module tb_cpu #(
 	                    `TLBD.u_tlb_fsm.walk && `TLBD.u_tlb_fsm.i_address[31:20] != dwalk_miss_va[31:20],
 	                    `TLBD.u_tlb_fsm.walk};
 	assign p_dwalk_va = `TLBD.u_tlb_fsm.i_address;
+	assign p_redirect = {dut.u_top.u_core.wb_flush, dut.u_top.u_core.a_redirect};
 	assign p_dwalk_miss_va = dwalk_miss_va;
 	assign p_iwalk_va = `TLBI.u_tlb_fsm.i_address;
 	assign p_iwalk_miss_va = iwalk_miss_va;

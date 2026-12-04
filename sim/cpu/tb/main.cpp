@@ -370,6 +370,7 @@ int main(int argc, char **argv) {
 	uint64_t icache_events[8] = {};
 	// TLB walks (tb_cpu p_tlbwalk): D, D of another section, I, I of another
 	uint64_t tlb_walks[4] = {};
+	uint64_t redirects[2] = {};   // tb_cpu p_redirect: from execute, from retirement
 	uint32_t store_fill_retired = 0;
 	uint32_t ic_watch = ~15u, ic_early_mask = 0, ic_first_mask = 0;
 	uint64_t dirty_fill_first = 0, dirty_write_first = 0;
@@ -408,6 +409,8 @@ int main(int argc, char **argv) {
 		case 0x4C: return ic_first_mask;
 		case 0x60: return (uint32_t)icache_events[2];   // I-cache line fills
 		case 0x64: return big_caches ? 0 : 1;           // the phone's setting: its caches and cycle counts
+		case 0x68: return (uint32_t)redirects[0];       // redirects from execute
+		case 0x6C: return (uint32_t)redirects[1];       // ... from retirement
 		default: return 0;
 		}
 	};
@@ -481,6 +484,7 @@ int main(int argc, char **argv) {
 		for (int b = 0; b < 4; b++) dcache_events[b] += (t->p_dcache >> b) & 1;
 		for (int b = 0; b < 8; b++) icache_events[b] += (t->p_icache >> b) & 1;
 		for (int b = 0; b < 4; b++) tlb_walks[b] += (t->p_tlbwalk >> b) & 1;
+		for (int b = 0; b < 2; b++) redirects[b] += (t->p_redirect >> b) & 1;
 		if (walklog && (t->p_tlbwalk & 1))
 			fprintf(walklog, "%" PRIu64 " D %08x miss %08x%s req=%u state=%u dpc=%08x\n", cycle, (uint32_t)t->p_dwalk_va,
 			        (uint32_t)t->p_dwalk_miss_va, (t->p_tlbwalk & 2) ? " OTHER" : "",

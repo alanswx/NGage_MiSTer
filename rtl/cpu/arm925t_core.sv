@@ -633,14 +633,55 @@ input logic i_icache_gate
         if(wb_flush)forward_write_hold=0;
     end
     assign wc=i_dc_reg_idx[39:0];
-    assign train=w_train||a_btb_update;
-    assign train_pc=w_train?w_train_pc:a_btb_pc;
-    assign train_target=w_train?w_train_target:a_btb_target;
-    assign train_thumb=w_train?w_train_thumb:a_btb_thumb;
-    assign train_taken=w_train||a_btb_taken;
-    assign train_hit=w_train?w_train_hit:a_btb_hit;
-    assign train_state=w_train?w_train_state:a_btb_state;
-    assign train_kind=w_train?w_train_kind:a_btb_kind;
+    // TRAIN_HOLD. The predictor takes one update a clock: execute's (a
+    // branch that finished A) or retirement's (a return, a load of the
+    // PC). Retirement's went first and execute's was dropped when both
+    // came in one clock, and they do whenever a branch finishes A two
+    // clocks behind a return: the branch that tests what a call returned
+    // ("bl f; cmp r0, #0; bne ..."), with the pipeline running freely. Such
+    // a branch was never learned and cost a redirect every time it was
+    // taken. The one that does not go is held and goes in the next clock
+    // that has no update with a claim before it. An update whose own
+    // instruction redirects in this clock goes at once (the predictor
+    // repairs the entry's history under that redirect); a held one never
+    // redirected, and it does not go in a clock with a redirect.
+    typedef struct packed {
+        logic [31:0] pc,target;
+        logic thumb,taken,hit;
+        logic [1:0] state,kind;
+    } train_t;
+    (* dont_retime *) train_t train_held;
+    (* dont_retime *) logic train_held_valid;
+    train_t train_w,train_a,train_now;
+    assign train_w='{pc:w_train_pc,target:w_train_target,thumb:w_train_thumb,taken:1'b1,
+        hit:w_train_hit,state:w_train_state,kind:w_train_kind};
+    assign train_a='{pc:a_btb_pc,target:a_btb_target,thumb:a_btb_thumb,taken:a_btb_taken,
+        hit:a_btb_hit,state:a_btb_state,kind:a_btb_kind};
+    wire train_a_first=a_btb_update&&a_redirect&&!(w_train&&wb_flush);
+    wire train_sel_w=w_train&&!train_a_first;
+    wire train_sel_held=!w_train&&!train_a_first&&train_held_valid&&!wb_flush&&!a_redirect;
+    wire train_sel_a=train_a_first||(!w_train&&!train_sel_held&&a_btb_update);
+    // What waits: retirement's behind execute's redirect; execute's behind
+    // retirement's (not behind a flush from there: it is of the wrong
+    // path) or behind the held one.
+    wire train_wait_w=train_a_first&&w_train;
+    wire train_wait_a=a_btb_update&&((train_sel_w&&!wb_flush)||train_sel_held);
+    always_ff @(posedge i_clk) begin
+        if(i_reset)train_held_valid<=0;
+        else if(train_wait_w||train_wait_a)train_held_valid<=1;
+        else if(train_sel_held)train_held_valid<=0;
+        if(train_wait_w)train_held<=train_w;
+        else if(train_wait_a)train_held<=train_a;
+    end
+    assign train_now=train_sel_w?train_w:train_sel_held?train_held:train_a;
+    assign train=train_sel_w||train_sel_held||train_sel_a;
+    assign train_pc=train_now.pc;
+    assign train_target=train_now.target;
+    assign train_thumb=train_now.thumb;
+    assign train_taken=train_now.taken;
+    assign train_hit=train_now.hit;
+    assign train_state=train_now.state;
+    assign train_kind=train_now.kind;
 
     // Format beside M's registered address, never after S forwarding/ALU.
     always_comb begin

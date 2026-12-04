@@ -2139,14 +2139,40 @@ module arm925t_core (
 			forward_write_hold = 0;
 	end
 	assign wc = i_dc_reg_idx[39:0];
-	assign train = w_train || a_btb_update;
-	assign train_pc = (w_train ? w_train_pc : a_btb_pc);
-	assign train_target = (w_train ? w_train_target : a_btb_target);
-	assign train_thumb = (w_train ? w_train_thumb : a_btb_thumb);
-	assign train_taken = w_train || a_btb_taken;
-	assign train_hit = (w_train ? w_train_hit : a_btb_hit);
-	assign train_state = (w_train ? w_train_state : a_btb_state);
-	assign train_kind = (w_train ? w_train_kind : a_btb_kind);
+	(* dont_retime *) reg [70:0] train_held;
+	(* dont_retime *) reg train_held_valid;
+	wire [70:0] train_w;
+	wire [70:0] train_a;
+	wire [70:0] train_now;
+	assign train_w = {w_train_pc, w_train_target, w_train_thumb, 1'b1, w_train_hit, w_train_state, w_train_kind};
+	assign train_a = {a_btb_pc, a_btb_target, a_btb_thumb, a_btb_taken, a_btb_hit, a_btb_state, a_btb_kind};
+	wire train_a_first = (a_btb_update && a_redirect) && !(w_train && wb_flush);
+	wire train_sel_w = w_train && !train_a_first;
+	wire train_sel_held = (((!w_train && !train_a_first) && train_held_valid) && !wb_flush) && !a_redirect;
+	wire train_sel_a = train_a_first || ((!w_train && !train_sel_held) && a_btb_update);
+	wire train_wait_w = train_a_first && w_train;
+	wire train_wait_a = a_btb_update && ((train_sel_w && !wb_flush) || train_sel_held);
+	always @(posedge i_clk) begin
+		if (i_reset)
+			train_held_valid <= 0;
+		else if (train_wait_w || train_wait_a)
+			train_held_valid <= 1;
+		else if (train_sel_held)
+			train_held_valid <= 0;
+		if (train_wait_w)
+			train_held <= train_w;
+		else if (train_wait_a)
+			train_held <= train_a;
+	end
+	assign train_now = (train_sel_w ? train_w : (train_sel_held ? train_held : train_a));
+	assign train = (train_sel_w || train_sel_held) || train_sel_a;
+	assign train_pc = train_now[70-:32];
+	assign train_target = train_now[38-:32];
+	assign train_thumb = train_now[6];
+	assign train_taken = train_now[5];
+	assign train_hit = train_now[4];
+	assign train_state = train_now[3-:2];
+	assign train_kind = train_now[1-:2];
 	always @(input_record or input_record or a_kind or a_data_address[0] or align_en or a_data_address[1] or a_data_address[1:0] or a_data_address[0] or align_en or a_store_data[15:0] or a_data_address[1] or a_instruction[6:5] or a_instruction[27:26] or a_kind or a_store_data[7:0] or a_data_address[1:0] or a_instruction[22] or a_kind or a_instruction[22] or a_instruction[27:26] or a_kind or a_instruction[21] or a_instruction[24] or a_kind or a_data_address[1:0] or align_en or a_data_address[1:0] or a_cpsr[6] or i_fiq or a_first or a_cpsr[7] or i_irq or a_first or a_record_pred_state or a_record_pred_hit or a_record_count or a_record_pointer or a_record_thumb or a_redirect_target or a_prediction_target or a_predicted or a_next_pc or a_spsr_tag or a_saved_psr or a_psr_source or a_original_base or a_store_data or a_data_address or o_pid[6:0] or a_data_address or a_kind or a_store or a_memory or a_dest[6+:6] or a_dest[0+:6] or input_record[528] or a_kind or input_record[543] or a_dest[0+:6] or a_condition_pass or a_instruction[20] or a_kind or a_store or a_memory or input_record[543] or a_write or a_result or a_dest or a_cpsr_next or a_cpsr or a_waw or a_pc_resolved or a_pc_write or a_last or a_first or a_fault or a_thumb or a_condition_pass or a_kind or a_instruction or a_pc or backend_ready or a_valid or _sv2v_0) begin
 		if (_sv2v_0)
 			;
