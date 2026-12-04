@@ -13379,3 +13379,18 @@ RAM; `core-table2048-seed1337-real-20261204.txt`).
   itself), units, lint, the bus bench, `make test`, flashcopy 8,031,762
   clocks, dfill 6,581,172.
 - Twenty seeds: worse corner mean -2.251 ns, best -1.707 (seed 50).
+
+**The I-cache's replacement on the board** (1afcaf9's design, seed 50,
+from RAM; `core-iways-seed50-real-20261204.txt`). The phone in brackets.
+- SPMark04 with the phone's setting: PolyCount 28.32 Ktriangles/s
+  (26.67 before; 27.52): over the phone for the first time since the
+  SDRAM got the phone's pace. 3D Game 8.44 fps (8.05), FillRate 1.66
+  (1.73), 2D Image 37.37 (37.33), Image Scaling 1.68 (1.58), JPEG 169.34
+  (156.78). With 32 KB: 9.72, 1.80, 40.02, 38.22. Tony Hawk into play.
+- QDProbe, clocks a stub: three stubs of the second sled in one set 24.5
+  (33.6 before; 23.7), four 29.7 (30.9), five 31.2 (30.1). The first
+  sled's three 27.7 (35.7; 24.3), four 40.7 (46.0), five 45.4 (46.6);
+  17 stubs 1 KB apart 13.1 (17.6; 8.5); the cold call 54,800 clocks
+  (60,300; 42,000).
+- FillRate is the one SPMark04 figure still under the phone: 30 s for
+  its 29.

@@ -89,9 +89,9 @@ static Table tables[] = {
     { "2048, history 4",                     2048, 0, 0, 4, 0 },
     { "2048, global 8",                      2048, 0, 0, 0, 8 },
     { "2048, global 12",                     2048, 0, 0, 0, 12 },
-    { "no capacity, history 2",           1048576, 0, 0, 2, 0 },
-    { "no capacity, history 4",           1048576, 0, 0, 4, 0 },
-    { "no capacity, global 12",           1048576, 0, 0, 0, 12 },
+    { "65536, history 2",                   65536, 0, 0, 2, 0 },
+    { "65536, history 4",                   65536, 0, 0, 4, 0 },
+    { "65536, global 12",                   65536, 0, 0, 0, 12 },
 };
 #define NT (sizeof tables / sizeof tables[0])
 
