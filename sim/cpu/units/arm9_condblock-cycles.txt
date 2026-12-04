@@ -1,0 +1,27 @@
+# Block transfers by condition, warmed 0:0: the window is the sequence
+# and one instruction more.
+# fail8: the flags set four instructions ahead, then four pairs of ldm
+#   and stm of eight registers whose condition fails: 12 instructions.
+#   Each instruction is ended at its first word; a stm behind a ldm of
+#   its first register waits a clock in decode as behind any load.
+# fail8_near: the flags set directly ahead of the first pair (its first
+#   words are issued before the flags are settled).
+# fail8_each: the flags set directly ahead of every one of the eight.
+# pass8, pass8_near: the same with the condition true: 64 words moved.
+# mixed: two pairs fail, two pass, a pair of eight and a pair of four
+#   fail, as a copy of 64 bytes by a routine that picks its pairs by
+#   condition goes.
+# fail_user: a stm and a ldm of the user bank's registers that fail: not
+#   ended early.
+# fail_pop: two conditional returns of four registers that fail.
+# Before 2026-12-04 every word was issued whatever the condition: fail8
+# 69, fail8_near 66, fail8_each 73, mixed 91, fail_pop 12 (the others as
+# now).
+fail8 17
+fail8_near 15
+fail8_each 33
+pass8 69
+pass8_near 66
+mixed 48
+fail_user 22
+fail_pop 7

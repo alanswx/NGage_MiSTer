@@ -58,6 +58,8 @@ module arm925t_execute  (
     // o_a_waw is the mark of the record in A.
     input logic i_waw,
     output logic o_a_waw,
+    // COND_TRIM (arm925t_decode): the record in A can still write the flags.
+    output logic o_a_may_flag,
     input logic [63:0] i_return_select, // Registered background port C.
     input logic i_return_next_valid,i_return_ready,
     input logic [5:0] i_return_next_tag,
@@ -365,6 +367,7 @@ module arm925t_execute  (
     assign finish=o_valid&&i_ready;
     assign o_a_valid=a_valid;
     assign o_a_waw=a.waw;
+    assign o_a_may_flag=a_valid&&(((a.kind==DP||a.kind==MUL||a.kind==MULL)&&a.set_flags)||a.kind==MSR||a.kind==CP);
     assign o_a_can_finish=finish;
     assign o_a_can_finish_nohit=a_valid&&!(|a_wait_nohit)&&!product_phase&&!mac_phase&&!i_flush&&!o_redirect&&i_ready;
     wire [1:0] writes_lanes={i_kind==MULL||i_kind==MEM||i_kind==BLOCK,

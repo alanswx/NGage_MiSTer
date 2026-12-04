@@ -167,38 +167,47 @@ Found by QDProbe on 2026-11-30. The aim is never below the phone.
   phone's taken branch 3: a branch taken every other time made its loop
   11.5 clocks against 7.5, the probe's 32-bit pattern 8.7 against 7.4, a
   branch on a random bit 9.0 against 8.5. Since 2026-12-04 (branch
-  `accuracy/branch-history`, DIR_HISTORY in docs/CPU.md; in simulation,
-  not yet fitted or on the board) the predictor keeps each branch's last
-  two outcomes: the alternating loop takes 4.6 clocks a pass, the 32-bit
-  pattern 8.4 (9.1 in the same test before). The random bit is as it was;
-  it would equal the phone with the redirect one clock shorter (a
+  `accuracy`, DIR_HISTORY in docs/CPU.md) the predictor keeps each
+  branch's last two outcomes: on the board the alternating loop takes
+  4.5 clocks a pass and the 32-bit pattern 8.1. The random bit is as it
+  was; it would equal the phone with the redirect one clock shorter (a
   conditional branch settled in S with A's flags: a path behind the ALU
-  into the fetch address, not started).
+  into the fetch address; left until the cycle accountant shows whether
+  it matters).
 - [ ] A jump by a register (add pc, pc, register) costs 10 clocks against
   3. It is predicted from the 256-entry table like any branch, and the
   probe's sled has more jump sites than the table tells apart (hence
-  one layout only). Since 2026-12-03 (branch `accuracy/pc-early`, not
-  merged; checked in simulation, not yet fitted or on the board) an unpredicted one and a `mov pc`
-  with the wrong target are redirected from A, 9 clocks in place of
-  11; a predicted `add pc` with the wrong target and a load into the PC
-  still wait for retirement. What is left is the pipeline's length (the
+  one layout only). Since 2026-12-03 (branch `accuracy`, not merged) an
+  unpredicted one and a `mov pc` with the wrong target are redirected
+  from A, 9 clocks in place of 11; a predicted `add pc` with the wrong
+  target and a load into the PC still wait for retirement. On the board
+  a stub of the probe's sled takes 10.2 clocks against the phone's 5.2
+  (12.1 before). What is left is the pipeline's length (the
   mispredicted branch above): any redirect from A costs 7 clocks more
   than a right prediction.
 - [x] A load followed by an add cost 3.75 clocks when the add used the
   value and 3.5 when it did not; the phone 3 and 2. The probe loads one
   register four times, and a younger writer of a pending load's
   destination that did not read it waited in D2 until the load had hit.
-  Since 2026-12-04 (branch `accuracy/waw-pass`, not merged) the writer
+  Since 2026-12-04 (branch `accuracy`, not merged) the writer
   passes, and a load with such a writer behind it retires in order when
   it does not hit at once (docs/CPU.md, The pipeline). On the board the
   probe's passes take 14.0 and 10.0 clocks against the phone's 16.1 and
   12.1 (17.0 and 15.9 before).
-- [ ] Small system calls in a loop: User::TickCount 73.8 clocks against
-  57.7 to 61.7, Mem::Copy of 64 bytes 181.1 against 116.5 (195.0 before the write
-  buffer had sixteen entries). Neither moved with the reloaded register
-  (2026-12-04), TickCount by two clocks with the earlier redirect of a
-  jump by a register. Not traced: the exception entry and return and
-  whatever else waits for retirement are the next to look at.
+- [ ] A block transfer whose condition fails cost a clock a register,
+  the phone one cycle. Found 2026-12-04 behind Mem::Copy of 64 bytes
+  (181.1 clocks against 116.5): the firmware's copy routine picks its
+  ldm/stm pairs by condition, fourteen of them in every copy of 16 to
+  255 bytes. Since the same day (branch `accuracy`, COND_TRIM in
+  docs/CPU.md) decode ends such an instruction once the flags are
+  settled: four failing pairs of eight registers 12 clocks in simulation
+  (64 before). Not yet fitted or on the board; the probe's row will say
+  whether it is the whole of the difference.
+- [ ] A small system call in a loop: User::TickCount 73.8 clocks against
+  57.7 to 61.7. It did not move with the reloaded register, and by two
+  clocks with the earlier redirect of a jump by a register. Not traced:
+  the exception's entry and return, each a redirect from retirement,
+  are the likely part.
 - [ ] A jump to a code line that is not in the cache and does not follow
   the last one filled: a sled stub costs 32.9 against 20.6.
 

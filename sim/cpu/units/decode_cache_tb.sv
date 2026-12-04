@@ -25,6 +25,8 @@ module decode_cache_tb;
     end
     wire o_self_dep;
     wire o_waw;
+    wire [3:0] i_flags=4'd0;
+    wire i_a_may_flag=1'b1;   // COND_TRIM off: these benches' words are counted
     wire [18:0] o_shift_pre;
     wire [3:0][1:0] o_tag_class;
     // The core's register file (arm925t_register_file) as this bench's model:

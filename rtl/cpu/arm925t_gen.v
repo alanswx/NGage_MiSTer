@@ -1745,6 +1745,7 @@ module arm925t_core (
 	wire d_self_dep;
 	wire d_waw;
 	wire a_waw;
+	wire a_may_flag;
 	wire [15:0] d_forward_match;
 	wire [19:0] d_forward_grant;
 	reg [3:0] forward_write;
@@ -2568,6 +2569,8 @@ module arm925t_core (
 		.i_w_load_hit(w_load_hit),
 		.o_self_dep(d_self_dep),
 		.o_waw(d_waw),
+		.i_flags(a_flags),
+		.i_a_may_flag(a_may_flag),
 		.o_pending(d_pending),
 		.o_writes(d_writes),
 		.o_early(d_early),
@@ -2692,6 +2695,7 @@ module arm925t_core (
 		.i_self_dep(d_self_dep),
 		.i_waw(d_waw),
 		.o_a_waw(a_waw),
+		.o_a_may_flag(a_may_flag),
 		.i_return_select(i_dc_reg_idx),
 		.i_return_data(operand_return_data),
 		.i_return_next_valid(return_next_valid),
@@ -5974,6 +5978,8 @@ module arm925t_decode (
 	o_early,
 	o_self_dep,
 	o_waw,
+	i_flags,
+	i_a_may_flag,
 	i_ready,
 	i_ready_payload,
 	o_valid,
@@ -6075,6 +6081,8 @@ module arm925t_decode (
 	output wire [3:0] o_early;
 	output wire o_self_dep;
 	output wire o_waw;
+	input wire [3:0] i_flags;
+	input wire i_a_may_flag;
 	input wire i_ready;
 	input wire i_ready_payload;
 	output wire o_valid;
@@ -6726,6 +6734,31 @@ module arm925t_decode (
 			o_load_wait <= 0;
 		else
 			o_load_wait <= load_wait_next;
+	function automatic cond_pass;
+		input reg [3:0] cond;
+		input reg [3:0] flags;
+		case (cond)
+			0: cond_pass = flags[2];
+			1: cond_pass = !flags[2];
+			2: cond_pass = flags[1];
+			3: cond_pass = !flags[1];
+			4: cond_pass = flags[3];
+			5: cond_pass = !flags[3];
+			6: cond_pass = flags[0];
+			7: cond_pass = !flags[0];
+			8: cond_pass = flags[1] && !flags[2];
+			9: cond_pass = !flags[1] || flags[2];
+			10: cond_pass = flags[3] == flags[0];
+			11: cond_pass = flags[3] != flags[0];
+			12: cond_pass = !flags[2] && (flags[3] == flags[0]);
+			13: cond_pass = flags[2] || (flags[3] != flags[0]);
+			14: cond_pass = 1;
+			default: cond_pass = 0;
+		endcase
+	endfunction
+	wire s_may_flag = out_valid && (((((((issued[131-:4] == K_DP) || (issued[131-:4] == K_MUL)) || (issued[131-:4] == K_MULL)) && issued[329]) || ((issued[131-:4] == K_DP) && (issued[333:332] == 2'b10))) || (issued[131-:4] == K_MSR)) || (issued[131-:4] == K_CP));
+	wire trim = (((((d2[131-:4] == K_BLOCK) && !d2[331]) && !d2[149]) && !s_may_flag) && !i_a_may_flag) && !cond_pass(d2[127-:4], i_flags);
+	wire d2_last = d2[42] || trim;
 	assign next_remaining = clear_first(d2[35-:16]);
 	assign next_register = first16(d2[34:20]);
 	assign taken_match = d2[244-:32] == {d2[77:47], d2[150]};
@@ -6734,10 +6767,10 @@ module arm925t_decode (
 	assign o_ready = (count < 2) && !kill_younger;
 	assign accept = i_valid && o_ready;
 	assign fast_select = ((count == 0) && !i_fault) && (i_thumb ? i_word[15:11] == 5'b11100 : i_word[31:25] == 7'b1110101);
-	assign shortcut = (accept && fast_select) && (!d2_valid || (step && d2[42]));
+	assign shortcut = (accept && fast_select) && (!d2_valid || (step && d2_last));
 	assign push = accept && !shortcut;
 	wire step_raw = ((d2_valid && (!out_valid || i_ready_payload)) && !o_hazard) && (!redirect_ff[74] || redirect_in_d2);
-	wire d2_load = ((count != 0) || ((i_valid && (count < 2)) && fast_select)) && (!d2_valid || (step_raw && d2[42]));
+	wire d2_load = ((count != 0) || ((i_valid && (count < 2)) && fast_select)) && (!d2_valid || (step_raw && d2_last));
 	wire payload_en = !out_valid || i_ready_payload;
 	wire d1_load = count < 2;
 	assign new_d2 = pop || shortcut;
@@ -6791,7 +6824,7 @@ module arm925t_decode (
 	end
 	assign o_hazard = d2_valid && ((((((load_hazard || fenced) || (d2[96] && i_locked[d2[100+:6]])) || (d2[97] && i_locked[d2[106+:6]])) || (d2[98] && i_locked[d2[112+:6]])) || (d2[99] && i_locked[d2[118+:6]])) || |early_hazard);
 	assign step = (((d2_valid && (!out_valid || i_ready)) && !o_hazard) && !i_flush) && (!redirect_ff[74] || redirect_in_d2);
-	assign pop = ((count != 0) && (!d2_valid || (step && d2[42]))) && !kill_younger;
+	assign pop = ((count != 0) && (!d2_valid || (step && d2_last))) && !kill_younger;
 	assign o_rf_tag = d2[123-:24];
 	assign raw_values = i_rf_value;
 	function automatic [15:0] shift_controls;
@@ -6878,6 +6911,7 @@ module arm925t_decode (
 				d2_q <= admitted;
 			if (payload_en) begin
 				issued <= d2;
+				issued[42] <= d2_last;
 				values <= raw_values;
 				self_dep <= d2_self_dep;
 				waw <= d2_waw;
@@ -6930,6 +6964,7 @@ module arm925t_decode (
 			endcase
 			if (payload_en) begin
 				issued <= d2;
+				issued[42] <= d2_last;
 				values <= raw_values;
 				self_dep <= d2_self_dep;
 				waw <= d2_waw;
@@ -6961,7 +6996,7 @@ module arm925t_decode (
 					prefix_valid <= !d2[149];
 				else
 					prefix_valid <= 0;
-				if (d2[42])
+				if (d2_last)
 					d2_valid <= 0;
 				else begin
 					d2_q[43] <= 0;
@@ -7084,6 +7119,7 @@ module arm925t_execute (
 	i_self_dep,
 	i_waw,
 	o_a_waw,
+	o_a_may_flag,
 	i_return_select,
 	i_return_next_valid,
 	i_return_ready,
@@ -7217,6 +7253,7 @@ module arm925t_execute (
 	input wire i_self_dep;
 	input wire i_waw;
 	output wire o_a_waw;
+	output wire o_a_may_flag;
 	input wire [63:0] i_return_select;
 	input wire i_return_next_valid;
 	input wire i_return_ready;
@@ -7640,6 +7677,7 @@ module arm925t_execute (
 	assign finish = o_valid && i_ready;
 	assign o_a_valid = a_valid;
 	assign o_a_waw = a[32];
+	assign o_a_may_flag = a_valid && ((((((a[264-:4] == DP) || (a[264-:4] == MUL)) || (a[264-:4] == MULL)) && a[86]) || (a[264-:4] == MSR)) || (a[264-:4] == CP));
 	assign o_a_can_finish = finish;
 	assign o_a_can_finish_nohit = (((((a_valid && !(|a_wait_nohit)) && !product_phase) && !mac_phase) && !i_flush) && !o_redirect) && i_ready;
 	wire [1:0] writes_lanes = {((i_kind == MULL) || (i_kind == MEM)) || (i_kind == BLOCK), ((((((i_kind == DP) || (i_kind == MRS)) || (i_kind == MUL)) || (i_kind == MULL)) || (i_kind == BR)) || (i_kind == PREFIX)) || (i_kind == SUFFIX)};
@@ -8525,6 +8563,8 @@ module arm925t_front_decode (
 	o_early,
 	o_self_dep,
 	o_waw,
+	i_flags,
+	i_a_may_flag,
 	i_ready,
 	i_ready_payload,
 	o_valid,
@@ -8642,6 +8682,8 @@ module arm925t_front_decode (
 	output wire [3:0] o_early;
 	output wire o_self_dep;
 	output wire o_waw;
+	input wire [3:0] i_flags;
+	input wire i_a_may_flag;
 	input wire i_ready;
 	input wire i_ready_payload;
 	output wire o_valid;
@@ -8828,6 +8870,8 @@ module arm925t_front_decode (
 		.o_early(o_early),
 		.o_self_dep(o_self_dep),
 		.o_waw(o_waw),
+		.i_flags(i_flags),
+		.i_a_may_flag(i_a_may_flag),
 		.i_ready(i_ready),
 		.i_ready_payload(i_ready_payload),
 		.o_valid(o_valid),

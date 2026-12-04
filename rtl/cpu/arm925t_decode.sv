@@ -83,6 +83,10 @@ module arm925t_decode  (
     // that register; such a writer must not take an unaccepted W short hit.
     output logic o_self_dep,
     output logic o_waw,   // WAW_PASS: the S record passed an unresolved load of its destination
+    // COND_TRIM: execute's flags register, and whether the record in A can
+    // still write it.
+    input logic [3:0] i_flags,
+    input logic i_a_may_flag,
     input logic i_ready,
     input logic i_ready_payload,   // i_ready without the terms that also flush decode
     output logic o_valid,
@@ -565,6 +569,36 @@ module arm925t_decode  (
     always_ff @(posedge i_clk)
         if(i_reset||i_flush)o_load_wait<=0;
         else o_load_wait<=load_wait_next;
+    // COND_TRIM: a block transfer whose condition is false does nothing in
+    // any of its words, and the ARM9 spends one cycle on it. Here its
+    // words were issued all the same, a clock each (the firmware's copy
+    // routine picks its ldm/stm pairs by condition: fourteen of them, most
+    // of eight registers, fail in every short copy). When the flags the
+    // instruction will meet are settled (nothing in S or A can still write
+    // them; an instruction that changes them at retirement holds D2 behind
+    // its fence) and its condition fails, the word in D2 is its last. Words
+    // issued before the flags were settled fail in A as they did. Not for
+    // the forms with S (the user bank, the return from an exception),
+    // which fence and redirect by their last word.
+    function automatic logic cond_pass(input logic [3:0] cond, input logic [3:0] flags);
+        case(cond)
+            0:cond_pass=flags[2];1:cond_pass=!flags[2];
+            2:cond_pass=flags[1];3:cond_pass=!flags[1];
+            4:cond_pass=flags[3];5:cond_pass=!flags[3];
+            6:cond_pass=flags[0];7:cond_pass=!flags[0];
+            8:cond_pass=flags[1]&&!flags[2];9:cond_pass=!flags[1]||flags[2];
+            10:cond_pass=flags[3]==flags[0];11:cond_pass=flags[3]!=flags[0];
+            12:cond_pass=!flags[2]&&(flags[3]==flags[0]);
+            13:cond_pass=flags[2]||(flags[3]!=flags[0]);
+            14:cond_pass=1;default:cond_pass=0;
+        endcase
+    endfunction
+    wire s_may_flag=out_valid&&
+        (((issued.kind==K_DP||issued.kind==K_MUL||issued.kind==K_MULL)&&issued.p.ins[20])||
+         (issued.kind==K_DP&&issued.p.ins[24:23]==2'b10)||issued.kind==K_MSR||issued.kind==K_CP);
+    wire trim=d2.kind==K_BLOCK&&!d2.p.ins[22]&&!d2.p.fault&&!s_may_flag&&!i_a_may_flag&&
+        !cond_pass(d2.condition,i_flags);
+    wire d2_last=d2.last||trim;
     assign next_remaining=clear_first(d2.remaining);
     assign next_register=first16(d2.remaining[14:0]);
     assign taken_match=d2.p.pred_target=={d2.target[31:1],d2.p.thumb};
@@ -574,11 +608,11 @@ module arm925t_decode  (
     assign accept=i_valid&&o_ready;
     assign fast_select=count==0&&!i_fault&&
         (i_thumb?i_word[15:11]==5'b11100:i_word[31:25]==7'b1110101);
-    assign shortcut=accept&&fast_select&&(!d2_valid||(step&&d2.last));
+    assign shortcut=accept&&fast_select&&(!d2_valid||(step&&d2_last));
     assign push=accept&&!shortcut;
     // PAYLOAD_FREE: the same terms without kill_younger (or step's i_flush).
     wire step_raw=d2_valid&&(!out_valid||i_ready_payload)&&!o_hazard&&(!redirect_ff.valid||redirect_in_d2);
-    wire d2_load=(count!=0||(i_valid&&count<2&&fast_select))&&(!d2_valid||(step_raw&&d2.last));
+    wire d2_load=(count!=0||(i_valid&&count<2&&fast_select))&&(!d2_valid||(step_raw&&d2_last));
     wire payload_en=!out_valid||i_ready_payload;
     wire d1_load=count<2;
     assign new_d2=pop||shortcut;
@@ -632,7 +666,7 @@ module arm925t_decode  (
         (d2.used[1]&&i_locked[d2.tag[1]]) || (d2.used[2]&&i_locked[d2.tag[2]]) || (d2.used[3]&&i_locked[d2.tag[3]]) ||
         (|early_hazard));
     assign step=d2_valid&&(!out_valid||i_ready)&&!o_hazard&&!i_flush&&(!redirect_ff.valid||redirect_in_d2);
-    assign pop=count!=0&&(!d2_valid||(step&&d2.last))&&!kill_younger;
+    assign pop=count!=0&&(!d2_valid||(step&&d2_last))&&!kill_younger;
     assign o_rf_tag=d2.tag;
     // The register file is the core's (arm925t_writeback); decode reads it
     // through o_rf_tag/i_rf_value.
@@ -678,7 +712,7 @@ module arm925t_decode  (
     end
     // The S-entry payload loaded on payload_en (PAYLOAD_NORESET: in reset too).
 `define S_ENTRY_PAYLOAD \
-                issued<=d2;values<=raw_values;self_dep<=d2_self_dep;waw<=d2_waw; \
+                issued<=d2;issued.last<=d2_last;values<=raw_values;self_dep<=d2_self_dep;waw<=d2_waw; \
                 for(int n=0;n<4;n++)tag_class_ff[n]<={d2.tag[n]==17,d2.tag[n]==15}; \
                 shift_pre_ff<={op1_class(d2),shift_controls(d2)}; \
                 write_through_data<={i_wr_data_c,i_wr_data_b,i_wr_data_a}; \
@@ -730,7 +764,7 @@ module arm925t_decode  (
                 out_valid<=1;
                 if(d2.kind==K_BL_PREFIX)prefix_valid<=!d2.p.fault;
                 else prefix_valid<=0;
-                if(d2.last)d2_valid<=0;
+                if(d2_last)d2_valid<=0;
                 else begin
                     d2_q.first<=0;d2_q.left<=d2.left-1'b1;d2_q.last<=d2.left==2;
                     d2_q.writes[1]<=d2.left==2&&d2.p.ins[21]&&

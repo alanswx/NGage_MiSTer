@@ -12741,10 +12741,11 @@ It is not a release: the released file is still NGage_20261202.rbf
 ## 2026-12-04: the accuracy list, the jump by a register and the reloaded register
 
 The list is docs/TODO.md's "Speed fidelity": where QDProbe found the core
-slower than the phone. Two of its items, each on a branch of its own,
-the second on top of the first; neither is merged.
+slower than the phone. Two of its items, one on top of the other. All
+of this work is on one branch, `accuracy` (each item had a branch of its
+own until the user's word on 2026-12-04); nothing of it is in master.
 
-**The jump by a register** (`accuracy/pc-early`, PC_EARLY). A
+**The jump by a register** (PC_EARLY). A
 data-processing write of the PC without S waited for retirement to be
 checked against its prediction. Execute settles it now where no compare
 has to stand behind the adder: a MOV is checked as BX is, anything else
@@ -12776,7 +12777,7 @@ the wrong target as before (`arm9_pcjump`).
   are more than the predictor's table tells apart and an unpredicted
   jump costs this pipeline 9 clocks.
 
-**The register loaded again** (`accuracy/waw-pass`, WAW_PASS). QDProbe's
+**The register loaded again** (WAW_PASS). QDProbe's
 load kernels load r2 four times, and a writer of a register that does
 not read it waited in decode until the load ahead of it was known to
 have hit: a load that misses retires with its register locked and the
@@ -12841,3 +12842,88 @@ neither moved by the reloaded register, the first by two clocks with the
 jump. docs/TODO.md had guessed the reloaded register behind both. They
 are the two rows left where the core is slower than the phone by more
 than a branch that cannot be predicted, and they are not traced yet.
+
+**The branch that follows a pattern** (DIR_HISTORY). The probe's loop
+with a branch taken every other time cost 11.5 clocks a pass against the
+phone's 7.5: the entry's two-bit counter is wrong about such a branch
+every time. The predictor now keeps each branch's last two outcomes and
+a counter for each of their four values beside the entry, and lets that
+counter decide where it is saturated (docs/CPU.md, The pipeline). The
+first form, a history of known outcomes, learned the alternating branch
+backwards half the time: in a loop of five instructions the branch is
+fetched again before its last outcome is known. The history is therefore
+kept ahead of the outcomes (an accepted prediction shifts its own
+direction in, a redirect of the branch puts the truth back), and the
+history a prediction was made with travels with the instruction to its
+update. All of it is inside `arm925t_predict`.
+
+- `arm9_brpattern`, a loop of 64 passes: every other time 296 clocks
+  (744), two and two 310 (527), two of three 464 for 96 passes (632),
+  the bits of 0x9d2c5681 538 (580); never, always and three of four as
+  before. A branch on a random bit costs 9.0 clocks a pass over 4,096
+  passes with either predictor.
+- CPU suite, the four runs: 369 of 369, signatures as the tree before;
+  six tests change their clock count. Units and proofs (the return
+  stack's reference gets the same change by a patch), lint, `make test`;
+  flashcopy and dfill end on the same clock as before.
+- Twenty seeds on GitHub (built 261204, the reloaded register's same
+  seeds of the same day in brackets): worse corner -2.343 ns on average
+  (-2.253), best -1.745 at seed 30 (-1.901), 4,960 failing endpoints a
+  fit (5,903); ten seeds better, ten worse. One fit at -4.35 ns (seed
+  130: a register of execute's far from its readers) makes the
+  difference in the mean; the other nineteen are level. The history's
+  RAMs start 1.8 % of the failing endpoints, the worst at -1.70 ns.
+  About 700 ALMs and three M10K more.
+- On the board (seed 30, from RAM): SPMark04 Real 3D Game 9.12 fps
+  (9.06), PolyCount 30.07 (29.76), FillRate 1.80, 2D Image 38.05, JPEG
+  171.26; 32 KB 9.86, 38.12, 1.86, 38.22, 173.68; Tony Hawk into play.
+  QDProbe
+  (`tools/phoneprobe/results/core-branchhistory-seed30-real-20261204.txt`):
+  the alternating loop 4.5 clocks a pass (11.5; the phone 7.5), the
+  32-bit pattern 8.1 (8.7; the phone 7.4), the random bit 9.0 as before
+  (the phone 8.5); nothing else moves by more than 4 %.
+
+The random bit would equal the phone with a redirect one clock shorter.
+The refill has no idle clock to give: the target is launched the clock
+after A, then F1, F2, the queue's head with the Thumb expander, the
+classification, D2 and S, each with its work. What is left is to settle
+a conditional branch in S with A's flags, a path behind the ALU into the
+fetch address; not done (the user: after the cycle accountant, if it
+still matters).
+
+**A block transfer whose condition fails** (COND_TRIM). Neither change
+above moved Mem::Copy of 64 bytes (181.1 clocks, the phone 116.5), which
+docs/TODO.md had put down to the reloaded register. The firmware's copy
+routine (EUser, behind memcpy) picks its transfers by condition: for 16
+to 255 bytes it shifts the length into the flags with msr and passes
+four pairs of ldm and stm of eight registers on mi, two on eq, one on cs
+and one of four registers on vs, then does the same for the last 15
+bytes. In a copy of 64 bytes twelve of the sixteen block transfers fail.
+The ARM9 spends a cycle on each. This pipeline issued every word of them
+from D2 before A had seen the condition: eight clocks for eight
+registers, 88 for the twelve where the phone has 12.
+
+D2 now ends such an instruction at the word it holds once the flags it
+will meet are settled (nothing in S or A can still write them;
+instructions that change them at retirement already hold D2 behind
+their fence) and the condition is false. The word becomes the
+instruction's last; words issued earlier fail in A as before. The forms
+with S, which fence and redirect by their last word, are not touched.
+Decode gets execute's flags register and one bit that says A can still
+write it.
+
+- `arm9_condblock` (the sequence and one instruction more): four
+  failing pairs of eight registers behind settled flags 17 clocks (69),
+  with the flags set directly ahead of the first 15 (66), ahead of every
+  one 33 (73); two pairs failing, two passing, two more failing 48 (91);
+  two failing conditional returns 7 (12); the passing ones and the
+  user-bank forms as before. It checks that a failing transfer leaves
+  registers, bases and memory alone and that a conditional return
+  returns when its condition holds and only then.
+- CPU suite, the four runs: 372 of 372; against the tree before, the
+  random tests' traces differ in registers outstanding at a retirement
+  and the test that times interrupts in what it reads. Units and
+  proofs, lint, `make test` pass. flashcopy 6,452,313 clocks
+  (6,452,942), dfill as before.
+- Not yet fitted or on the board: the probe's row there will say how
+  much of the copy's 65 clocks this is.

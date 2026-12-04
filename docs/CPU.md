@@ -235,11 +235,25 @@ and an add take 8 clocks whether they load one register or four, and 12
 when the add reads the load (`arm9_reload`; 14 and 15 before);
 `arm9_waw_order_rtl` holds the order through misses.
 
+A block transfer is issued a word a clock from D2, before A has looked at
+its condition, so one whose condition failed cost its register count in
+clocks where the ARM9 spends one cycle. Since 2026-12-04 (COND_TRIM in
+`arm925t_decode`) D2 ends the instruction at the word it holds when the
+flags the instruction will meet are settled (nothing in S or A can still
+write them) and the condition is false; words issued before that fail in
+A as they did. The forms with S are left alone. It matters because the
+firmware's copy routine picks its ldm/stm pairs by condition: a copy of
+16 to 255 bytes passes fourteen of them, most of eight registers, and
+all but the ones for its length fail. Four failing pairs of eight
+registers take 12 clocks (64 before; the ARM9 8) in `arm9_condblock`,
+which also holds that a failing transfer changes no register, base or
+memory.
+
 The cycle shapes are pinned by tests with exact counts (`arm9_cycles`,
 `arm9_slots`, `arm9_branch_slots`, `arm9_predict`, `arm9_brpattern`,
-`arm9_pcjump`, `arm9_reload`, `arm9_stream_timing`, `arm9_tail`; the counts are the
-`*-cycles.txt` files in `sim/cpu/units`), and the stages have unit
-benches there (`make -C sim/cpu units`).
+`arm9_condblock`, `arm9_pcjump`, `arm9_reload`, `arm9_stream_timing`,
+`arm9_tail`; the counts are the `*-cycles.txt` files in `sim/cpu/units`),
+and the stages have unit benches there (`make -C sim/cpu units`).
 
 Three sets of registers in the front of the pipeline used to load under a
 decision that comes late in its clock; since 2026-12-02 they load without
