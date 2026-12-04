@@ -90,6 +90,7 @@ module arm925t_decode  (
     // ACCOUNT (arm925t_execute): the S record reads the register the
     // instruction ahead of it loaded: 1 a word, 2 a byte or a halfword.
     output logic [1:0] o_use_load,
+    output logic o_link_call,   // LINK_CALL: the instruction ahead was "mov lr, pc"
     input logic i_ready,
     input logic i_ready_payload,   // i_ready without the terms that also flush decode
     output logic o_valid,
@@ -616,6 +617,19 @@ module arm925t_decode  (
                 if(d2.used[src]&&d2.tag[src]==prev_dest)d2_use_load=prev_load;
     end
     assign o_use_load=use_load;
+    // LINK_CALL. ARMv4 code calls through a pointer with "mov lr, pc" and a
+    // write of the PC behind it (mov pc, register; bx; ldr pc): there is no
+    // BLX. The predictor knew BL alone for a call, so the return from such a
+    // call took the return stack's entry of the call around it, and that
+    // call's own return found the stack one short. The kernel's dispatcher
+    // calls every executive function this way (ekern 0x503214A4), so each
+    // kernel call had two returns predicted wrong. The instruction that
+    // left D2 last, if it was ARM's "mov lr, pc", marks the one behind it:
+    // when that one writes the PC it is trained and repaired as a call
+    // (arm925t_execute, arm925t_core), with the link the mov put in LR,
+    // which is the address behind it.
+    (* dont_retime *) logic prev_link, link_call;
+    assign o_link_call=link_call;
     assign next_remaining=clear_first(d2.remaining);
     assign next_register=first16(d2.remaining[14:0]);
     assign taken_match=d2.p.pred_target=={d2.target[31:1],d2.p.thumb};
@@ -729,7 +743,7 @@ module arm925t_decode  (
     end
     // The S-entry payload loaded on payload_en (PAYLOAD_NORESET: in reset too).
 `define S_ENTRY_PAYLOAD \
-                issued<=d2;issued.last<=d2_last;values<=raw_values;self_dep<=d2_self_dep;waw<=d2_waw;use_load<=d2_use_load; \
+                issued<=d2;issued.last<=d2_last;values<=raw_values;self_dep<=d2_self_dep;waw<=d2_waw;use_load<=d2_use_load;link_call<=d2.first&&prev_link; \
                 for(int n=0;n<4;n++)tag_class_ff[n]<={d2.tag[n]==17,d2.tag[n]==15}; \
                 shift_pre_ff<={op1_class(d2),shift_controls(d2)}; \
                 write_through_data<={i_wr_data_c,i_wr_data_b,i_wr_data_a}; \
@@ -739,7 +753,7 @@ module arm925t_decode  (
     always_ff @(posedge i_clk) begin
         if(i_reset) begin
             fenced<=0;count<=0;head_select<=2'b01;tail<=0;d2_valid<=0;out_valid<=0;redirect_ff.valid<=0;redirect_in_d2<=0;
-            prev_load<=0;
+            prev_load<=0;prev_link<=0;
             d2_owner<=0;
             previous_prefix<=0;prefix_valid<=0;previous_next_pc<=0;prefix_target<=0;
             o_pending<=0;
@@ -783,6 +797,7 @@ module arm925t_decode  (
                 if(d2.kind==K_BL_PREFIX)prefix_valid<=!d2.p.fault;
                 else prefix_valid<=0;
                 if(d2_last)begin
+                    prev_link<=!d2.p.thumb&&!d2.p.fault&&(d2.p.ins&32'h0fffffff)==32'h01a0e00f;
                     prev_dest<=d2.dest[0];
                     prev_load<=d2.p.fault||!d2.p.ins[20]?2'd0:
                         d2.kind==K_MEM?((d2.p.ins[27:26]==2'b01&&!d2.p.ins[22])?2'd1:2'd2):
@@ -822,6 +837,7 @@ module arm925t_decode  (
             end
             if(i_flush)begin fenced<=0;out_valid<=0;redirect_ff.valid<=0;end
             if(kill_younger)prev_load<=0;
+            if(kill_younger)prev_link<=0;
             // A valid redirect is set only by the late (step) or the admit
             // (new_d2) branch; d2_late chooses between them without step.
             redirect_ff.target<=d2_late?d2.target:admitted.target;

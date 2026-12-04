@@ -7,11 +7,13 @@ _state and _kind under A's finish, with o_btb_update. They now load on every
 clock with a record in A. Three checks, the first two against that commit's
 source read from git:
 
-1. Text. The seven assignments' right sides are the same in the two sources,
-   and the stage never reads the seven fields. (Until 2026-12-03 the check
-   also held the two sources equal but for where the assignments stand; the
-   stage has since changed elsewhere, PC_EARLY, and the proof below is about
-   the present stage whatever else it holds.)
+1. Text. The seven assignments' right sides are the same in the two sources
+   (but for those listed in CHANGED, which have changed since for a reason
+   of their own: what a field is, not when it loads), and the stage never
+   reads the seven fields. (Until 2026-12-03 the check also held the two
+   sources equal but for where the assignments stand; the stage has since
+   changed elsewhere, PC_EARLY, and the proof below is about the present
+   stage whatever else it holds.)
 2. Proof (yosys). In the present stage, beside registers loaded under finish
    as before: after any one clock from any state, o_btb_update high means
    that the seven fields equal those registers.
@@ -25,6 +27,12 @@ import subprocess
 
 GOLD = '631b6a0'
 FIELDS = ('pc', 'thumb', 'taken', 'hit', 'target', 'state', 'kind')
+# Right sides changed since GOLD (without white space): the old, the new.
+CHANGED = {
+    # LINK_CALL, 2026-12-04: a bx behind "mov lr, pc" is a call
+    "o_btb_kind<=a.kind==SUFFIX||(a.kind==BR&&a.ins[24])?2'd1:a.kind==BX&&a.ins[3:0]==14?2'd2:2'd0;":
+    "o_btb_kind<=a.kind==SUFFIX||(a.kind==BR&&a.ins[24])||(a.kind==BX&&a.link_call)?2'd1:a.kind==BX&&a.ins[3:0]==14?2'd2:2'd0;",
+}
 root = Path(__file__).resolve().parents[3]
 out = root / 'sim/cpu/build/btb-payload'
 out.mkdir(parents=True, exist_ok=True)
@@ -37,7 +45,8 @@ def bare(text):
 
 load = re.compile(r'o_btb_(?:' + '|'.join(FIELDS) + r')<=(?!0;)[^;]+;')
 gold_bare, now_bare = bare(gold), bare(now)
-gold_loads, now_loads = load.findall(gold_bare), load.findall(now_bare)
+gold_loads, now_loads = [CHANGED.get(x, x) for x in load.findall(gold_bare)], load.findall(now_bare)
+assert all(k in load.findall(gold_bare) for k in CHANGED), 'CHANGED names a right side the old source does not have'
 assert len(gold_loads) == 7 and sorted(gold_loads) == sorted(now_loads), (gold_loads, now_loads)
 assert load.sub('', now_bare).count('if(a_valid)beginend') == 1   # the seven stand alone under a_valid
 body = now_bare[now_bare.index(');') + 2:]
@@ -53,7 +62,8 @@ shadow += '    logic [31:0] was_pc,was_target;logic was_thumb,was_taken,was_hit;
 shadow += '    always_ff @(posedge i_clk)\n        if(i_reset)begin ' + ''.join('was_%s<=0;' % f for f in FIELDS) + 'end\n'
 shadow += '        else if(finish)begin\n'
 for stmt in re.findall(r'o_btb_(?:' + '|'.join(FIELDS) + r')<=[^;]+;', gold[at:gold.index('if(accept)begin', at)]):
-    shadow += '            ' + ' '.join(stmt.replace('o_btb_', 'was_', 1).split()) + '\n'
+    stmt = bare(stmt)
+    shadow += '            ' + CHANGED.get(stmt, stmt).replace('o_btb_', 'was_', 1) + '\n'
 shadow += '        end\n'
 shadow += '    wire btb_differs=o_btb_update&&{' + ','.join('o_btb_' + f for f in FIELDS) + '}!={' + \
           ','.join('was_' + f for f in FIELDS) + '};\n'

@@ -67,6 +67,8 @@ module arm925t_execute  (
     // clock as this one is (a line fill, a walk, W held by the cache).
     input logic i_account,i_mem_wait,
     input logic [1:0] i_use_load,
+    input logic i_link_call,          // LINK_CALL (arm925t_decode): behind "mov lr, pc"
+    output logic o_a_link_call,
     input logic [63:0] i_return_select, // Registered background port C.
     input logic i_return_next_valid,i_return_ready,
     input logic [5:0] i_return_next_tag,
@@ -168,6 +170,7 @@ module arm925t_execute  (
         logic [3:0] late_used,pending;
         logic self_dep,waw,reg_shift;
         logic [1:0] use_load;
+        logic link_call;
         logic signed [7:0] wb_offset;
         logic [3:0][5:0] take;             // FREE_SELECT: one-hot late selects (take_of)
     } a_t;
@@ -375,6 +378,7 @@ module arm925t_execute  (
     assign finish=o_valid&&i_ready;
     assign o_a_valid=a_valid;
     assign o_a_waw=a.waw;
+    assign o_a_link_call=a.link_call;
     // ACCOUNT: this pipeline is quicker than the ARM9 at most things (a
     // predicted branch a clock where the ARM9 takes three, a multiply two
     // whatever its operand) and slower at a few (a redirect). The phone's
@@ -626,7 +630,7 @@ module arm925t_execute  (
                 o_btb_pc<=a.pc;o_btb_thumb<=a.thumb;
                 o_btb_taken<=condition_pass;o_btb_hit<=a.pred_hit;o_btb_state<=a.pred_state;
                 o_btb_target<=a.kind==BX?{right_a[31:2],right_a[1]&right_a[0],right_a[0]}:{a.target[31:1],a.thumb};
-                o_btb_kind<=a.kind==SUFFIX||(a.kind==BR&&a.ins[24])?2'd1:
+                o_btb_kind<=a.kind==SUFFIX||(a.kind==BR&&a.ins[24])||(a.kind==BX&&a.link_call)?2'd1:
                     a.kind==BX&&a.ins[3:0]==14?2'd2:2'd0;
             end
             if(product_phase)begin
@@ -645,6 +649,7 @@ module arm925t_execute  (
                 o_redirect_link<={a.next_pc[31:1],a.thumb};
                 o_redirect_pointer<=a.ras_pointer;o_redirect_count<=a.ras_count;
                 o_redirect_action<=condition_pass&&a.kind==BR&&a.ins[24]?2'd1:
+                    (condition_pass&&a.kind==BX&&a.link_call)||(dp_pc&&a.link_call)?2'd1:
                     condition_pass&&a.kind==BX&&a.ins[3:0]==14?2'd2:
                     (dp_pc&&(a.ins&32'h0fffffff)==32'h01a0f00e)?2'd2:2'd0;
             end
@@ -655,7 +660,7 @@ module arm925t_execute  (
                 a.thumb<=i_thumb;a.fault<=i_fault;a.first<=i_first;a.last<=i_last;
                 a.direct<=i_direct;a.predicted<=i_predicted;a.match_taken<=i_match_taken;
                 a.match_fallthrough<=i_match_fallthrough;a.pred_hit<=i_pred_hit;a.pred_state<=i_pred_state;a.ras_pointer<=i_ras_pointer;a.ras_count<=i_ras_count;
-                a.spsr_tag<=i_tag[2];a.self_dep<=i_self_dep;a.waw<=i_waw;a.reg_shift<=i_reg_shift;a.use_load<=i_use_load;a.dest<=i_dest;a.writes<=planned_writes;a.left<=operand[0];a.right<=shifted;
+                a.spsr_tag<=i_tag[2];a.self_dep<=i_self_dep;a.waw<=i_waw;a.reg_shift<=i_reg_shift;a.use_load<=i_use_load;a.link_call<=i_link_call;a.dest<=i_dest;a.writes<=planned_writes;a.left<=operand[0];a.right<=shifted;
                 a.store_data<=operand[3];a.special<=operand[2];a.cpsr_read<=tag_psr[2];
                 a.op<=i_instruction[24:21];a.set_flags<=i_instruction[20]||(i_kind==DP&&i_instruction[24:23]==2'b10);
                 a.shift_carry<=shift_carry;a.carry_preserve<=carry_preserve;a.rrx<=rrx;a.wb_offset<=i_writeback_offset;
