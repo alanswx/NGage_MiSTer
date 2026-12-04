@@ -30,3 +30,8 @@ shifts 97
 sum_shift 33
 use_store_base 49
 bytes 65
+use_value_s 49
+sum_shift_s 33
+thumb_sum_shift 33
+thumb_use_value 49
+thumb_extend 33

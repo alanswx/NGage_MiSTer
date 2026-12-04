@@ -200,12 +200,14 @@ module decode_tb;
         // S-only locks hold shifted operands in D2, while plain ALU inputs
         // may enter S and carry a late token into A.
         i_early_valid=1;i_early_tag[0]=1;single(32'he1a02001,0);check(!o_hazard,"unshifted Rm permits late A pickup");tick();
-        // LATE_SHIFT: a plain shift (MOV with a shift by a constant) takes its
-        // Rm late too and says so; any other shifted Rm (MVN here) waits.
+        // LATE_SHIFT: a plain shift (MOV with a shift by a constant, with S or
+        // without) takes its Rm late too and says so; any other shifted Rm
+        // (MVN here) waits.
         single(32'he1a02081,0);check(!o_hazard&&o_late_shift&&o_early==0,"a plain shift takes Rm late");tick();
+        single(32'he1b02081,0);check(!o_hazard&&o_late_shift&&o_early==0,"a plain shift with S too");tick();
         i_early_valid=0;i_early_tag=0;
-        single(32'he1b02081,0);check(o_early==2&&!o_late_shift,"with S the shift is S's (the flags)");tick();
         single(32'he1a02061,0);check(o_early==2&&!o_late_shift,"RRX is not a plain shift");tick();
+        single(32'he1b0f081,0);check(o_early==2&&!o_late_shift,"nor one into the PC");tick();
         i_early_valid=1;i_early_tag[0]=1;
         send(32'he1e02081);repeat(4)tick();
         check(o_hazard&&!o_valid&&!o_late_shift,"shifted Rm waits in D2 for registered producer");

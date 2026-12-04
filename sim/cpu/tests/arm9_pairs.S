@@ -42,6 +42,32 @@ end_\name:
 	mov	r10, r10
 	ldmfd	sp!, {r4-r11, pc}
 	.endm
+	@ the same in Thumb (r2 = the block of words)
+	.macro	TCASE name
+	.balign	16
+case_\name:
+	stmfd	sp!, {r4-r11, lr}
+	bl	registers
+	mov	r2, r9
+	add	r12, pc, #1
+	bx	r12
+	.thumb
+	.rept	8
+	mov	r8, r8
+	.endr
+start_\name:
+	mov	r8, r8
+	.endm
+	.macro	ENDTCASE name
+end_\name:
+	mov	r8, r8
+	mov	r8, r8
+	.balign	4
+	bx	pc
+	nop
+	.arm
+	ldmfd	sp!, {r4-r11, pc}
+	.endm
 
 test_main:
 	stmfd	sp!, {r4-r11, lr}
@@ -98,6 +124,11 @@ test_main:
 	FIVE	sum_shift
 	FIVE	use_store_base
 	FIVE	bytes
+	FIVE	use_value_s
+	FIVE	sum_shift_s
+	FIVE	thumb_sum_shift
+	FIVE	thumb_use_value
+	FIVE	thumb_extend
 	CHECKPOINT
 	ldmfd	sp!, {r4-r11, pc}
 	.ltorg
@@ -299,9 +330,49 @@ registers:
 	.endr
 	ENDCASE	bytes
 
+	@ a load, shifted with S: the ARM9 takes 3
+	CASE	use_value_s
+	.rept	16
+	ldr	ip, [r0, #232]
+	movs	lr, ip, lsr #16
+	.endr
+	ENDCASE	use_value_s
+
+	@ a sum, shifted with S: the ARM9 takes 2
+	CASE	sum_shift_s
+	.rept	16
+	add	lr, lr, sl
+	movs	r9, lr, lsr #8
+	.endr
+	ENDCASE	sum_shift_s
+
+	@ Thumb: a sum, shifted: the ARM9 takes 2
+	TCASE	thumb_sum_shift
+	.rept	16
+	add	r0, r4, r5
+	lsl	r1, r0, #8
+	.endr
+	ENDTCASE	thumb_sum_shift
+
+	@ Thumb: a load, shifted: the ARM9 takes 3
+	TCASE	thumb_use_value
+	.rept	16
+	ldr	r0, [r2, #0]
+	lsl	r1, r0, #24
+	.endr
+	ENDTCASE	thumb_use_value
+
+	@ Thumb: a halfword kept (two shifts, each of the one ahead): the ARM9 takes 2
+	TCASE	thumb_extend
+	.rept	16
+	lsl	r0, r0, #16
+	lsr	r0, r0, #16
+	.endr
+	ENDTCASE	thumb_extend
+
 	.section .rodata
 	.balign	4
-	.word	0x59433941, 0x31574f44, 21
+	.word	0x59433941, 0x31574f44, 26
 	.word	start_plain, end_plain, 4, name_plain, 5
 	.word	start_use_alu, end_use_alu, 4, name_use_alu, 5
 	.word	start_use_far, end_use_far, 4, name_use_far, 5
@@ -323,6 +394,11 @@ registers:
 	.word	start_sum_shift, end_sum_shift, 4, name_sum_shift, 5
 	.word	start_use_store_base, end_use_store_base, 4, name_use_store_base, 5
 	.word	start_bytes, end_bytes, 4, name_bytes, 5
+	.word	start_use_value_s, end_use_value_s, 4, name_use_value_s, 5
+	.word	start_sum_shift_s, end_sum_shift_s, 4, name_sum_shift_s, 5
+	.word	start_thumb_sum_shift, end_thumb_sum_shift, 4, name_thumb_sum_shift, 5
+	.word	start_thumb_use_value, end_thumb_use_value, 4, name_thumb_use_value, 5
+	.word	start_thumb_extend, end_thumb_extend, 4, name_thumb_extend, 5
 name_plain: .asciz "plain"
 name_use_alu: .asciz "use_alu"
 name_use_far: .asciz "use_far"
@@ -344,3 +420,8 @@ name_shifts: .asciz "shifts"
 name_sum_shift: .asciz "sum_shift"
 name_use_store_base: .asciz "use_store_base"
 name_bytes: .asciz "bytes"
+name_use_value_s: .asciz "use_value_s"
+name_sum_shift_s: .asciz "sum_shift_s"
+name_thumb_sum_shift: .asciz "thumb_sum_shift"
+name_thumb_use_value: .asciz "thumb_use_value"
+name_thumb_extend: .asciz "thumb_extend"

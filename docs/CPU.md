@@ -307,22 +307,29 @@ added, so an instruction that shifts the result of the one ahead waits a
 clock for it, and two behind a load, where the ARM9 waits none and one.
 Compiled code is full of that: a sum and its shift, a loaded word and its
 fields. Since 2026-12-04 (LATE_SHIFT in `arm925t_decode` and
-`arm925t_execute`) a plain shift, MOV with a shift by a constant and
-without S, takes its Rm in A like any unshifted operand, and A shifts it
-with a shifter of its own beside the ALU; a plain shift has nothing to
-add. Not RRX, which needs the carry, and not with the PC as source or
-destination; Thumb's shifts set the flags and are not plain. What still
-waits a clock more than on the ARM9: a loaded word as the amount of a
-shift, and the result of the instruction ahead (or a loaded word) as the
-shifted operand of an instruction that also adds, or as the scaled index
-of an address. `arm9_pairs` has sixteen of each such pair in a window
-with the ARM9's cycles beside them, and `arm9_texel` is the case it was
+`arm925t_execute`) a plain shift, MOV with a shift by a constant, takes
+its Rm in A like any unshifted operand, and A shifts it with a shifter
+of its own beside the ALU; a plain shift has nothing to add. With S the
+flags are made there too: C is the shifter's, N the result's top bit,
+and Z is read from the operand under the mask of the bits the shift
+leaves, so that no zero test stands behind the shifter. That takes in
+every shift of Thumb code, which has no other kind and keeps a byte or a
+halfword with a pair of them. Not RRX, which takes the carry in, and not
+with the PC as source or destination. What still waits a clock more
+than on the ARM9: a loaded word as the amount of a shift, and the result
+of the instruction ahead (or a loaded word) as the shifted operand of an
+instruction that also adds, or as the scaled index of an address.
+`arm9_pairs` has sixteen of each such pair in a window with the ARM9's
+cycles beside them (in Thumb a sum and its shift take 2 clocks, a load
+and its shift 3, the pair of shifts that keeps a halfword 2: the ARM9's;
+3, 4 and 3.9 before), and `arm9_texel` is the case it was
 found in: the inner loop of SPMark04's FillRate test as the benchmark
 generates it on the phone, 60 instructions a pixel with 15 loads, 6
 multiplies and 7 shifts. The ARM9 takes 88 cycles a pixel. The pipeline
 took 92.1 clocks and takes 86.1; with the cycle account on, the window
 is the ARM9's 88. `late_shift` checks every kind of shift by a set of
-amounts against the same shift by a register.
+amounts against the same shift by a register, with S the flags as well,
+and Thumb's shifts with their N, Z and C.
 
 **The ARM9's cycle counts** (ACCOUNT in `arm925t_execute`, since
 2026-12-04 on branch `accuracy`). The pipeline above is quicker than the
@@ -837,7 +844,9 @@ checkpoints (all registers and the CPSR) in the signature.
 - `late_shift`: the plain shifts that A does itself (LATE_SHIFT), every
   kind by a set of amounts, with the operand from the instruction ahead,
   from a load, from two ahead and from the register file, against the
-  same shift by a register; the flags and a failed condition left alone.
+  same shift by a register; with S the result and the flags, from two
+  sets of flags; Thumb's shifts with N, Z and C; a failed condition
+  leaves the register and the flags alone.
 - `ldst`, `ldm`: loads and stores of every size and addressing mode;
   LDM/STM in every mode, user bank, exception return, base-restored data
   aborts part-way through.

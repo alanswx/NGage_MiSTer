@@ -408,13 +408,14 @@ module arm925t_decode  (
     // "ldr ip, [..]; lsr lr, ip, #16"). The inner loop of SPMark04's
     // FillRate test took 92 clocks a pixel here against the ARM9's 88,
     // with nothing for the cycle account to hold back. A plain shift, MOV
-    // with a shift by a constant and no flags, has nothing to add: its Rm
-    // is taken in A like any unshifted operand and A shifts it, beside the
-    // ALU (arm925t_execute). Not RRX (the carry), not the PC as source or
-    // destination. (ARM only: Thumb's shifts set the flags.)
+    // with a shift by a constant, has nothing to add: its Rm is taken in A
+    // like any unshifted operand and A shifts it, beside the ALU
+    // (arm925t_execute), with the flags of MOVS made there too, which are
+    // every shift of Thumb code. Not RRX (the carry comes in), not the PC
+    // as source or destination.
     /* verilator lint_off UNUSEDSIGNAL */
     function automatic logic late_shift_ins(input logic [31:0] ins);
-        return ins[27:25]==3'b000&&ins[24:21]==4'hd&&!ins[20]&&!ins[4]&&ins[11:5]!=0&&
+        return ins[27:25]==3'b000&&ins[24:21]==4'hd&&!ins[4]&&ins[11:5]!=0&&
             !(ins[6:5]==2'b11&&ins[11:7]==0)&&ins[15:12]!=4'd15&&ins[3:0]!=4'd15;
     endfunction
     /* verilator lint_on UNUSEDSIGNAL */

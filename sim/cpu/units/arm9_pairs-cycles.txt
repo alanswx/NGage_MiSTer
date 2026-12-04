@@ -23,12 +23,19 @@
 #   sum_shift            2.00   2   a sum, shifted (LATE_SHIFT)
 #   use_store_base       3.00   3   a load, as the base of a store
 #   bytes                4.00   4   two bytes of a word
+#   use_value_s          3.00   3   a load, shifted with S
+#   sum_shift_s          2.00   2   a sum, shifted with S
+#   thumb_sum_shift      2.00   2   Thumb: a sum, shifted
+#   thumb_use_value      3.00   3   Thumb: a load, shifted
+#   thumb_extend         2.00   2   Thumb: a halfword kept (two shifts, each of the one ahead)
 # Slower than the ARM9 are what S must have a clock early and the
 # instruction ahead makes: the amount of a shift from a load, a load or a
 # shift as the shifted operand of an operation that also adds or of an
 # address (use_amount, use_value2, use_index, one of the shifts in
 # "shifts"). Before LATE_SHIFT also use_value (4.00), sum_shift (3.00) and
-# both in "shifts" (7.00).
+# both in "shifts" (7.00); before it took the shifts that set the flags,
+# use_value_s (4.00), sum_shift_s (3.00), thumb_sum_shift (3.00),
+# thumb_use_value (4.00) and thumb_extend (3.94).
 plain 33
 use_alu 49
 use_far 49
@@ -50,3 +57,8 @@ shifts 97
 sum_shift 33
 use_store_base 49
 bytes 65
+use_value_s 49
+sum_shift_s 33
+thumb_sum_shift 33
+thumb_use_value 49
+thumb_extend 33

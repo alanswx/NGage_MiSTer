@@ -243,11 +243,13 @@ Found by QDProbe on 2026-11-30. The aim is never below the phone.
   account to hold back. Since the same day (LATE_SHIFT in docs/CPU.md)
   a plain shift, MOV with a shift by a constant and without S, is
   shifted in A: the loop takes 86.1 clocks, and 88 with the account on
-  (`arm9_texel`). Not yet on the board. Still a clock over the ARM9
-  (`arm9_pairs`): the shifts that set the flags, which are every shift
-  of Thumb code; the result of the instruction ahead or a loaded word
-  as the shifted operand of an instruction that also adds, or as the
-  scaled index of an address; a loaded word as the amount of a shift.
+  (`arm9_texel`). The shifts that set the flags are shifted there too,
+  which are every shift of Thumb code: the pair of them that keeps a
+  halfword took 3.9 clocks and takes the ARM9's 2. Still a clock over
+  the ARM9 (`arm9_pairs`): the result of the instruction ahead or a
+  loaded word as the shifted operand of an instruction that also adds,
+  or as the scaled index of an address; a loaded word as the amount of
+  a shift.
 - [x] The branch two instructions behind a return by mov pc, lr or a
   load of the PC (bl f; cmp r0, #0; bne) was never learned when the
   pipeline ran freely: its update for the predictor came in the clock
