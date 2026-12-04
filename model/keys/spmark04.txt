@@ -1,7 +1,8 @@
 # SPMark04 from the card (build/cards or the bench card), on a phone that
 # has had its first start: Menu, down, right, OK; Options, Run Set >
-# Custom, start. The 3D Game test then runs from about guest second 105
-# to 185, FillRate 187 to 196, PolyCount 198 to 216, 2D Image from 228.
+# Custom, start. The tests then run, in guest seconds (the frames in
+# lcd.log, 2026-12-04): 3D Game 106.3 to 185.1, FillRate 185.7 to 200.3,
+# PolyCount 201.8 to 216.6, 2D Image 225.3 to 239.8.
 75 down menu
 75.2 up menu
 78 down down

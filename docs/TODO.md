@@ -143,9 +143,11 @@ needs looking at again under the original NOS before it is worked on.
   13.6. Since 2026-12-04 (branch `accuracy`, PACE in
   `rtl/upp/upp_bus.sv`) the bus holds the SDRAM's answers to the phone's
   figures and reads no line ahead: in `make -C sim dfill` a line 20.2,
-  after a row change 28.0. Not yet fitted or on the board, where
-  SPMark04 has to stay at the phone's figures or above (2D Image is the
-  near one: 38.05 fps against 37.33 before this).
+  after a row change 28.0. On the board since that day (QDProbe's rows
+  of 2026-12-04, the last build's): a line that misses 23.4 clocks
+  against the phone's 23.7, after a row change 31.0 against 31.3, a
+  store 6.1 against 6.2; SPMark04's 2D Image, the near one, 37.3 to
+  37.4 fps against the phone's 37.33.
 - [x] The write buffer: sixteen entries since 2026-12-03 (the phone 16 to
   17 words, four entries before). QDProbe on the board: a burst first
   waits after about 24 stores (6 before, the phone 17: the entries drain
@@ -161,7 +163,9 @@ needs looking at again under the original NOS before it is worked on.
   docs/CPU.md) every instruction is charged the ARM9's cost and the next
   waits while clocks are owed, with "CPU caches: Real"; "32 KB" runs the
   pipeline as it is. In simulation QDProbe's 28 CPU kernels take the
-  phone's measured clocks (`arm9_phone`). Not yet fitted or on the board.
+  phone's measured clocks (`arm9_phone`). On the board since that day:
+  the probe's CPU rows are the phone's but for the branch by a 32-bit
+  pattern (8.1 against 7.4) and on a random bit (9.0 against 8.5).
 - [ ] The instruction side walks a page twice after a TLB miss (found
   2026-11-15; low to medium).
 - [ ] Section, large-page and tiny-page TLBs are still one way; whether to
@@ -172,8 +176,9 @@ needs looking at again under the original NOS before it is worked on.
 - [x] The phone's I-cache replaces at random (three lines in a set miss
   two times in three, here every time). Since 2026-12-04 (branch
   `accuracy`, VICTIM_RANDOM in docs/CPU.md) the I-cache's way to replace
-  is a shift register's bit: two in three in simulation. Not yet on the
-  board. (The line the phone fetches behind a taken branch is filled as
+  is a shift register's bit: two in three in simulation. On the board
+  three stubs in one set take 24.5 clocks a stub against the phone's
+  23.7. (The line the phone fetches behind a taken branch is filled as
   the phone fills it since the same day: FILL_GATE, below.)
 
 ## Speed fidelity (the core is slower than the phone here)
@@ -195,7 +200,8 @@ Found by QDProbe on 2026-11-30. The aim is never below the phone.
   3. It is predicted from the table like any branch, and the probe's
   sled had more jump sites than the table of 256 told apart (32 of the
   stubs; the table has 2,048 entries since 2026-12-04, TABLE_2048 in
-  docs/CPU.md, which tells 256 of them apart: not yet on the board). Since 2026-12-03 (branch `accuracy`, not merged) an
+  docs/CPU.md, which tells 256 of them apart: on the board 256 stubs
+  take the phone's 5.1 clocks, 384 take 7.8 against 5.2). Since 2026-12-03 (branch `accuracy`, not merged) an
   unpredicted one and a `mov pc` with the wrong target are redirected
   from A, 9 clocks in place of 11; a predicted `add pc` with the wrong
   target and a load into the PC still wait for retirement. On the board
@@ -219,9 +225,9 @@ Found by QDProbe on 2026-11-30. The aim is never below the phone.
   255 bytes. Since the same day (branch `accuracy`, COND_TRIM in
   docs/CPU.md) decode ends such an instruction once the flags are
   settled: four failing pairs of eight registers 12 clocks in simulation
-  (64 before). Not yet fitted or on the board; the probe's row will say
-  whether it is the whole of the difference.
-- [ ] A small system call in a loop: User::TickCount 73.8 clocks against
+  (64 before). On the board Mem::Copy of 64 bytes takes 120.4 clocks
+  (116.5): 3 % are left.
+- [x] A small system call in a loop: User::TickCount 73.8 clocks against
   57.7 to 61.7. It did not move with the reloaded register, and by two
   clocks with the earlier redirect of a jump by a register. Found
   2026-12-04: the kernel writes the SPSR and the domain register and
@@ -233,8 +239,12 @@ Found by QDProbe on 2026-11-30. The aim is never below the phone.
   function through a pointer (mov lr, pc; ldr pc), which the predictor
   did not take for a call, so the function's return and the return to
   the caller were both predicted wrong. They are calls now (LINK_CALL in
-  docs/CPU.md). Not yet on the board; what remains after it is the
-  exception's entry and return, each a redirect from retirement.
+  docs/CPU.md), and the kernel's way into user mode behind the call
+  (mov lr, pc; movs pc, lr) is not: taken for one at first, it put its
+  own address on the return stack and the row did not move. On the
+  board with both: 60.2 clocks, between the phone's two runs. (Left in
+  it: the exception's entry and return, each a redirect from
+  retirement, which the cycle account makes up for.)
 - [ ] An instruction that shifts the result of the one ahead waits a
   clock for it, and two behind a load; the ARM9 none and one (the
   shifter is in S, the ALU in A). Found 2026-12-04 in the inner loop of
@@ -243,7 +253,8 @@ Found by QDProbe on 2026-11-30. The aim is never below the phone.
   account to hold back. Since the same day (LATE_SHIFT in docs/CPU.md)
   a plain shift, MOV with a shift by a constant and without S, is
   shifted in A: the loop takes 86.1 clocks, and 88 with the account on
-  (`arm9_texel`). The shifts that set the flags are shifted there too,
+  (`arm9_texel`); on the board FillRate reads the phone's 1.73 (1.66
+  before). The shifts that set the flags are shifted there too,
   which are every shift of Thumb code: the pair of them that keeps a
   halfword took 3.9 clocks and takes the ARM9's 2. Still a clock over
   the ARM9 (`arm9_pairs`): the result of the instruction ahead or a
@@ -264,8 +275,10 @@ Found by QDProbe on 2026-11-30. The aim is never below the phone.
   a fill waits until the missing word is what the ARM9 would be
   fetching: 23.3 clocks a stub on the system bench (and 43.5 against
   the phone's 40.6 for the sled whose jumps are in the third word).
-  What is left is the jump itself, the entry above. Not yet on the
-  board.
+  What is left is the jump itself, the entry above. On the board 23.4
+  clocks a stub against the phone's 20.3, and 43.5 against 40.6 for the
+  sled whose jumps are in the third word (every other line); with a
+  stub in every line that sled takes 29.2 against 20.6.
 
 ## Things a player can run into
 

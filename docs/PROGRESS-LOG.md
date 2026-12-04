@@ -13523,3 +13523,94 @@ docs/CPU.md, The pipeline).
   flags, which are all of Thumb's; then the fill gate, which could let
   a line come early where no instruction ahead of the missing word can
   still change the PC (half of FillRate's fills).
+
+**The three on the board** (4af6f2f's design, seed 30, from RAM;
+`core-lateshift-seed30-real-20261204.txt`). The phone in brackets.
+- SPMark04 with the phone's setting: FillRate 1.73 Mtexels/s (1.66 and
+  1.67 on the seven runs before; 1.73): the phone's reading, and with it
+  no figure of the six is under the phone's. 3D Game 8.44 fps (8.05),
+  PolyCount 28.32 (27.52), 2D Image 37.41 (37.33), Image Scaling 1.68
+  (1.58), JPEG 170.74 (156.78). The frame log has FillRate's window at
+  14.64 s (14.65 the run before), so the rate is 1.78 to 1.84 Mtexels/s
+  where it was 1.71 to 1.77.
+- With 32 KB, where the pipeline runs as it is: 3D Game 9.90 (9.72
+  before), FillRate 1.86 (1.80), PolyCount 40.72 (40.02), JPEG 184.70
+  (179.55): about 2 % of the pipeline's own speed. With the phone's
+  setting 3D Game and PolyCount did not move: there the cycle account
+  already held them to the ARM9's count, and FillRate was the test the
+  pipeline could not keep up in.
+- Tony Hawk into play.
+- QDProbe: every row is the build before's to the last digit. The three
+  touch none of its kernels, and the row LINK_CALL was meant for, the
+  system call, stayed at 67.4 clocks (61.7). Why: on the way out of
+  every executive call the kernel leaves for user mode with
+  "mov lr, pc; movs pc, lr" (ekern 0x503214C0) and returns to the
+  caller by the bx lr behind it. LINK_CALL took that pair for a call
+  too and put its own address on the return stack, where the bx lr
+  found it: one wrong return mended, one made.
+
+**The model's windows, and the replay again.** The model's LCD log
+(`lcd.log`, a line for every frame written) has the tests where the
+board's frame log has them: 3D Game from guest second 106.3 to 185.1
+(78.8 s; 79.0 on the board), FillRate 185.7 to 200.3 (14.6 s), PolyCount
+201.8 to 216.6 (14.9 s), 2D Image 225.3 to 239.8. So the replay's
+windows were inside their tests after all (115 to 135, 187 to 195, 201
+to 214), and of the notes in `model/keys/spmark04.txt` only FillRate's
+end was wrong; they are corrected. The three windows with the mended
+plugin, clocks lost to the ARM9 on branches as a share of the phone's
+time (PolyCount's window now 202 to 216):
+
+| table of 2,048 with | 3D Game | FillRate | PolyCount |
+| --- | --- | --- | --- |
+| the entry's counter | 3.5 % | 2.8 % | 1.8 % |
+| the last two outcomes (the core) | 2.2 % | 1.8 % | 0.9 % |
+| the last four outcomes | 2.1 % | 1.7 % | 0.8 % |
+| a global history of 8 | 2.4 % | 1.9 % | 1.1 % |
+| the last two outcomes, 65,536 entries | 1.9 % | 1.6 % | 0.7 % |
+
+Wrong targets, in millions: 0.84, 0.28 and 0.19; with calls through a
+pointer taken for calls (and the kernel's way into user mode not, see
+below) 0.61, 0.22 and 0.17.
+
+**The shifts that set the flags, and what is not a call** (99e9927,
+b129936).
+- LATE_SHIFT now takes MOV with S as well, which is every shift of Thumb
+  code: A's shifter makes C and N, and Z is read from the operand under
+  the mask of the bits the shift leaves. In `arm9_pairs`, Thumb: a sum
+  and its shift 2 clocks (3 before), a load and its shift 3 (4), the
+  pair of shifts that keeps a halfword 2 (3.9). All the ARM9's.
+- LINK_CALL leaves out a write of the PC that restores the CPSR (with S,
+  or a block transfer with ^): the kernel's "mov lr, pc; movs pc, lr"
+  is no call. Two of the 403 mov lr, pc in ekern are followed by it,
+  both on the way out of an executive call.
+- Checks of the two together: the CPU suite's four runs (402 tests
+  each), units and proofs, lint, the bus bench, `make test`, flashcopy
+  8,031,652 clocks and dfill 6,581,000 (both as before).
+- Twenty seeds: the flags alone, worse corner mean -2.159 ns, best
+  -1.523; the two together -2.291 and -1.850 (seed 31337).
+
+**The two on the board** (b129936's design, seed 31337, from RAM;
+`core-flagslink-seed31337-real-20261204.txt`). The phone in brackets.
+- QDProbe: the system call, User::TickCount and the loop around it,
+  60.2 clocks (67.4 before; 61.7, and 57.7 in the phone's first run).
+  No other row moved by more than its scatter.
+- SPMark04 with the phone's setting: 3D Game 8.45 fps (8.05), FillRate
+  1.73 (1.73) with its window at 14.63 s, PolyCount 28.32 (27.52), 2D
+  Image 37.29 (37.33), Image Scaling 1.68 (1.58), JPEG 171.04 (156.78).
+  2D Image is 0.04 fps under the phone's in this run and was 37.41 in
+  the run before; one frame of the 550 its window holds is 0.07 fps.
+  This run's first start did not reach the idle screen in its own
+  phase (the capture behind Enter, Enter was 1,200 bytes for the idle
+  screen's 12,851) and was finished at the start of the benchmark's
+  phase.
+- With 32 KB: 3D Game 9.93 (9.90 before), FillRate 1.86, PolyCount
+  40.72, 2D Image 38.36 (38.22), Image Scaling 2.07 (2.04), JPEG 186.89
+  (184.70).
+- Tony Hawk into play.
+- Left on the list of what is slower than the phone: a line fill behind
+  a jump the predictor has not seen and straight code that misses every
+  line (QDProbe's sleds, 23.4 against 20.3 and 29.2 against 20.6
+  clocks a stub; the cold call 54,800 against 42,000), a branch on a
+  random bit (9.0 against 8.5), and the pairs still a clock over the
+  ARM9 in `arm9_pairs`.
+
