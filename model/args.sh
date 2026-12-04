@@ -71,3 +71,8 @@ fi
 if [[ -n "${NGAGE_DCSIM:-}" ]]; then
     qemu+=(-plugin "model/.build/dcsim.so,out=$NGAGE_DCSIM")
 fi
+# NGAGE_BTBSIM=FILE,t0=SEC,t1=SEC: the branches of guest seconds t0 to t1
+# through simulated predictor tables (plugins/btbsim.c; tools/btbstat.py).
+if [[ -n "${NGAGE_BTBSIM:-}" ]]; then
+    qemu+=(-plugin "model/.build/btbsim.so,out=$NGAGE_BTBSIM")
+fi

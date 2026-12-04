@@ -30,9 +30,16 @@
  *
  * Training as the core's: every branch executed writes its entry (a
  * conditional one also when it is not taken, with the counter one down),
- * calls push the return stack, returns pop it. The direction is the plain
- * two-bit counter; the core's two-outcome history (DIR_HISTORY) is not
- * modelled, so "dir" and "late" are upper bounds for it.
+ * calls push the return stack, returns pop it. The direction is the
+ * entry's two-bit counter, or for the tables named so:
+ *   history N   the branch's own last N outcomes choose one of 2^N two-bit
+ *               counters in the entry, which decides when it is saturated
+ *               (the entry's counter otherwise): the core's DIR_HISTORY is
+ *               N = 2, here with the history of the outcomes themselves
+ *               (the core keeps it ahead of them and repairs it)
+ *   global N    a table of 4,096 two-bit counters by the address and the
+ *               last N conditional outcomes of all branches (gshare); the
+ *               entry gives the target
  *
  * Counters cover guest seconds t0 to t1 (instructions / 62.5 million with
  * the model's default -icount shift=4); the tables run from the start.
@@ -53,13 +60,16 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_version = QEMU_PLUGIN_VERSION;
 
 enum { K_NONE, K_DIRECT, K_COND, K_CALL, K_RETURN, K_INDIRECT, K_CONDIND };
 typedef struct { uint32_t first, last, fall; uint8_t kind, thumb; } Tb;
-typedef struct { uint32_t site, target; uint8_t valid, ret, ctr; } Ent;
+typedef struct { uint32_t site, target; uint8_t valid, ret, ctr, hist; uint8_t pat[16]; } Ent;
 typedef struct {
     const char *name;
     uint32_t entries;
     int arm_by_word;        /* ARM code indexed by bits above 1:0, Thumb by bits above 0 */
     int cleared;            /* emptied at every exception */
+    int local;              /* the branch's own last outcomes: 0, 2 or 4 */
+    int global;             /* gshare with that many outcomes: 0 or up to 12 */
     Ent *e;
+    uint8_t *pht; uint32_t ghist;
     uint32_t ras[8]; int top, depth;
     uint64_t ok, ok_nt, late_d, late, target, dir;
 } Table;
@@ -75,6 +85,13 @@ static Table tables[] = {
     { "4096 by 12:1",                        4096, 0, 0 },
     { "16384 by 14:1",                      16384, 0, 0 },
     { "1048576 (no capacity)",            1048576, 0, 0 },
+    { "2048, history 2 (as the core)",       2048, 0, 0, 2, 0 },
+    { "2048, history 4",                     2048, 0, 0, 4, 0 },
+    { "2048, global 8",                      2048, 0, 0, 0, 8 },
+    { "2048, global 12",                     2048, 0, 0, 0, 12 },
+    { "no capacity, history 2",           1048576, 0, 0, 2, 0 },
+    { "no capacity, history 4",           1048576, 0, 0, 4, 0 },
+    { "no capacity, global 12",           1048576, 0, 0, 0, 12 },
 };
 #define NT (sizeof tables / sizeof tables[0])
 
@@ -124,9 +141,18 @@ static inline void one(Table *t, const Tb *b, bool taken, uint32_t target, bool 
     uint32_t idx = ((t->arm_by_word && !b->thumb) ? b->last >> 2 : b->last >> 1) & (t->entries - 1);
     Ent *e = &t->e[idx];
     bool hit = e->valid && e->site == site;
-    bool pred = hit && e->ctr >= 2;
-    uint32_t ptarget = hit && e->ret && t->depth ? t->ras[(t->top - 1) & 7] : e->target;
     bool cond = b->kind == K_COND || b->kind == K_CONDIND;
+    uint32_t gi = 0;
+    bool pred = hit && e->ctr >= 2;
+    if (hit && t->local) {
+        uint8_t c = e->pat[e->hist];
+        if (c == 0 || c == 3) pred = c == 3;
+    }
+    if (t->global) {
+        gi = ((b->last >> 1) ^ (t->ghist & ((1u << t->global) - 1))) & 4095;
+        if (hit && cond) pred = t->pht[gi] >= 2;
+    }
+    uint32_t ptarget = hit && e->ret && t->depth ? t->ras[(t->top - 1) & 7] : e->target;
     if (counting) {
         bool bad = false;
         if (taken) {
@@ -154,8 +180,24 @@ static inline void one(Table *t, const Tb *b, bool taken, uint32_t target, bool 
     uint8_t ctr = hit ? e->ctr : 1;
     if (taken) { if (ctr < 3) ctr++; } else if (ctr > 0) ctr--;
     if (taken || cond) {
+        if (t->local) {
+            uint8_t mask = (1u << t->local) - 1;
+            if (!hit) {
+                memset(e->pat, taken ? 2 : 1, sizeof e->pat);
+                e->hist = taken ? mask : 0;
+            } else {
+                uint8_t *c = &e->pat[e->hist];
+                if (taken) { if (*c < 3) (*c)++; } else if (*c > 0) (*c)--;
+                e->hist = ((e->hist << 1) | taken) & mask;
+            }
+        }
         e->valid = 1; e->site = site; e->ctr = ctr; e->ret = b->kind == K_RETURN;
         if (taken) e->target = target; else if (!hit) e->target = 0;
+    }
+    if (t->global && cond) {
+        uint8_t *c = &t->pht[gi];
+        if (taken) { if (*c < 3) (*c)++; } else if (*c > 0) (*c)--;
+        t->ghist = (t->ghist << 1) | taken;
     }
 }
 
@@ -236,7 +278,11 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_
         else if (g_str_has_prefix(argv[i], "t0=")) n0 = (uint64_t)(atof(argv[i] + 3) * 62.5e6);
         else if (g_str_has_prefix(argv[i], "t1=")) n1 = (uint64_t)(atof(argv[i] + 3) * 62.5e6);
     }
-    for (size_t i = 0; i < NT; i++) tables[i].e = g_new0(Ent, tables[i].entries);
+    for (size_t i = 0; i < NT; i++) {
+        tables[i].e = g_new0(Ent, tables[i].entries);
+        tables[i].pht = g_malloc(4096);
+        memset(tables[i].pht, 1, 4096);
+    }
     site_bad = g_hash_table_new(g_direct_hash, g_direct_equal);
     score = qemu_plugin_scoreboard_new(sizeof(uint64_t));
     insns = qemu_plugin_scoreboard_u64(score);

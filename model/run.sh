@@ -37,6 +37,10 @@
 #                 to t1 through simulated data caches of several sizes, with
 #                 and without a next-line prefetch (model/plugins/dcsim.c);
 #                 model/tools/dcstat.py prints the report
+#   NGAGE_BTBSIM  FILE,t0=SEC,t1=SEC: the branches of guest seconds t0 to t1
+#                 through simulated branch predictor tables of several
+#                 sizes (model/plugins/btbsim.c); model/tools/btbstat.py
+#                 prints the report
 #   NGAGE_ICOUNT  QEMU -icount setting (default shift=4,sleep=off: 16 ns per
 #                 instruction, idle time skipped); "none" for wall-clock time
 #   NGAGE_AUDIO   host audio driver for what the DSP plays, e.g. coreaudio

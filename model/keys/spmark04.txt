@@ -1,0 +1,26 @@
+# SPMark04 from the card (build/cards or the bench card), on a phone that
+# has had its first start: Menu, down, right, OK; Options, Run Set >
+# Custom, start. The 3D Game test then runs from about guest second 105
+# to 185, FillRate 187 to 196, PolyCount 198 to 216, 2D Image from 228.
+75 down menu
+75.2 up menu
+78 down down
+78.2 up down
+79 down right
+79.2 up right
+80 down ok
+80.2 up ok
+95 down lsk
+95.2 up lsk
+96.5 down down
+96.7 up down
+97.5 down ok
+97.7 up ok
+99 down down
+99.2 up down
+100 down down
+100.2 up down
+101 down ok
+101.2 up ok
+103.5 down lsk
+103.7 up lsk
