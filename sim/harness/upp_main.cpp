@@ -18,13 +18,11 @@
 //    command set reach DDR3, and the autoselect IDs read back;
 //  * the SDRAM controller starting again in the middle of a read (the
 //    framework's reset) leaves the bus able to read the SDRAM;
-//  * SDRAM line fills come as pairs: the fill of the row's next line is
-//    answered from the read-ahead line, with what the SDRAM holds, also
-//    after writes to it (direct, through a mirror, from the DMA master,
-//    while the pair is still arriving), across other accesses, and never
-//    across a row's end; a store answered just before a reset is still
-//    carried out, and nothing of the line is used after the SDRAM
-//    controller has started again;
+//  * the SDRAM is answered at the phone's pace (upp_bus, PACE): a read's
+//    first beat no earlier than a line read there takes, later when the
+//    row is not the last access's, the beats two clocks apart; a write
+//    holds the next request back; the on-chip RAM's copy is not paced;
+//  * a store answered just before a reset is still carried out;
 //  * the latency of each kind of access, printed.
 #include "Vngage_mem.h"
 #include "verilated.h"
@@ -94,18 +92,9 @@ struct Bench {
 	uint64_t start = 0, beat_seen = 0;
 	uint64_t acks = 0;
 	uint64_t first_lat = 0, next_lat_max = 0;   // of the last burst
-	uint64_t fills = 0, fills_ahead = 0;        // SDRAM line fills, and those answered without the SDRAM
-	// What the read-ahead line may hold: the block after the last line
-	// fill that the SDRAM answered, until a write to it. (A read or a
-	// refresh may have cut the pair short, so it need not hold it.)
-	bool     ra_live = false, last_ahead = false;
-	uint32_t ra_blk = 0;                        // block in the module
-	uint64_t ra_cyc = 0;                        // when its pair's line had been answered
+	uint64_t fills = 0;                         // SDRAM line fills
+	uint64_t ack_cyc = 0;                       // the clock of the last ack
 	uint64_t refresh_cyc = 0, refreshes_seen = 0;   // the chip's last AUTO REFRESH
-	// a refresh may cut a pair short only while its second block arrives
-	bool ra_refreshed(uint64_t pair_clock) const {
-		return refresh_cyc + 2 >= pair_clock && refresh_cyc <= pair_clock + 16;
-	}
 	static bool in_module(Region r) { return r == R_SDRAM || r == R_ONCHIP; }
 	static uint32_t module_addr(uint32_t a) {
 		return region(a) == R_ONCHIP ? ONCHIP_BACKING + (a & 0x1FFFFFu) : (a & 0xFFFFFFu);
@@ -299,21 +288,8 @@ struct Bench {
 		lat[k].add(cyc - 1 - beat_seen);
 		if (bi == 0) { first_lat = cyc - 1 - beat_seen; next_lat_max = 0; }
 		else next_lat_max = std::max(next_lat_max, cyc - 1 - beat_seen);
-		if (cur.we && in_module(r) && module_blk(b.adr) == ra_blk) ra_live = false;
-		if (bi == 3 && !cur.we && cur.bte == 1 && cur.beats.size() == 4 && in_module(r)) {
-			fills++;
-			// the SDRAM's words come every other clock, the read-ahead line's every clock
-			last_ahead = next_lat_max == 0;
-			if (last_ahead) {
-				fills_ahead++;
-				if (!ra_live || ra_blk != module_blk(b.adr))
-					sim::fail("%s at %08x: answered from a read-ahead line that cannot hold it (cycle %llu)", cur.what.c_str(), b.adr, (unsigned long long)cyc);
-			} else if (((b.adr >> 4) & 63) != 63) {
-				ra_live = true;
-				ra_blk = module_blk(b.adr) + 1;
-				ra_cyc = cyc;
-			}
-		}
+		if (bi == 3 && !cur.we && cur.bte == 1 && cur.beats.size() == 4 && in_module(r)) fills++;
+		ack_cyc = cyc;
 		beat_seen = cyc;
 		if (++bi == cur.beats.size()) busy = false;
 	}
@@ -344,7 +320,6 @@ struct Bench {
 		if (!done) sim::fail("DMA write at %08x: no answer", a);
 		t->dma_cyc = 0; t->dma_stb = 0; t->dma_we = 0;
 		apply_write(a, sel, d);
-		if (in_module(region(a)) && module_blk(a) == ra_blk) ra_live = false;
 		tick();
 	}
 
@@ -450,139 +425,81 @@ struct Bench {
 	}
 };
 
-// The read-ahead line. A line fill of the SDRAM is a pair read; the fill of
-// the row's next line is then answered without the SDRAM (its first beat two
-// clocks after it is seen, the others a clock apart), unless that line may
-// have been written since. Every word read is checked against the reference
-// as always; here the clocks say which way each fill was answered.
-void read_ahead(Bench &b) {
-	const uint64_t AHEAD = 2;
-	uint64_t lost = 0, used = 0;
-	bool disturbed = false;      // a refresh cut a pair short: the fills after it are not as written here
-	auto fill = [&](uint32_t a, int ahead, const char *what) {
-		bool held = b.ra_live && b.ra_blk == Bench::module_blk(a);
-		const uint64_t pair_clock = b.ra_cyc;
-		bool cut = b.ra_refreshed(pair_clock);
-		b.run(b.burst(false, a, 4, 1, what));
-		if (b.last_ahead) {
-			used++;
-			// (with no word of its pair still to come)
-			if (ahead == 1) CHECK_EQ(b.first_lat, AHEAD, "first beat from the read-ahead line");
-		} else if (held) {
-			// On a back-to-back fill the refresh can start during b.run().
-			cut = cut || b.ra_refreshed(pair_clock);
-			if (!cut) sim::fail("%s at %08x: not answered from the read-ahead line (%llu clocks)", what, a, (unsigned long long)b.first_lat);
-			else { lost++; disturbed = true; }
-		}
-		if (ahead >= 0 && !disturbed) CHECK(b.last_ahead == bool(ahead), "%s at %08x: first beat after %llu clocks", what, a, (unsigned long long)b.first_lat);
-	};
+// The phone's pace (upp_bus, PACE). The module answers a line read 9 clocks
+// after the beat is seen and keeps a row open in each bank; the phone's
+// SDRAM, as QDProbe read it, takes longer and has one row open. Here: a
+// line fill's first beat comes RD clocks after it is seen when its row is
+// the last access's and ROW more when it is not, and the other beats two
+// clocks apart; word writes one after another are WR clocks apart, and
+// ROW more when the row changes; a fill behind a write waits for the
+// write's time; the on-chip RAM's copy is answered as the module gives it.
+// (A refresh makes an access later, never earlier: the exact figures are
+// asked of most accesses, the lower bound of all.)
+void pace(Bench &b) {
+	const uint64_t RD = 13, ROW = 8, WR = 6;   // upp_bus's SDR_RD_CLKS, SDR_ROW_CLKS, SDR_WR_CLKS, as the bench counts a latency
+	const uint32_t A = 0x0A340000u, B = 0x0A348400u;   // two rows
+	uint64_t exact = 0, asked = 0;
 	auto quiet = [&]() { for (int i = 0; i < 40; i++) b.tick(); };
-	const std::vector<uint32_t> bases = {0x0A012340u, 0x0A7FF000u, 0x0B0A0800u, 0x0C001200u, 0x0C0C8400u};
-	for (uint32_t B : bases) {
-		disturbed = false;
-		bool oc = (B >> 24) == 0x0C;
-		uint32_t mirror = oc ? B : B ^ 0x01000000u;
-		for (int i = 0; i < 12; i++) b.run(b.burst(true, B + 16 * i, 4, 0, "read-ahead set-up"));
-		// a walk: every second fill comes from the line read ahead
+	auto fill = [&](uint32_t a, uint64_t want, const char *what) {
+		b.run(b.burst(false, a, 4, 1, what));
+		CHECK(b.first_lat >= want, "%s at %08x: first beat after %llu clocks, the phone's %llu", what, a,
+			(unsigned long long)b.first_lat, (unsigned long long)want);
+		CHECK(b.next_lat_max >= 1, "%s at %08x: beats closer than two clocks", what, a);
+		asked++; if (b.first_lat == want) exact++;
+	};
+	for (int n = 0; n < 24; n++) {
 		quiet();
-		for (int i = 0; i < 8; i++) { fill(B + 16 * i + 4 * (i & 3), i & 1, "walk"); quiet(); }
-		disturbed = false;
-		// the same back to back: the second half is still arriving when the next fill asks
-		for (int i = 0; i < 8; i++) { fill(B + 16 * i + 4 * (i & 3), -1, "walk, no gaps"); }
-		disturbed = false;
-		// the line stays through reads elsewhere and writes to other lines
-		quiet(); fill(B, 0, "first"); quiet();
-		b.run(b.single(false, B + 0x400, 0xF, 0, "read elsewhere"));
-		b.run(b.burst(false, B + 0x800, 6, 0, "linear read elsewhere"));
-		b.run(b.single(true, B + 0x20, 0xF, 0x11111111, "write to the line after"));
-		b.run(b.single(true, B + 0xC, 0xF, 0x22222222, "write to the line before"));
-		b.run(b.burst(true, B + 0x40, 4, 0, "write-back elsewhere"));
-		quiet(); fill(B + 0x14, 1, "kept"); quiet();
-		// ... and is dropped by every kind of write to it
-		for (int k = 0; k < 6; k++) {
-			disturbed = false;
-			quiet(); fill(B + 8, 0, "first"); if (k < 4) quiet();
-			switch (k) {
-			case 0: b.run(b.single(true, B + 0x18, 0x4, 0x00AB0000, "byte write to the line")); break;
-			case 1: b.run(b.single(true, mirror + 0x1C, 0xF, 0x33333333, "write through a mirror")); break;
-			case 2: b.run(b.burst(true, B + 0x10, 4, 0, "write-back of the line")); break;
-			case 3: if (B & 0x100) b.dma_write(mirror + 0x14, 0x8, 0x77000000); else b.dma_write(B + 0x10, 0xF, 0x66666666);
-			        b.run(b.burst(true, B + 0x8, 5, 0, "write burst running into the line")); break;
-			case 4: b.run(b.single(true, B + 0x10, 0x3, 0x00004444, "write while the pair arrives")); break;
-			default: b.run(b.burst(true, mirror + 0x10, 4, 1, "write-back while the pair arrives")); break;
-			}
-			if (k & 1) quiet();
-			fill(B + 0x10 + 4 * (k & 3), 0, "after a write to the line");
-		}
-		disturbed = false;
-		// read it twice: the line is still there after it has been used
-		quiet(); fill(B, 0, "first"); quiet(); fill(B + 0x10, 1, "used"); quiet(); fill(B + 0x10, 1, "used again");
-		disturbed = false;
-		// a row's last line has no next line
-		uint32_t E = (B & ~0x3FFu) | 0x3F0u;
-		b.run(b.burst(true, E, 4, 0, "row end set-up"));
-		b.run(b.burst(true, E + 16, 4, 0, "row end set-up"));
-		quiet(); fill(E - 16, 0, "before the row's last"); quiet(); fill(E, 1, "the row's last"); quiet();
-		fill(E, 1, "the row's last again"); quiet(); fill(E + 16, 0, "the next row's first");
-		b.run(b.single(false, E + 16, 0xF, 0, "single read"));
-		// ... also when the SDRAM answers its fill: no pair is read there
-		b.run(b.single(true, E + 4, 0xF, 0x55555555, "write to the row's last"));
-		quiet(); fill(E + 8, 0, "the row's last, from the SDRAM"); quiet(); fill(E + 16, 0, "the next row's first");
-		quiet(); fill(E & ~0x3FFu, 0, "the row's first");
-		// a write from the DMA master drops the line like any other
-		disturbed = false;
-		quiet(); fill(B, 0, "first"); quiet();
-		b.dma_write(B + 0x18, 0x2, 0x0000CD00);
-		fill(B + 0x1C, 0, "after a DMA write to the line");
-		quiet(); fill(B + 0x34, 0, "first"); b.dma_write(mirror + 0x40, 0xF, 0x88888888);
-		fill(B + 0x40, 0, "after a DMA write while the pair arrives");
-		// A store that was answered is carried out through a reset of the
-		// guest, also when it waits for a pair read's second block.
-		for (int gap = 0; gap < 12; gap++) {
-			quiet(); fill(B + 0x40, -1, "before a reset");
-			uint32_t v = 0xA5000000u | (B & 0xFFFF00) | gap;
-			b.run(b.single(true, B + 0x60 + 4 * (gap & 3), 0xF, v, "store before a reset"));
-			for (int i = 0; i < gap; i++) b.tick();
-			b.t->reset = 1; for (int i = 0; i < 6; i++) b.tick(); b.t->reset = 0; b.tick();
-			b.ra_live = false;      // the reset drops the line
-			b.run(b.single(false, B + 0x60 + 4 * (gap & 3), 0xF, 0, "read after a reset"));
-			fill(B + 0x50, -1, "after a reset");
-		}
+		// 64 bytes on each time: another 1 KB row every sixteenth
+		fill(A + 0x40 * n, (n & 15) == 0 ? RD + ROW : RD, "pace: fills along a buffer");
 	}
-	CHECK(used >= 10 * bases.size() && lost < 10, "the read-ahead line was used %llu times and lost to a refresh %llu times", (unsigned long long)used, (unsigned long long)lost);
-	// The SDRAM controller starts again in the middle of a read (the
-	// framework's reset): the words it owed never come, and the bus must
-	// not wait for them afterwards.
-	for (int at = 1; at < 16; at += 2) {
-		for (int i = 0; i < 40; i++) b.tick();
-		b.cur = b.burst(false, bases[0] + 0x100, 4, 1, "fill cut by a restart");
-		b.bi = 0; b.busy = true; b.start = b.beat_seen = b.cyc;
-		for (int i = 0; i < at; i++) b.tick();
-		b.busy = false;
-		// (the controller's power-up wait leaves the chip without a refresh
-		// and with its rows open for 200 us, which the chip model reports:
-		// that is the restart itself, not what is tested here)
-		int chip_errors = b.chip.errors;
-		bool chip_quiet = b.chip.quiet;
-		b.chip.quiet = true;
-		b.t->reset = 1; b.t->sdram_init = 1;
-		for (int i = 0; i < 4; i++) b.tick();
-		b.t->sdram_init = 0;
-		uint64_t limit = b.cyc + 40000;
-		while (!b.t->sdram_ready && b.cyc < limit) b.tick();
-		CHECK(b.t->sdram_ready, "SDRAM not ready after a restart");
-		b.chip.errors = chip_errors;
-		b.chip.quiet = chip_quiet;
-		b.tick(); b.tick();
-		b.t->reset = 0; b.tick();
-		b.ra_live = false;
-		b.run(b.single(false, bases[0] + 0x104, 0xF, 0, "read after a restart"));
-		fill(bases[0] + 0x100, -1, "fill after a restart");
-		fill(bases[0] + 0x110, -1, "fill after a restart");
+	for (int n = 0; n < 16; n++) {
+		quiet();
+		fill((n & 1 ? B : A) + 0x10 * n, RD + ROW, "pace: fills in two rows by turns");
 	}
-	printf("read-ahead line: walks, kept and dropped lines, mirrors and row ends passed (%llu fills from it, %llu lost to a refresh)\n",
-		(unsigned long long)used, (unsigned long long)lost);
+	// word writes one after another
+	for (int rows = 0; rows < 2; rows++) {
+		quiet();
+		// (the time behind a write is its own: the first two set the rows up)
+		const int N = 16;
+		uint64_t t0 = 0;
+		for (int n = -1; n <= N; n++) {
+			b.run(b.single(true, ((rows && (n & 1)) ? B : A) + 4 * (n + 1), 0xF, 0x11110000u + n, "pace: write"));
+			if (n == 0) t0 = b.ack_cyc;
+		}
+		uint64_t per = rows ? WR + ROW : WR, took = b.ack_cyc - t0;
+		CHECK(took >= N * per, "%d word writes %s took %llu clocks, the phone's %llu", N, rows ? "in two rows by turns" : "in a row",
+			(unsigned long long)took, (unsigned long long)(N * per));
+		asked++; if (took <= N * per + 2) exact++;
+	}
+	// a fill behind a write to another row waits for the write and both rows' changes
+	quiet();
+	b.run(b.single(true, A, 0xF, 0x22220000u, "pace: write"));
+	b.run(b.single(true, B, 0xF, 0x22220001u, "pace: write"));
+	fill(A + 0x20, RD + ROW, "pace: a fill behind a write to another row");
+	// the on-chip RAM's copy is not paced (the second fill finds its row open)
+	quiet();
+	b.run(b.burst(false, 0x0C004200u, 4, 1, "on-chip RAM fill"));
+	b.run(b.burst(false, 0x0C004210u, 4, 1, "on-chip RAM fill"));
+	CHECK(b.first_lat < RD, "an on-chip RAM fill's first beat after %llu clocks: paced", (unsigned long long)b.first_lat);
+	CHECK(exact * 10 >= asked * 8, "the phone's exact figures in %llu of %llu paced accesses", (unsigned long long)exact, (unsigned long long)asked);
+	// A store that was answered is carried out through a reset of the
+	// guest, also while the pace holds the SDRAM's next request back.
+	for (int gap = 0; gap < 12; gap++) {
+		quiet();
+		b.run(b.burst(false, B + 0x40, 4, 1, "fill before a reset"));
+		uint32_t v = 0xA5000000u | (B & 0xFFFF00) | gap;
+		b.run(b.single(true, B + 0x60 + 4 * (gap & 3), 0xF, v, "store before a reset"));
+		if (gap & 1) b.run(b.single(true, A + 0x60 + 4 * (gap & 3), 0xF, ~v, "second store before a reset"));
+		for (int i = 0; i < gap; i++) b.tick();
+		b.t->reset = 1; for (int i = 0; i < 6; i++) b.tick(); b.t->reset = 0; b.tick();
+		b.run(b.single(false, B + 0x60 + 4 * (gap & 3), 0xF, 0, "read after a reset"));
+		if (gap & 1) b.run(b.single(false, A + 0x60 + 4 * (gap & 3), 0xF, 0, "read after a reset"));
+		b.run(b.burst(false, B + 0x50, 4, 1, "fill after a reset"));
+	}
+	printf("the phone's SDRAM pace: %llu of %llu accesses at the exact figure, none earlier; stores before a reset are carried out\n",
+		(unsigned long long)exact, (unsigned long long)asked);
 }
+
 
 // The SDRAM controller starts again in the middle of a read (sdram_init,
 // the framework's reset or a PLL unlock): the words it owed never come, and
@@ -593,7 +510,6 @@ void restart_mid_read(Bench &b) {
 		b.cur = line ? b.burst(false, 0x0A012440u, 4, 1, "fill cut by a restart") : b.single(false, 0x0A012448u, 0xF, 0, "read cut by a restart");
 		b.bi = 0; b.busy = true; b.start = b.beat_seen = b.cyc;
 		for (int i = 0; i < at; i++) b.tick();
-		b.busy = false;
 		// (the controller's power-up wait leaves the chip without a refresh
 		// and with its rows open for 200 us, which the chip model reports:
 		// that is the restart itself, not what is tested here)
@@ -601,7 +517,9 @@ void restart_mid_read(Bench &b) {
 		bool chip_quiet = b.chip.quiet;
 		b.chip.quiet = true;
 		b.t->reset = 1; b.t->sdram_init = 1;
-		for (int i = 0; i < 4; i++) b.tick();
+		b.tick();               // a beat answered at the reset's own edge is still the read's
+		b.busy = false;
+		for (int i = 0; i < 3; i++) b.tick();
 		b.t->sdram_init = 0;
 		uint64_t limit = b.cyc + 40000;
 		while (!b.t->sdram_ready && b.cyc < limit) b.tick();
@@ -610,7 +528,6 @@ void restart_mid_read(Bench &b) {
 		b.chip.quiet = chip_quiet;
 		b.tick(); b.tick();
 		b.t->reset = 0; b.tick();
-		b.ra_live = false;      // the reset drops the read-ahead line
 		b.run(b.single(false, 0x0A012444u, 0xF, 0, "read after a restart"));
 		b.run(b.burst(false, 0x0A012440u, 4, 1, "fill after a restart"));
 	}
@@ -1006,10 +923,10 @@ int main(int argc, char **argv) {
 	quiet(b.burst(false, 0x00010010, 4, 0, "line fill"));
 	b.lat_prefix = "";
 
-	read_ahead(b);
-	b.fills = b.fills_ahead = 0;
+	pace(b);
+	b.fills = 0;
 	for (int i = 0; i < txns && sim::failures() < 20; i++) b.random_txn();
-	read_ahead(b);
+	pace(b);
 
 	restart_mid_read(b);
 	flash_commands(b);
@@ -1024,9 +941,10 @@ int main(int argc, char **argv) {
 
 	printf("%llu beats acked, %llu peripheral accesses, %llu clocks\n", (unsigned long long)b.acks,
 		(unsigned long long)b.p_accesses, (unsigned long long)b.cyc);
-	printf("SDRAM line fills in the random traffic: %llu, %llu of them from the read-ahead line\n",
-		(unsigned long long)b.fills, (unsigned long long)b.fills_ahead);
-	CHECK(b.fills_ahead > 50, "the random traffic hardly used the read-ahead line");
+	printf("SDRAM line fills in the random traffic: %llu\n", (unsigned long long)b.fills);
+	CHECK(b.lat["sdram read burst first"].min >= 13 && b.lat["sdram read"].min >= 13,
+		"an SDRAM read was answered earlier than the phone's line read");
+	CHECK(b.lat["sdram read burst next"].min >= 1, "SDRAM beats closer than two clocks");
 	printf("clocks from a beat on the bus to its ack (min / mean / max):\n");
 	for (auto &kv : b.lat)
 		printf("  %-26s %6llu x  %3llu / %5.1f / %llu\n", kv.first.c_str(), (unsigned long long)kv.second.n,

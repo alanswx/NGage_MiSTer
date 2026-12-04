@@ -12927,3 +12927,51 @@ write it.
   (6,452,942), dfill as before.
 - Not yet fitted or on the board: the probe's row there will say how
   much of the copy's 65 clocks this is.
+
+**The SDRAM at the phone's pace** (PACE in `rtl/upp/upp_bus.sv`). The
+user's rule for the changes that slow the core: slower is right where
+the phone is slower, never slower than the phone, the 32 KB caches are
+the fast setting; a figure may dip under the phone's for a while when a
+later change is to bring it back. Flash stays fast until the end (the
+tests run on it) and will get an option then.
+
+QDProbe's rows on the phone read as one SDRAM model. A line read costs
+20.4 to 20.9 clocks at the CPU whatever the step from the last one, and
+28.5 when every access is in another row of 1 KB (8 lines of 128 bytes'
+step have one change of row in eight and cost 21.8: 20.8 + 7.7 / 8; a
+step of 256 one in four, 22.0 to 22.7). Lines 4 KB, 12 KB and 64 KB
+apart all cost 28.5: one row is open, not one a bank. A word leaves the
+write buffer every 6.1 clocks. A store then a load of its line costs
+32.9 a pass (the word's 6.1, the fill's 20.6, the loop's 6); a load then
+a store, which leaves every line dirty, 57.5 (a fill and a line written
+back, each in another row than the last access: 28.3 + 22 + 7), and the
+big copy 58 clocks a line (a fill and four words written, each group
+with its change of row: 28.3 + 32). The module's SDRAM answers a line
+in 12 clocks, keeps a row open in each of four banks, and the bus read
+the row's next line ahead (2026-11-19): 13.7 clocks for a line behind
+the last, 17.2 otherwise, 3.1 a word written.
+
+The bus now holds the SDRAM's answers to the phone's figures: a read's
+first beat no earlier than 13 clocks after it is seen (9 before), the
+other beats two clocks apart; after a word written the next request 6
+clocks behind it, after a line 14; each of them 8 clocks more when the
+access's row is not the last access's. The read-ahead is gone (the
+controller's pair read is no longer asked for). The on-chip RAM's copy
+in the module is not paced.
+
+- `make -C sim dfill`, clocks a load less the loop's (before in
+  brackets): a walk of lines 20.2 (13.7), the word used at once 21.2
+  (12.8), another row every load 28.0 (20.7), a walk with a store to a
+  second buffer 42.0 (17.3), a walk that leaves every line dirty 52.1
+  (21.5).
+- The memory system's bench (`make -C sim upp`): the read-ahead's test
+  gives way to the pace's (fills along a row and in two rows by turns,
+  words written one after another, a fill behind a write, the on-chip
+  RAM unpaced: 42 of 43 accesses at the exact figure, none earlier), and
+  a store answered just before a reset is still carried out.
+- Lint and `make test` pass. flashcopy takes 7,667,373 clocks
+  (6,452,313: it copies flash into the SDRAM), dfill 5,217,062
+  (3,596,346).
+- Not yet fitted or on the board. SPMark04 there will come down toward
+  the phone's figures; 2D Image stood at 38.05 fps against the phone's
+  37.33 before this.

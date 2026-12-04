@@ -27,18 +27,27 @@
 //   * EMIF and ASIC ROM reads: a beat every clock after the first (2 clocks);
 //   * SDRAM read: a burst is one line read (16 bytes, the asked word first),
 //     a classic read one word; beats are answered as their words arrive (the
-//     first 9 clocks after the beat is seen, then every 2 clocks); a burst
-//     that runs on past the 16 bytes reads the next line. A line fill (a
-//     wrap-4 burst) is read as a pair: the row's next 16 bytes come in the
-//     same SDRAM read, eight clocks behind, and wait in the read-ahead
-//     line. A fill that asks for them is answered from it (the first beat
-//     2 clocks after it is seen, then one every clock) without an SDRAM
-//     access. A write that may be to those 16 bytes drops them, and a read
-//     of anything else that comes while they are still arriving cuts the
-//     pair short, so that it waits no longer than after a line read;
+//     first 9 clocks after the beat is seen, then every 2 clocks), and no
+//     earlier than the phone's SDRAM would (PACE, below); a burst that runs
+//     on past the 16 bytes reads the next line. (Until 2026-12-04 a line
+//     fill read the row's next 16 bytes too and kept them for the next
+//     fill: the phone has nothing of the kind, a line there costs the same
+//     wherever the last one was.)
 //   * SDRAM write: posted. A classic write is answered as soon as the
 //     request register is free; a burst's beats are gathered (a beat every
 //     2 clocks) into one line write with byte enables;
+//   * PACE: the module's SDRAM answers faster than the phone's, and keeps
+//     a row open in each of its four banks. QDProbe on a real QD
+//     (docs/CPU.md) reads as one open row of 1 KB: a line read 20.6 clocks
+//     at the CPU, 7.7 more when the row changes, a word written every 6.1
+//     clocks from the write buffer, a line written back in about 15. The
+//     bus holds its answers to that: a read's first beat no earlier than
+//     SDR_RD_CLKS after it is seen and the following beats SDR_BEAT_CLKS
+//     apart, the request after a write no earlier than SDR_WR_CLKS (a
+//     word) or SDR_LINE_WR_CLKS (a line) after the write's, and
+//     SDR_ROW_CLKS more for an access whose row is not the last access's.
+//     The on-chip RAM's copy in the module is not paced (it is the ASIC's
+//     own RAM on the phone);
 //   * flash: in read-array mode (fl*_array), a read burst is one 16-byte line
 //     read (two 8-byte beats from the chip's wide port, the asked 8-byte beat
 //     first on a cache hit), answered as the words arrive (a cached line in 8
@@ -73,7 +82,13 @@ module upp_bus #(
 	parameter logic [31:0] UNMAPPED_DATA   = 32'h0000_0000,
 	parameter bit          UNMAPPED_ERR    = 1'b0,
 	parameter int          CS0_AW          = 23,
-	parameter int          CS1_AW          = 22
+	parameter int          CS1_AW          = 22,
+	// PACE (the phone's SDRAM as QDProbe measured it), in clocks
+	parameter int          SDR_RD_CLKS      = 13,
+	parameter int          SDR_BEAT_CLKS    = 2,
+	parameter int          SDR_ROW_CLKS     = 8,
+	parameter int          SDR_WR_CLKS      = 6,
+	parameter int          SDR_LINE_WR_CLKS = 14
 ) (
 	input  logic              clk,
 	input  logic              reset,
@@ -309,31 +324,22 @@ module upp_bus #(
 	logic [27:0] blk;                    // the block (bus address 31:4) being read or gathered
 	logic        blk_oc;                 // ... in the on-chip RAM's SDRAM copy
 	logic [3:0]  rd_pend = 4'd0;         // read words still to come
-	wire         sdr_free = !sdr_req;
+	// PACE
+	logic [5:0]  rd_wait  = 6'd0;        // clocks before the read's next beat may be answered
+	logic [5:0]  sdr_hold = 6'd0;        // clocks before the next request may be made
+	logic [24:10] row_q;                 // the row of the last paced access
+	logic        row_v = 1'b0;
+	logic        sdr_req_d = 1'b0, rd_first = 1'b0;
+	wire         sdr_issue = sdr_req && !sdr_req_d;                // the clock after a request was made
+	wire         row_new   = !row_v || sdr_addr[24:10] != row_q;
+	wire [5:0]   row_clks  = row_new ? 6'(SDR_ROW_CLKS) : 6'd0;
+	wire         sdr_free = !sdr_req && sdr_hold == 6'd0;
+	assign       sdr_pair = 1'b0;        // no pair reads: the controller's read-ahead is not used
 
-	// The read-ahead line: the second 16 bytes of a pair read, as the SDRAM
-	// held them when they were read. Requests are carried out in order and a
-	// read is only asked for with no write waiting, so they stay true until
-	// a later write to their block, and any write beat on the bus that may
-	// be to it (its address as either mapping into the module would place
-	// it, whatever it is decoded as) drops the line. A read is asked for
-	// with no word outstanding (rd_pend), or, for anything but the line
-	// itself, with only words of a pair's second block outstanding: the
-	// controller then cuts the pair short and the line is dropped, as it is
-	// when a refresh cuts the pair short (sdr_rdrop). So a live line is
-	// whole whenever rd_pend is 0, and it is only used then.
-	logic [31:0] pb [4];
-	logic [24:4] pb_addr;                // its block in the module
-	logic        pb_live = 1'b0;
 	wire [24:2]  rd_word = sdr_word(wb_adr, tgt == T_ONCHIP);
-	wire         line_rd = burst && wb_bte == 2'b01;               // a cache line fill
-	wire         pb_hit  = line_rd && pb_live && rd_word[24:4] == pb_addr;
-	wire         pair_ok = line_rd && wb_adr[9:4] != 6'h3F;      // the row has a next block
-	wire         lb_in   = sdr_rvalid && !sdr_rsecond;             // a word for the line buffer
-	wire         pb_wr   = is_sdr && rd_word[24:4] == pb_addr;
-	// the words still to come are all of a pair's second block
-	wire         rd_tail = sdr_pair && rd_pend <= 4'd4;
-	wire         rd_go   = sdr_free && (rd_pend == 4'd0 || (rd_tail && !pb_hit));
+	wire         lb_in   = sdr_rvalid;                             // a word for the line buffer
+	wire         rd_go   = sdr_free && rd_pend == 4'd0;
+	wire         unused_pair = &{1'b0, sdr_rsecond, sdr_rdrop};
 
 	// tb's block test, word index and next block without nxt's adder on the
 	// bus address. In a clock with ack high the bus shows the beat being
@@ -478,16 +484,17 @@ module upp_bus #(
 		if (sdr_req && !sdr_busy) sdr_req <= 1'b0;
 		// a read that is taken leaves no word of a pair before it to come,
 		// nor does a refresh that cut the pair short
-		if (sdr_req && !sdr_busy && !sdr_we) rd_pend <= sdr_line ? (sdr_pair ? 4'd8 : 4'd4) : 4'd1;
-		else if (sdr_rdrop) rd_pend <= 4'd0;
+		if (sdr_req && !sdr_busy && !sdr_we) rd_pend <= sdr_line ? 4'd4 : 4'd1;
 		else if (sdr_rvalid && rd_pend != 4'd0) rd_pend <= rd_pend - 4'd1;
-		// (with a read waiting, the line is already that read's or dropped)
-		if (sdr_rdrop && !(sdr_req && !sdr_we)) pb_live <= 1'b0;
 		if (lb_in) begin
 			lb[sdr_rword]   <= sdr_rdata;
 			lb_v[sdr_rword] <= 1'b1;
 		end
-		if (sdr_rvalid && !lb_in) pb[sdr_rword] <= sdr_rdata;
+		// PACE: the counters run down (an answered beat and a new request
+		// load them, below)
+		sdr_req_d <= sdr_req;
+		if (rd_wait  != 6'd0) rd_wait  <= rd_wait  - 6'd1;
+		if (sdr_hold != 6'd0) sdr_hold <= sdr_hold - 6'd1;
 
 		// flash: wide line read in read-array mode
 		if (fl_ltaken) fl_lreq <= 1'b0;
@@ -649,23 +656,12 @@ module upp_bus #(
 									blk_oc   <= tgt == T_ONCHIP;
 									sdr_we   <= 1'b0;
 									state    <= S_SDR_RD;
-									if (pb_hit) begin
-										// the read-ahead line is this fill
-										for (int i = 0; i < 4; i++) lb[i] <= pb[i];
-										lb_v <= 4'b1111;
-									end else begin
-										lb_v     <= 4'b0000;
-										sdr_req  <= 1'b1;
-										sdr_line <= burst;
-										sdr_pair <= pair_ok;
-										sdr_addr <= rd_word;
-										if (pair_ok) begin
-											pb_addr <= rd_word[24:4] + 21'd1;
-											pb_live <= 1'b1;
-										end else if (rd_pend != 4'd0) begin
-											pb_live <= 1'b0;       // cut short
-										end
-									end
+									lb_v     <= 4'b0000;
+									sdr_req  <= 1'b1;
+									sdr_line <= burst;
+									sdr_addr <= rd_word;
+									rd_first <= 1'b1;
+									rd_wait  <= 6'd1;
 								end
 							end
 						end
@@ -696,9 +692,10 @@ module upp_bus #(
 				if (!tb_ok) begin
 					state <= S_IDLE;
 				end else if (tb_in_blk) begin
-					if (tb_have) begin
+					if (tb_have && rd_wait == 6'd0) begin
 						dat_q <= tb_word;
 						ack_q <= 1'b1;
+						rd_wait <= 6'(SDR_BEAT_CLKS - 1);
 					end
 				end else if (sdr_free && rd_pend == 4'd0) begin
 					// the burst runs on into the next block
@@ -706,7 +703,6 @@ module upp_bus #(
 					lb_v     <= 4'b0000;
 					sdr_req  <= 1'b1;
 					sdr_line <= 1'b1;
-					sdr_pair <= 1'b0;
 					sdr_addr <= sdr_word(tb_start, blk_oc);
 				end
 			end
@@ -782,17 +778,29 @@ module upp_bus #(
 			default: state <= S_IDLE;
 		endcase
 
-		// a write beat that may be to the read-ahead line's block drops the line
-		if (wb_cyc && wb_stb && wb_we && pb_wr) pb_live <= 1'b0;
+		// PACE: the clock after a request to the SDRAM proper was made. A
+		// read's first beat waits for the phone's line read (its later
+		// blocks, in a burst that runs on, come as the module gives them);
+		// after a write the next request waits. Both wait longer when the
+		// row is not the last access's.
+		if (sdr_issue) rd_first <= 1'b0;
+		if (sdr_issue && !sdr_addr[24]) begin
+			row_q <= sdr_addr[24:10];
+			row_v <= 1'b1;
+			if (sdr_we) sdr_hold <= 6'((sdr_line ? SDR_LINE_WR_CLKS : SDR_WR_CLKS) - 2) + row_clks;
+			else if (rd_first) rd_wait <= 6'(SDR_RD_CLKS - 3) + row_clks;
+		end
 
 		if (reset) begin
-			pb_live  <= 1'b0;
+			rd_wait  <= 6'd0;
+			sdr_hold <= 6'd0;
+			row_v    <= 1'b0;
+			rd_first <= 1'b0;
 			state    <= S_IDLE;
 			ack_q    <= 1'b0;
 			err_q    <= 1'b0;
 			no_late_error_q <= 1'b0;
-			// a write that has been answered is still carried out: the SDRAM may
-			// be busy with a pair read's second block, which a write waits for
+			// a write that has been answered is still carried out
 			if (!sdr_we) sdr_req <= 1'b0;
 			fl_req   <= 1'b0;
 			fl_lreq  <= 1'b0;

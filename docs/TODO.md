@@ -50,7 +50,9 @@ needs looking at again under the original NOS before it is worked on.
   as a register, two more register sets in the peripheral bus's two-clock
   set. The core is the release before's clock for clock (the same clock
   counts in flashcopy and dfill, the same SPMark04 figures).
-- [x] **A read-ahead line for SDRAM line fills**: released as
+- [x] **A read-ahead line for SDRAM line fills** (taken out again on
+  branch `accuracy`, 2026-12-04: the phone has none, see SDRAM bus timing
+  below): released as
   NGage_20261119.rbf (seed 5, -1.478 / -1.412 ns), since 2026-11-20
   NGage_20261120.rbf (the same sources, seed 31337 of sixteen, -1.148 /
   -1.321 ns). A line fill reads the
@@ -129,13 +131,21 @@ needs looking at again under the original NOS before it is worked on.
   and on the released core. Table in docs/CPU.md (Differences from a real
   ARM925T), all of it in the log entry of that day; the entries below
   carry its numbers, in clocks.
-- [ ] Flash and SDRAM bus timing: the memory controller's registers are
-  storage and flash reads come at the core's own speed. Measured: a D
-  line from flash 46 on the phone, 10.8 here; from SDRAM 20.4 to 20.9
-  (28.5 after a row change) against 13.6 to 17.5 (22.9); a store to
-  SDRAM 6.1 a word against 3.1; a dirty line's write-back 32 against 8.5
-  to 13.6; system calls whose code is not in the cache 804 and 1,286
-  against 358 and 841 (medium).
+- [ ] Flash bus timing: the memory controller's registers are storage
+  and flash reads come at the core's own speed: a D line from flash 46
+  clocks on the phone, 10.8 here; system calls whose code is not in the
+  cache 804 and 1,286 against 358 and 841. Left for the end at the
+  user's word (2026-12-04: the tests run on the fast flash), and to come
+  with a menu option.
+- [x] SDRAM bus timing. Measured on the phone: a line 20.4 to 20.9 clocks
+  (28.5 after a row change) against 13.6 to 17.5 (22.9) here; a store
+  6.1 a word against 3.1; a dirty line's write-back 32 against 8.5 to
+  13.6. Since 2026-12-04 (branch `accuracy`, PACE in
+  `rtl/upp/upp_bus.sv`) the bus holds the SDRAM's answers to the phone's
+  figures and reads no line ahead: in `make -C sim dfill` a line 20.2,
+  after a row change 28.0. Not yet fitted or on the board, where
+  SPMark04 has to stay at the phone's figures or above (2D Image is the
+  near one: 38.05 fps against 37.33 before this).
 - [x] The write buffer: sixteen entries since 2026-12-03 (the phone 16 to
   17 words, four entries before). QDProbe on the board: a burst first
   waits after about 24 stores (6 before, the phone 17: the entries drain

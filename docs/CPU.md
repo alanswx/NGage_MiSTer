@@ -431,7 +431,10 @@ cycles):
   ahead (`rtl/upp/upp_bus.sv`): a fill of the 16 bytes behind the last one
   read comes from its read-ahead line, the first word after 2 clocks and
   one a clock, and the walk costs 17.8 clocks a line, the load whose word
-  is used at once 16.8.
+  is used at once 16.8. On branch `accuracy` (2026-12-04) the bus reads
+  nothing ahead and holds the SDRAM's answers to the phone's measured
+  figures (PACE in `rtl/upp/upp_bus.sv`): the walk costs 24.2 clocks a
+  line there, 20.2 of them the fill, the phone's 20.4 to 20.9.
 
 ## Differences from a real ARM925T
 
@@ -455,9 +458,11 @@ Functional:
   queue drains in order ahead of any later fill, table walk or
   maintenance write, c7,c10,4 waits for it, and a bus error on a posted
   write is dropped. Still unlike the part: sixteen entries where TI gives
-  17 words (the phone measures 16 to 17), and they drain at the SDRAM's
-  speed here (3.1 clocks a word against the phone's 6.1), so a burst
-  first waits after about 24 stores, not 17; an uncached SWP stays
+  17 words (the phone measures 16 to 17), and they drained at the
+  SDRAM's speed here (3.1 clocks a word against the phone's 6.1), so a
+  burst first waited after about 24 stores, not 17 (on branch `accuracy`
+  the bus paces a written word to 6 clocks since 2026-12-04); an
+  uncached SWP stays
   synchronous; a store miss whose victim is
   a dirty copy of the same physical line cleans and fills as before; with
   W clear a store miss allocates, as every store miss did until this
