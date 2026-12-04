@@ -7029,7 +7029,7 @@ module arm925t_decode (
 				self_dep <= d2_self_dep;
 				waw <= d2_waw;
 				use_load <= d2_use_load;
-				link_call <= d2[43] && prev_link;
+				link_call <= ((d2[43] && prev_link) && !((d2[131-:4] == K_DP) && d2[329])) && !((d2[131-:4] == K_BLOCK) && d2[331]);
 				late_shift <= ((d2[131-:4] == K_DP) && !d2[149]) && late_shift_ins(d2[340-:32]);
 				begin : sv2v_autoblock_28
 					reg signed [31:0] n;
@@ -7085,7 +7085,7 @@ module arm925t_decode (
 				self_dep <= d2_self_dep;
 				waw <= d2_waw;
 				use_load <= d2_use_load;
-				link_call <= d2[43] && prev_link;
+				link_call <= ((d2[43] && prev_link) && !((d2[131-:4] == K_DP) && d2[329])) && !((d2[131-:4] == K_BLOCK) && d2[331]);
 				late_shift <= ((d2[131-:4] == K_DP) && !d2[149]) && late_shift_ins(d2[340-:32]);
 				begin : sv2v_autoblock_30
 					reg signed [31:0] n;

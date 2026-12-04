@@ -16,8 +16,17 @@
 @ pipeline emptied from execute and from retirement). With everything
 @ learned a form with pointers has no more of them than the form with BL
 @ (the form by mov pc had six more, where the test then stopped).
+@
+@ What is not a call: "mov lr, pc; movs pc, lr", the kernel's way from its
+@ dispatcher into user mode (the S form restores the CPSR and goes on at
+@ the instruction behind it). Two more forms of the routine begin with
+@ that pair, the first with LR set by an addition instead (the same
+@ value, not the idiom): the form with mov lr, pc has no more redirects
+@ than that one. Taken for a call it had its own address on the return
+@ stack, and the routine's return went there.
 @ Results: SIG_DATA = redirects in the form with BL, + 4 = by mov pc,
-@ + 8 = by bx, + 12 = by a load of the PC.
+@ + 8 = by bx, + 12 = by a load of the PC, + 16 = behind add lr and
+@ movs pc, + 20 = behind mov lr, pc and movs pc.
 @@ qemu: no
 	.include "test.inc"
 	.include "mmu.inc"
@@ -85,6 +94,16 @@ test_main:
 	CHECK	r3, 6
 	ldr	r1, =SIG_DATA
 	str	r10, [r1, #12]
+	sub	r1, r10, r7
+	CHECK	r1, 0
+	VISITS	switch_add, r7
+	CHECK	r3, 6
+	ldr	r1, =SIG_DATA
+	str	r7, [r1, #16]
+	VISITS	switch_mov, r10
+	CHECK	r3, 6
+	ldr	r1, =SIG_DATA
+	str	r10, [r1, #20]
 	sub	r1, r10, r7
 	CHECK	r1, 0
 	ldmfd	sp!, {r4-r11, pc}
@@ -158,6 +177,27 @@ by_load:
 	mov	lr, pc
 	ldr	pc, [r6, #4]
 	ldmfd	sp!, {pc}
+
+	@ the mode stays as it is: the SPSR is given the CPSR first
+	.macro	SWITCH name, how
+	.balign	16
+\name:
+	stmfd	sp!, {lr}
+	mov	r3, #0
+	mrs	r0, cpsr
+	msr	spsr_fsxc, r0
+	\how				@ lr = the instruction behind the movs
+	movs	pc, lr
+	bl	f1
+	bl	f2
+	bl	f1
+	bl	f2
+	bl	f1
+	bl	f2
+	ldmfd	sp!, {pc}
+	.endm
+	SWITCH	switch_add, "add lr, pc, #0"
+	SWITCH	switch_mov, "mov lr, pc"
 
 	.balign	16
 f1:	add	r3, r3, #1

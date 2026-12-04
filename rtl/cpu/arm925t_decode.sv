@@ -648,7 +648,13 @@ module arm925t_decode  (
     // left D2 last, if it was ARM's "mov lr, pc", marks the one behind it:
     // when that one writes the PC it is trained and repaired as a call
     // (arm925t_execute, arm925t_core), with the link the mov put in LR,
-    // which is the address behind it.
+    // which is the address behind it. Not when it writes the PC with S
+    // (or is a block transfer with ^): that restores the CPSR and is a
+    // return from an exception. The kernel leaves for user mode with
+    // "mov lr, pc; movs pc, lr" (ekern 0x503214C0) on the way out of every
+    // executive call and returns to the caller by the bx lr behind it;
+    // taken for a call, that pair put its own address on the return
+    // stack for the bx lr to find.
     (* dont_retime *) logic prev_link, link_call;
     assign o_link_call=link_call;
     (* dont_retime *) logic late_shift;
@@ -767,7 +773,7 @@ module arm925t_decode  (
     end
     // The S-entry payload loaded on payload_en (PAYLOAD_NORESET: in reset too).
 `define S_ENTRY_PAYLOAD \
-                issued<=d2;issued.last<=d2_last;values<=raw_values;self_dep<=d2_self_dep;waw<=d2_waw;use_load<=d2_use_load;link_call<=d2.first&&prev_link;late_shift<=d2.kind==K_DP&&!d2.p.fault&&late_shift_ins(d2.p.ins); \
+                issued<=d2;issued.last<=d2_last;values<=raw_values;self_dep<=d2_self_dep;waw<=d2_waw;use_load<=d2_use_load;link_call<=d2.first&&prev_link&&!(d2.kind==K_DP&&d2.p.ins[20])&&!(d2.kind==K_BLOCK&&d2.p.ins[22]);late_shift<=d2.kind==K_DP&&!d2.p.fault&&late_shift_ins(d2.p.ins); \
                 for(int n=0;n<4;n++)tag_class_ff[n]<={d2.tag[n]==17,d2.tag[n]==15}; \
                 shift_pre_ff<={op1_class(d2),shift_controls(d2)}; \
                 write_through_data<={i_wr_data_c,i_wr_data_b,i_wr_data_a}; \

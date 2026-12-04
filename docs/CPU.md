@@ -253,7 +253,11 @@ executive function this way (ekern 0x503214A4), so a kernel call had two
 returns predicted wrong. Since 2026-12-04 (LINK_CALL in `arm925t_decode`)
 the instruction that follows ARM's mov lr, pc is marked, and when it
 writes the PC it is trained as a call and the redirect's repair pushes
-its link, the address behind it (`arm9_link_call_rtl`).
+its link, the address behind it (`arm9_link_call_rtl`). Not when it
+writes the PC with S or is a block transfer with ^, which restore the
+CPSR: the kernel leaves for user mode with mov lr, pc; movs pc, lr on
+the way out of every executive call and returns to the caller by the
+bx lr behind it, and that pair is no call.
 
 A branch that was predicted wrongly, or not at all, is redirected from A
 when A has its target as a register: a conditional branch, BX, and (since

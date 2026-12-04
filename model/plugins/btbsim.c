@@ -341,7 +341,11 @@ static void tb_trans(struct qemu_plugin_tb *tb, void *udata)
     if (n >= 2 && size == 4 && (b->kind == K_INDIRECT || b->kind == K_CONDIND)) {
         struct qemu_plugin_insn *before = qemu_plugin_tb_get_insn(tb, n - 2);
         uint32_t wb = 0;
-        if (qemu_plugin_insn_size(before) == 4 && qemu_plugin_insn_data(before, &wb, 4) == 4 && wb == 0xE1A0E00F)
+        /* not behind it: a write of the PC that restores the CPSR (a data
+           operation with S, a block transfer with ^), which is how the
+           kernel leaves for user mode: mov lr, pc; movs pc, lr */
+        bool restores = ((w & 0x0C100000) == 0x00100000) || ((w & 0x0E400000) == 0x08400000);
+        if (qemu_plugin_insn_size(before) == 4 && qemu_plugin_insn_data(before, &wb, 4) == 4 && wb == 0xE1A0E00F && !restores)
             b->linked = 1;
     }
     qemu_plugin_register_vcpu_tb_exec_cb(tb, tb_exec, QEMU_PLUGIN_CB_NO_REGS, b);
