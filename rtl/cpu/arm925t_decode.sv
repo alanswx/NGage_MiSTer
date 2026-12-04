@@ -82,6 +82,7 @@ module arm925t_decode  (
     // add r2,r2,#4). D2's WAW check lets it pass an older pending load of
     // that register; such a writer must not take an unaccepted W short hit.
     output logic o_self_dep,
+    output logic o_waw,   // WAW_PASS: the S record passed an unresolved load of its destination
     input logic i_ready,
     input logic i_ready_payload,   // i_ready without the terms that also flush decode
     output logic o_valid,
@@ -490,6 +491,7 @@ module arm925t_decode  (
             d2_self_dep|=d2.writes[dst]&&d2.used[src]&&d2.tag[src]==d2.dest[dst];
     end
     assign o_self_dep=self_dep;
+    assign o_waw=waw;
     // Normal-load repair is compared before its data register, alongside
     // D2/S admission. Refresh against the held owner when S cannot advance.
     always_ff @(posedge i_clk) begin
@@ -595,10 +597,20 @@ module arm925t_decode  (
     // For a speculative one, a consumer may own the destination too: its
     // pending read protects it from the older fill. Share that decision
     // per producer instead of nesting it separately under each write port.
+    // WAW_PASS: a writer of a speculative load's destination that does not
+    // read it passes too while that load is in A, M or the skid record,
+    // and is marked (d2_waw, o_waw in S). A marked record behind it makes
+    // W finish a load in order (arm925t_core, w_ordered), so no background
+    // return can follow the younger write. With the load in W the writer
+    // still waits for the accepted hit: W's completion this clock cannot
+    // see a record that is only now leaving D2.
     logic [5:0] producer_hazard;
+    logic d2_waw;
+    (* dont_retime *) logic waw;
     always_comb begin
         logic [3:0] reads;
         logic [1:0] writes;
+        d2_waw=0;
         for(int pending=0;pending<6;pending++)begin
             for(int src=0;src<4;src++)
                 reads[src]=d2.used[src] && d2.tag[src]==i_load_tag[pending];
@@ -608,7 +620,9 @@ module arm925t_decode  (
                 ((!i_load_speculate[pending] || pending==0) ?
                     ((|reads)||(|writes)) :
                     ((pending==1 && |(reads & d2.early)) ||
-                     ((|writes) && !(|reads) && !(pending==4 && i_w_load_hit))));
+                     (pending==4 && (|writes) && !(|reads) && !i_w_load_hit)));
+            if(pending!=0 && pending!=4 && i_load_valid[pending] && i_load_speculate[pending] &&
+                (|writes) && !(|reads))d2_waw=1;
         end
         load_hazard=(|producer_hazard) ||
             (d2.writes[0] && i_locked[d2.dest[0]]) ||
@@ -664,7 +678,7 @@ module arm925t_decode  (
     end
     // The S-entry payload loaded on payload_en (PAYLOAD_NORESET: in reset too).
 `define S_ENTRY_PAYLOAD \
-                issued<=d2;values<=raw_values;self_dep<=d2_self_dep; \
+                issued<=d2;values<=raw_values;self_dep<=d2_self_dep;waw<=d2_waw; \
                 for(int n=0;n<4;n++)tag_class_ff[n]<={d2.tag[n]==17,d2.tag[n]==15}; \
                 shift_pre_ff<={op1_class(d2),shift_controls(d2)}; \
                 write_through_data<={i_wr_data_c,i_wr_data_b,i_wr_data_a}; \

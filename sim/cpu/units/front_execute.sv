@@ -82,7 +82,7 @@ module arm925t_front_execute #(
     // and the S-AGU writeback lanes (MEM=5 in A and in D2/S).
     logic [18:0] d_shift_pre;
     logic [3:0][1:0] d_tag_class;   // TAG_PRE
-    logic d_self_dep, execute_ready_payload;
+    logic d_self_dep, d_waw, a_waw, execute_ready_payload;
     logic [1:0] d_writes;   // WRITES_PRE
     logic [3:0] d_condition;
     logic [3:0][5:0] d_tag;
@@ -195,7 +195,7 @@ module arm925t_front_execute #(
         .i_wr_data_c(mw_cpsr[1]),
         .i_ready(o_execute_ready),
         .i_ready_payload(execute_ready_payload),
-        .o_shift_pre(d_shift_pre),.o_tag_class(d_tag_class),.o_self_dep(d_self_dep),
+        .o_shift_pre(d_shift_pre),.o_tag_class(d_tag_class),.o_self_dep(d_self_dep),.o_waw(d_waw),
         .i_backend_target(i_flush?i_backend_target:o_redirect_target),
         .i_backend_link(o_redirect_link),
         .i_backend_thumb(i_flush?i_backend_thumb:o_redirect_thumb),
@@ -269,7 +269,7 @@ module arm925t_front_execute #(
     );
     arm925t_execute u_execute (
         .i_flags_refresh(1'b0),.o_serial_continue(),.i_pending(4'd0),.i_load_owner(2'd0),.i_next_load_owner(2'd0),.i_load_hit(1'b0),.i_return_select(64'd0),.i_return_next_valid(1'b0),.i_return_next_tag(6'd0),.i_return_ready(1'b0),.i_return_s_match(4'd0),.i_return_data(64'd0),
-        .i_shift_pre(d_shift_pre),.i_tag_class(d_tag_class),.i_self_dep(d_self_dep),.i_load_trust(1'b1),.o_ready_payload(execute_ready_payload),
+        .i_shift_pre(d_shift_pre),.i_tag_class(d_tag_class),.i_self_dep(d_self_dep),.i_waw(d_waw),.o_a_waw(a_waw),.i_load_trust(1'b1),.o_ready_payload(execute_ready_payload),
         .i_admit(1'b1),.i_load_wait(1'b0),.i_forward_grant(d_forward_grant),.i_forward_match(d_forward_match),.i_next_tag(forward_tag),.i_advance_a_tag('0),.i_advance_skid_tag('0),.i_advance_skid(1'b0),.i_w_load_data(mw_value[1][0]),.i_w_alu_data(mw_value[1][0]),.i_advance_tag('0),.i_next_advance(1'b0),.i_next_write(forward_write),.i_next_write_hold(forward_write_hold),.i_early(d_early),
         .o_btb_pc(btb_pc),.o_btb_thumb(btb_thumb),.o_record_pointer(),.o_record_count(),
         .o_record_pred_hit(),.o_record_pred_state(),.o_record_thumb(),
@@ -355,5 +355,5 @@ module arm925t_front_execute #(
         .o_shift_wait(o_shift_wait),
         .o_multiply_wait(o_multiply_wait)
     );
-    wire unused=&{1'b0,d_ready,d_raw,d_mode,d_reg_count,d_transfer_reg,d_pred_kind,d_hazard,d_redirect,d_redirect_thumb,d_redirect_target,d_redirect_link,d_redirect_pointer,d_redirect_count,d_redirect_action};
+    wire unused=&{1'b0,a_waw,d_ready,d_raw,d_mode,d_reg_count,d_transfer_reg,d_pred_kind,d_hazard,d_redirect,d_redirect_thumb,d_redirect_target,d_redirect_link,d_redirect_pointer,d_redirect_count,d_redirect_action};
 endmodule

@@ -251,6 +251,7 @@ output logic [1:0] o_dbg_fetch
     logic [3:0][5:0] d_tag;
     logic [3:0] d_used,d_early;
     logic d_self_dep;
+    logic d_waw,a_waw;
     logic [3:0][1:0][1:0] d_forward_match;
     logic [3:0][4:0] d_forward_grant;
     logic [1:0][1:0] forward_write;
@@ -332,6 +333,7 @@ output logic [1:0] o_dbg_fetch
     typedef struct packed {
         logic valid,pass,thumb,fault,first,last,memory,store,pc_write,pc_resolved,predicted;
         logic irq,fiq,align_fault,user_access,load_writer;
+        logic waw;     // WAW_PASS: passed D2 behind an unresolved load of its destination
         logic [31:0] pc,ins,flags,next_flags,address,fcse_address,store_data,original_base;
         logic [31:0] psr_source,saved_psr,next_pc,pred_target,resolved_target;
         logic resolved_thumb;
@@ -546,7 +548,7 @@ output logic [1:0] o_dbg_fetch
             else if(w_cp)complete_class[consumer]=cp_finished;
             else if(memory_state==LOAD_RETURN)complete_class[consumer]=!w_locked&&!w_swp;
             else if(memory_state==RUN||memory_state==HOLD)
-                complete_class[consumer]=!w.memory||(request_done&&!retry&&(resp_err||w_mem_immediate||fast_pc_hit));
+                complete_class[consumer]=!w.memory||(request_done&&!retry&&(resp_err||(w_mem_immediate&&!w_ordered)||fast_pc_hit));
         end
         // Restore Rn on an aborting block before the exception writes ABT LR.
         if(request_done&&resp_err&&w_blkwb)complete_class[consumer]=0;
@@ -605,6 +607,7 @@ output logic [1:0] o_dbg_fetch
         input_record.pass=a_condition_pass;input_record.thumb=a_thumb;input_record.fault=a_fault;
         input_record.first=a_first;input_record.last=a_last;input_record.pc_write=a_pc_write;
         input_record.pc_resolved=a_pc_resolved;
+        input_record.waw=a_waw;
         input_record.flags=a_cpsr;input_record.next_flags=a_cpsr_next;
         input_record.dest=a_dest;input_record.result=a_result;
         input_record.writes=a_write&{2{input_record.valid}};
@@ -752,7 +755,16 @@ output logic [1:0] o_dbg_fetch
     // the M/W short-response register. Retire it once here; W's registered
     // recovery owns any redirect. Miss/hold/retry/SWP still use LOAD_RETURN.
     wire fast_pc_hit=w_pc_load&&i_data_short_hit&&!w_waited;
-    assign defer_load=request_done&&!retry&&!resp_err&&!w.store&&((w.dest[0]==15&&!fast_pc_hit)||w.kind==SWP);
+    // WAW_PASS: a record behind W passed D2 as a writer of an unresolved
+    // load's destination. While one is in S, A, M or the skid record, a
+    // scalar load finishes in W only with its accepted first-clock hit;
+    // otherwise it waits for its word like a PC load (LOAD_RETURN) and
+    // retires in order, so that no background return follows the younger
+    // write. The mark is not matched to the load: any marked record makes
+    // every such load ordered.
+    wire waw_behind=(d_valid&&d_waw)||(a_a_valid&&a_waw)||(m.valid&&m.waw)||(skid.valid&&skid.waw);
+    wire w_ordered=waw_behind&&w.sp&&!w.store&&!w_load_hit;
+    assign defer_load=request_done&&!retry&&!resp_err&&!w.store&&((w.dest[0]==15&&!fast_pc_hit)||w.kind==SWP||w_ordered);
     assign load_data=(memory_state==LOAD_RETURN||swap_write)?saved_load:fast_pc_hit?i_data_short_data:resp_dat;
     // A retiring PC load either owns its saved deferred word or is a
     // first-pass short hit. The live slow-response formatter is never
@@ -919,7 +931,7 @@ output logic [1:0] o_dbg_fetch
     //   readers may take the word, the departing line's current data.
     wire w_load_hit=w_hit_candidate&&i_data_short_hit&&i_data_short_trust;
     arm925t_front_decode #(.RESET_VECTOR(RESET_VECTOR)) u_front_decode (
-        .i_w_load_hit(w_load_hit),.o_self_dep(d_self_dep),.o_pending(d_pending),.o_writes(d_writes),.o_early(d_early),.i_forward_tag(mw_tag),.i_advance_tag(advance_tag),.i_forward_advance(forward_advance),
+        .i_w_load_hit(w_load_hit),.o_self_dep(d_self_dep),.o_waw(d_waw),.o_pending(d_pending),.o_writes(d_writes),.o_early(d_early),.i_forward_tag(mw_tag),.i_advance_tag(advance_tag),.i_forward_advance(forward_advance),
         .i_forward_load(forward_load),.o_forward_grant(d_forward_grant),.i_forward_write(forward_write),.o_forward_match(d_forward_match),.i_clk(i_clk),
         .i_return_next_valid(return_next_valid),.i_return_next_tag(w.dest[0]),.o_return_match(d_return_match),
         .i_reset(i_reset),
@@ -1009,7 +1021,7 @@ output logic [1:0] o_dbg_fetch
     arm925t_execute u_execute (
         .i_pending(d_pending),.i_admit(backend_ready),.i_load_wait(d_load_wait),
         .i_load_owner({w.load_writer,m.load_writer}),.i_next_load_owner(forward_load),
-        .i_load_hit(w_hit_candidate&&i_data_short_hit),.i_load_trust(i_data_short_trust),.i_self_dep(d_self_dep),
+        .i_load_hit(w_hit_candidate&&i_data_short_hit),.i_load_trust(i_data_short_trust),.i_self_dep(d_self_dep),.i_waw(d_waw),.o_a_waw(a_waw),
         .i_return_select(i_dc_reg_idx),.i_return_data(operand_return_data),
         .i_return_next_valid(return_next_valid),.i_return_next_tag(w.dest[0]),
         .i_return_ready(return_ready),.i_return_s_match(d_return_match),.i_forward_grant(d_forward_grant),.i_forward_match(d_forward_match),.i_next_tag(mw_tag),.i_advance_tag(advance_tag),.i_next_advance(forward_advance),

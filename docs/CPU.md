@@ -196,11 +196,30 @@ are found at retirement, two clocks later. In clocks, the jump and the
 instruction it lands on: 2 when the prediction is right, 9 from A, 11
 from retirement (`arm9_pcjump`).
 
+A load that misses the D-cache does not hold the pipeline: W retires it
+with its register locked, instructions that neither read nor write that
+register go on, and the cache writes the word when it arrives (the
+background return). A younger writer of the register must not retire
+before that return, which would then overwrite it. Until 2026-12-03 such
+a writer waited in D2 until the load ahead was known to have hit, which
+cost every reloaded register up to three clocks whether anything missed
+or not. Now (WAW_PASS in `arm925t_decode` and `arm925t_core`) a writer
+that does not read the register passes D2 while the load is in A, M or
+the skid record, and carries a mark; while a marked record is in S, A, M
+or the skid record, a scalar load finishes in W only with its accepted
+first-clock hit, and otherwise waits there for its word as a load into
+the PC does and retires in order. With the load already in W the writer
+still waits for the accepted hit, because W's decision of that clock
+cannot see a record that is only then leaving D2. Four pairs of a load
+and an add take 8 clocks whether they load one register or four, and 12
+when the add reads the load (`arm9_reload`; 14 and 15 before);
+`arm9_waw_order_rtl` holds the order through misses.
+
 The cycle shapes are pinned by tests with exact counts (`arm9_cycles`,
 `arm9_slots`, `arm9_branch_slots`, `arm9_predict`, `arm9_pcjump`,
-`arm9_stream_timing`, `arm9_tail`; the counts are the `*-cycles.txt` files
-in `sim/cpu/units`), and the stages have unit benches there (`make -C
-sim/cpu units`).
+`arm9_reload`, `arm9_stream_timing`, `arm9_tail`; the counts are the
+`*-cycles.txt` files in `sim/cpu/units`), and the stages have unit
+benches there (`make -C sim/cpu units`).
 
 Three sets of registers in the front of the pipeline used to load under a
 decision that comes late in its clock; since 2026-12-02 they load without
@@ -510,12 +529,13 @@ The core's own figures, traced on 2026-12-03 (docs/PROGRESS-LOG.md):
 - 17 and 24 loads 1 KB apart cost 31.7 and 56.9 clocks a load where 16
   and 32 cost 25.1: gone with the sixteen-entry write buffer (25.1 for
   all four; the phone 31.3).
-- A load followed by an add that does not use it costs 1.5 clocks more
-  than the two instructions only when the next load writes the same
-  register: an independent younger writer of a pending load's
-  destination waits in D2 until the load is known to have hit (it must
-  not be overwritten by a load that misses and returns late), 4 minus
-  the distance in clocks. Loads into different registers do not pay it.
+- A load followed by an add that does not use it cost 1.5 clocks more
+  than the two instructions when the next load wrote the same register:
+  an independent younger writer of a pending load's destination waited
+  in D2 until the load was known to have hit (it must not be overwritten
+  by a load that misses and returns late), 4 minus the distance in
+  clocks. Since 2026-12-03 it passes, and the load retires in order
+  instead when it does not hit at once (The pipeline, above).
 - The jump by a register is predicted from the 512-entry table like any
   branch; the probe's sled has more jump sites than the table tells
   apart. Unpredicted it cost 11 clocks (redirect at retirement; bx 9,

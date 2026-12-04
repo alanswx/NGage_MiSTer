@@ -178,13 +178,12 @@ Found by QDProbe on 2026-11-30. The aim is never below the phone.
 - [ ] A load followed by an add costs 3.75 clocks when the add uses the
   value and 3.5 when it does not; the phone 3 and 2. Traced 2026-12-03:
   the probe loads one register four times, and a younger writer of a
-  pending load's destination that does not read it waits in D2 until the
-  load has hit (`arm925t_decode`'s producer_hazard; the guard against a
-  missed load's late return overwriting it). It costs 4 minus the
-  distance in clocks (1.6 at two instructions, 0.9 at three, 0.2 at
-  four; nothing with different registers) and copy loops pay it at
-  every load. Lifting it means cancelling the older load's write when a
-  younger writer has passed (medium to high).
+  pending load's destination that did not read it waited in D2 until the
+  load had hit. Changed the same day on branch `accuracy/waw-pass`: the
+  writer passes, and a load with such a writer behind it retires in
+  order when it does not hit at once (docs/CPU.md, The pipeline). In
+  simulation the pairs take 3 and 2 clocks (`arm9_reload`); not yet
+  fitted, on the board or measured with QDProbe.
 - [ ] Small system calls in a loop: User::TickCount 74.0 against 57.7,
   Mem::Copy of 64 bytes 195.0 against 116.5 (181.1 since the write
   buffer has sixteen entries). Probably the three above together, the

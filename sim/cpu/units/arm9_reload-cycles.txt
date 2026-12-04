@@ -1,0 +1,26 @@
+# A register loaded again while the load ahead of it is in the pipeline,
+# warmed 0:0, every access a cache hit: the window is the sequence and one
+# instruction more.
+# nouse: four times ldr, add (the add does not read the load): 8 clocks.
+# use: four times ldr, add reading it: 3 clocks a pair.
+# copy: four times ldr, str of it. over: four times ldr, add reading it,
+#   mov over the register.
+# dead: four times two loads of one register (the second directly behind
+#   the first waits a clock in decode).
+# _same loads one register every time, _diff four. Before 2026-12-03 a
+# writer of a load's register that did not read it waited in decode until
+# the load had hit: nouse_same 15, use_same 16, copy_same 16, over_same 21,
+# dead_same 30 (the _diff windows as now).
+nouse_same 9
+nouse_diff 9
+use_same 13
+use_diff 13
+copy_same 13
+over_same 17
+dead_same 16
+thumb_nouse_same 9
+thumb_nouse_diff 9
+thumb_use_same 13
+thumb_copy_same 13
+thumb_over_same 17
+thumb_dead_same 16

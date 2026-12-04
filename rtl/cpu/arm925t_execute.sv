@@ -53,6 +53,11 @@ module arm925t_execute  (
     // line, not the fill-end clock). i_self_dep: the S record writes a
     // register it reads; only such a writer needs the accepted hit.
     input logic i_load_trust,i_self_dep,
+    // WAW_PASS: the S record passed D2 as a writer of an unresolved load's
+    // destination (arm925t_decode). The mark travels with the record;
+    // o_a_waw is the mark of the record in A.
+    input logic i_waw,
+    output logic o_a_waw,
     input logic [63:0] i_return_select, // Registered background port C.
     input logic i_return_next_valid,i_return_ready,
     input logic [5:0] i_return_next_tag,
@@ -152,7 +157,7 @@ module arm925t_execute  (
         logic [3:0][1:0][1:0] late;
         logic [3:0][5:0] tag;
         logic [3:0] late_used,pending;
-        logic self_dep;
+        logic self_dep,waw;
         logic signed [7:0] wb_offset;
         logic [3:0][5:0] take;             // FREE_SELECT: one-hot late selects (take_of)
     } a_t;
@@ -359,6 +364,7 @@ module arm925t_execute  (
     assign o_valid=a_valid&&!(|a_wait)&&!product_phase&&!mac_phase&&!i_flush&&!o_redirect;
     assign finish=o_valid&&i_ready;
     assign o_a_valid=a_valid;
+    assign o_a_waw=a.waw;
     assign o_a_can_finish=finish;
     assign o_a_can_finish_nohit=a_valid&&!(|a_wait_nohit)&&!product_phase&&!mac_phase&&!i_flush&&!o_redirect&&i_ready;
     wire [1:0] writes_lanes={i_kind==MULL||i_kind==MEM||i_kind==BLOCK,
@@ -572,7 +578,7 @@ module arm925t_execute  (
                 a.thumb<=i_thumb;a.fault<=i_fault;a.first<=i_first;a.last<=i_last;
                 a.direct<=i_direct;a.predicted<=i_predicted;a.match_taken<=i_match_taken;
                 a.match_fallthrough<=i_match_fallthrough;a.pred_hit<=i_pred_hit;a.pred_state<=i_pred_state;a.ras_pointer<=i_ras_pointer;a.ras_count<=i_ras_count;
-                a.spsr_tag<=i_tag[2];a.self_dep<=i_self_dep;a.dest<=i_dest;a.writes<=planned_writes;a.left<=operand[0];a.right<=shifted;
+                a.spsr_tag<=i_tag[2];a.self_dep<=i_self_dep;a.waw<=i_waw;a.dest<=i_dest;a.writes<=planned_writes;a.left<=operand[0];a.right<=shifted;
                 a.store_data<=operand[3];a.special<=operand[2];a.cpsr_read<=tag_psr[2];
                 a.op<=i_instruction[24:21];a.set_flags<=i_instruction[20]||(i_kind==DP&&i_instruction[24:23]==2'b10);
                 a.shift_carry<=shift_carry;a.carry_preserve<=carry_preserve;a.rrx<=rrx;a.wb_offset<=i_writeback_offset;
