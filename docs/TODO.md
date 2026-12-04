@@ -169,10 +169,12 @@ needs looking at again under the original NOS before it is worked on.
   question, see the log). Measured: the phone misses from 65 pages on
   either side, about 30 clocks a miss (the data side 45 in one of two
   runs); the core does not miss up to 384 data pages and 120 code pages.
-- [ ] The phone's I-cache replaces at random (three lines in a set miss
-  two times in three, here every time). Not modelled (medium). (The
-  line the phone fetches behind a taken branch is filled as the phone
-  fills it since 2026-12-04: FILL_GATE, below.)
+- [x] The phone's I-cache replaces at random (three lines in a set miss
+  two times in three, here every time). Since 2026-12-04 (branch
+  `accuracy`, VICTIM_RANDOM in docs/CPU.md) the I-cache's way to replace
+  is a shift register's bit: two in three in simulation. Not yet on the
+  board. (The line the phone fetches behind a taken branch is filled as
+  the phone fills it since the same day: FILL_GATE, below.)
 
 ## Speed fidelity (the core is slower than the phone here)
 

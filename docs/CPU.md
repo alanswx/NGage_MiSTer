@@ -374,8 +374,11 @@ Derived from ZAP's (rtl/cpu/NOTICE):
   replacement, virtually indexed and tagged, write-back with write
   allocate (and write-through per page, below), 16-byte lines. Each way
   is a tag RAM and a data RAM read at the same set (I: 512 sets, VA[12:4];
-  D: 256 sets, VA[11:4]); one LRU bit per set names the way to fill next,
-  updated on hits and fills, an invalid way filled first; a dirty victim
+  D: 256 sets, VA[11:4]); in the D-cache one LRU bit per set names the way
+  to fill next, updated on hits and fills, and in the I-cache the low bit
+  of a shift register that steps at every fill does (VICTIM_RANDOM, since
+  2026-12-04: the phone's I-cache replaces so, below); an invalid way is
+  filled first; a dirty victim
   is written back before the fill. The D-cache keeps each line's physical
   address, so cleaning needs no table walk. A way's valid bits are a live
   flag for every sixteen sets (flip-flops, cleared in one clock by an
@@ -530,8 +533,10 @@ cycles):
 
 Functional:
 
-- Replacement is the TI925T's fixed LRU (TI SPRU671; the control
-  register's RR bit reads zero), one bit per set. Index operations take
+- Replacement in the D-cache is the TI925T's fixed LRU (TI SPRU671; the
+  control register's RR bit reads zero), one bit per set; in the I-cache
+  it is by chance, which is what the phone's I-cache shows whatever the
+  document says. Index operations take
   the TI operand (set in bits 11:4, way in bit 31): with TI configuration
   C clear they act on both ways of the set, with C set on the named way.
 - No cache lockdown (c9 reads 0, writes ignored).
@@ -666,7 +671,14 @@ What the phone showed beyond the table:
   behind every jump the predictor had not seen.
 - Three lines in one D set miss every time on the phone, as with this
   CPU's LRU. Three lines in one I set miss two times in three on the
-  phone (random replacement gives that) and every time here.
+  phone (QDProbe's second sled, three stubs 8 KB apart: 23.7 clocks a
+  stub, 0.7 fills), which replacement by chance gives and an LRU bit does
+  not (every one misses, each line being the one just put out). The
+  I-cache's way to replace is a shift register's bit since 2026-12-04
+  (`arm925t_cache_tag_ram`, VICTIM_RANDOM; `arm9_iways_rtl`: 399 fills in
+  600 turns of three lines, 600 before). With four and more lines in a
+  set the phone's rows read as a miss every time, where chance gives 86 %
+  and more: not looked into.
 - The TLBs behave as 64 entries with random replacement: no miss up to
   64 pages, a gradual rise after.
 

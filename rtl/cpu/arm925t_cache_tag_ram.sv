@@ -71,6 +71,14 @@ parameter logic ACCEPTED_HIT_UPDATE = 1'b0,
 // the RAM address registers' own edge, not compared after them.
 parameter logic REG_COLLISION = 1'b0,
 parameter logic TRACK_DIRTY = 1'b1, // The instruction cache is read-only.
+// ARM925T: the way a fill takes when both ways of the set hold a line is
+// not the LRU bit's but the low bit of a 16-bit shift register that steps
+// at every fill (VICTIM_RANDOM). The phone's I-cache replaces so: three
+// lines of one set used in turn miss two times in three on it (QDProbe's
+// j.ways, 2026-11-30), where the LRU bit makes every one of them miss, and
+// its D-cache misses every time as the LRU bit does. The LRU bit is still
+// kept (hits and fills write it); it is not read for the victim.
+parameter logic VICTIM_RANDOM = 1'b0,
 parameter logic [31:0] CACHE_SIZE = 32'd1024, // Bytes, all ways together.
 parameter logic [31:0] CACHE_LINE = 32'd16,
 parameter logic [31:0] WAYS       = 32'd2,    // ARM925T: 1 or 2.
@@ -481,7 +489,15 @@ begin : g_lru
         // (write-behind, as the tag writes): the hit's through hit_pend_*,
         // the fill's through pend_*. The hit, the later event, wins a set.
         //
+        // VICTIM_RANDOM: x^16 + x^14 + x^13 + x^11 + 1, a step a fill (the
+        // fill's own tag write, behind the miss that read this bit).
+        (* dont_retime *) logic [15:0] victim_lfsr;
+        always_ff @ ( posedge i_clk )
+                if ( i_reset ) victim_lfsr <= 16'hACE1;
+                else if ( pend_en && (|pend_sel) )
+                        victim_lfsr <= {victim_lfsr[14:0], victim_lfsr[15] ^ victim_lfsr[13] ^ victim_lfsr[12] ^ victim_lfsr[10]};
         assign victim            = !valid_q[0] ? 1'd0 : !valid_q[1] ? 1'd1 :
+            VICTIM_RANDOM ? victim_lfsr[0] :
             (ACCEPTED_HIT_UPDATE && i_accepted_hit && hit_upd_set == lk_set) ? ~i_accepted_way : lru_q;
         assign sel               = hit[1] ? 1'd1 : hit[0] ? 1'd0 : victim;
         assign hit_upd_en        = ACCEPTED_HIT_UPDATE ? i_accepted_hit : i_access && o_cache_hit;

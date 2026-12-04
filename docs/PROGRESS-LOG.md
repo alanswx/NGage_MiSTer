@@ -13332,3 +13332,50 @@ time goes.
   clocks, dfill 6,582,173.
 - Twenty seeds: worse corner mean -2.400 ns, best -1.845 (seed 1337);
   496 of 553 RAM blocks (484 before).
+
+**The I-cache's way to replace** (VICTIM_RANDOM). What makes PolyCount
+40 % quicker with the caches of 32 KB is misses, and a code loop larger
+than the cache uses three and more lines of a set in turn: with an LRU
+bit every one of those misses, each line being the one put out just
+before. The phone's I-cache does not do that: three stubs of the second
+sled 8 KB apart cost 23.7 clocks a stub, 0.7 fills, and the first
+sled's rows read the same once the pass's own clocks are taken off (a
+stub of the first sled with two stubs a pass is 9.6 clocks for 5.2:
+the call into the sled, 8.7 clocks a pass). The D-cache's three lines
+miss every time on the phone, as an LRU bit makes them.
+- `arm925t_cache_tag_ram` gets VICTIM_RANDOM for the I-cache's instance:
+  with both ways of the set holding a line, the way a fill takes is the
+  low bit of a 16-bit shift register that steps at every fill. The LRU
+  bit is still written and no longer read there.
+- `arm9_iways_rtl`: three stubs of one set, 600 turns: 399 lines filled
+  (601 with the LRU bit); two stubs fill none once they are in.
+- Left open: with four and five lines in a set the phone's rows are a
+  miss every time (24.4 to 24.6 clocks of fill a stub), and chance
+  gives 86 and 93 %. A counter that runs by the clock, sampled at
+  evenly spaced fills, would do both; in a game's code the fills are
+  not evenly spaced.
+
+**The table of 2,048 on the board** (83d11af's design, seed 1337, from
+RAM; `core-table2048-seed1337-real-20261204.txt`).
+- QDProbe: a stub of the first sled with 64, 128 and 256 stubs in the
+  cache 5.16, 5.12 and 5.09 clocks (the phone 5.22, 5.18, 5.14; 10.2
+  before): the table tells 256 of the stubs apart. With 384 stubs 7.8,
+  from 512 on 10.2 as before. User::TickCount 67.4 clocks (74.1; the
+  phone 61.7).
+- SPMark04 with the phone's setting: 3D Game 8.45 fps (8.41 before;
+  the phone 8.05), FillRate 1.66 (1.66; 1.73), PolyCount 26.67 (26.37;
+  27.52), 2D Image 37.37 (37.33), Image Scaling 1.68, JPEG 169.42.
+  With 32 KB, where the pipeline runs free: 3D Game 9.74 (9.36),
+  PolyCount 39.88 (37.44), JPEG 179.71 (173.61), FillRate 1.80. Tony
+  Hawk into play.
+- PolyCount came up by 1.1 % where the replay said 1.6. It and FillRate
+  are still under the phone.
+- `icache_rtl` asserted the LRU order in the I-cache; it now checks what
+  still holds (two ways, a third line takes the place of one of the
+  two, two lines in turn stay).
+- Checks with the I-cache's new replacement: CPU suite 387 of 387 in the
+  four runs (the suite ran with the old `icache_rtl`, its only failure
+  in each run; the new one passes in the twelve configurations by
+  itself), units, lint, the bus bench, `make test`, flashcopy 8,031,762
+  clocks, dfill 6,581,172.
+- Twenty seeds: worse corner mean -2.251 ns, best -1.707 (seed 50).

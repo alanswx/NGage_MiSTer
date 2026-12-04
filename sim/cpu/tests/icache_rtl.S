@@ -3,8 +3,11 @@
 @ share the set index VA[12:4] (and VA[13:4], so a direct-mapped 16 KB cache
 @ would hold only one of them) are run in turn and rewritten in memory
 @ behind the cache; which of them still returns its old code tells which
-@ lines the set holds, and so that the set has two ways and that the least
-@ recently used line is the one replaced (TI SPRU671: fixed LRU).
+@ lines the set holds, and so that the set has two ways, that a third
+@ line takes the place of one of the two, and that two lines used in turn
+@ stay. (Until 2026-12-04 the least recently used line was the one
+@ replaced, as TI SPRU671 has it; the phone's I-cache does not replace
+@ so: arm925t_cache_tag_ram, VICTIM_RANDOM.)
 @@ qemu: no
 	.include "test.inc"
 	.include "mmu.inc"
@@ -69,34 +72,51 @@ test_main:
 	CHECK	r0, 0x21		@ nor B by A
 	CHECKPOINT
 
-	@ 2. a third line replaces the least recently used: A, B, A, B -> A
+	@ 2. a third line takes the place of one of the two, not of both.
+	@ Which one is chance (arm925t_cache_tag_ram, VICTIM_RANDOM: the
+	@ phone's I-cache does not replace the least recently used line).
 	CALL	r6
-	CHECK	r0, 0x31		@ C replaces A (set: C, B; LRU B)
-	CALL	r5
-	CHECK	r0, 0x21		@ B still cached (set: C, B; LRU C)
-	CALL	r4
-	CHECK	r0, 0x12		@ A refetched: new code (replaces C; set: A, B; LRU B)
-	CODE	r6, 0x32
-	CALL	r6
-	CHECK	r0, 0x32		@ C refetched (replaces B; set: A, C; LRU A)
-	CALL	r5
-	CHECK	r0, 0x22		@ B refetched (replaces A; set: B, C; LRU C)
-	CALL	r6
-	CHECK	r0, 0x32		@ C still cached (LRU B)
+	CHECK	r0, 0x31		@ C is in
+	CALL	r4			@ A: its old code if it stayed, the new if C took its place
+	mov	r7, r0
+	CALL	r5			@ B likewise; if A stayed, B is the one that went
+	mov	r8, r0
+	cmp	r7, #0x11
+	bne	1f
+	CHECK	r8, 0x22
+1:	sub	r0, r7, #0x11		@ A's code is 0x11 or 0x12
+	cmp	r0, #1
+	movhi	r3, #1
+	movls	r3, #0
+	CHECK	r3, 0
+	sub	r0, r8, #0x21		@ B's is 0x21 or 0x22
+	cmp	r0, #1
+	movhi	r3, #1
+	movls	r3, #0
+	CHECK	r3, 0
+	mov	r7, #0
+	mov	r8, #0
 	CHECKPOINT
 
-	@ 3. the order of use decides, not the order of filling: B then C
-	@ filled, B used last -> C replaced
-	CALL	r5
-	CHECK	r0, 0x22		@ set: B, C; LRU C
+	@ 3. two lines of the set used in turn stay, however often: nothing
+	@ is replaced without a third
+	CODE	r4, 0x13
 	CODE	r5, 0x23
-	CODE	r6, 0x33
+	mov	r0, #0
+	mcr	p15, 0, r0, c7, c5, 0	@ flush I
 	CALL	r4
-	CHECK	r0, 0x12		@ A replaces C (set: B, A; LRU B)
+	CHECK	r0, 0x13
 	CALL	r5
-	CHECK	r0, 0x22		@ old code: B was kept
-	CALL	r6
-	CHECK	r0, 0x33		@ new code: C was the one replaced
+	CHECK	r0, 0x23
+	CODE	r4, 0x15
+	CODE	r5, 0x25
+	mov	r9, #12
+2:	CALL	r4
+	CHECK	r0, 0x13		@ old code: still cached
+	CALL	r5
+	CHECK	r0, 0x23
+	subs	r9, r9, #1
+	bne	2b
 	CHECKPOINT
 
 	@ 4. flush I empties both ways
@@ -109,7 +129,7 @@ test_main:
 	CALL	r6
 	CHECK	r0, 0x34
 	CALL	r5
-	CHECK	r0, 0x23
+	CHECK	r0, 0x25
 	CHECKPOINT
 
 	ldmfd	sp!, {r4-r11, pc}

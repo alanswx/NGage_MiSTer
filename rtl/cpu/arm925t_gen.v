@@ -319,6 +319,7 @@ module arm925t_cache_tag_ram (
 	parameter [0:0] ACCEPTED_HIT_UPDATE = 1'b0;
 	parameter [0:0] REG_COLLISION = 1'b0;
 	parameter [0:0] TRACK_DIRTY = 1'b1;
+	parameter [0:0] VICTIM_RANDOM = 1'b0;
 	parameter [31:0] CACHE_SIZE = 32'd1024;
 	parameter [31:0] CACHE_LINE = 32'd16;
 	parameter [31:0] WAYS = 32'd2;
@@ -832,7 +833,13 @@ module arm925t_cache_tag_ram (
 			assign walk_line = line_q[0+:CACHE_LINE * 8];
 		end
 		else begin : g_lru
-			assign victim = (!valid_q[0] ? 1'd0 : (!valid_q[1] ? 1'd1 : ((ACCEPTED_HIT_UPDATE && i_accepted_hit) && (hit_upd_set == lk_set) ? ~i_accepted_way : lru_q)));
+			(* dont_retime *) reg [15:0] victim_lfsr;
+			always @(posedge i_clk)
+				if (i_reset)
+					victim_lfsr <= 16'hace1;
+				else if (pend_en && |pend_sel)
+					victim_lfsr <= {victim_lfsr[14:0], ((victim_lfsr[15] ^ victim_lfsr[13]) ^ victim_lfsr[12]) ^ victim_lfsr[10]};
+			assign victim = (!valid_q[0] ? 1'd0 : (!valid_q[1] ? 1'd1 : (VICTIM_RANDOM ? victim_lfsr[0] : ((ACCEPTED_HIT_UPDATE && i_accepted_hit) && (hit_upd_set == lk_set) ? ~i_accepted_way : lru_q))));
 			assign sel = (hit[1] ? 1'd1 : (hit[0] ? 1'd0 : victim));
 			assign hit_upd_en = (ACCEPTED_HIT_UPDATE ? i_accepted_hit : i_access && o_cache_hit);
 			assign hit_upd_set = (ACCEPTED_HIT_UPDATE ? i_accepted_address[($clog2(CACHE_LINE) + $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) - 1:$clog2(CACHE_LINE)] & set_mask : lk_set);
@@ -10319,7 +10326,8 @@ module arm925t_icache (
 		.CACHE_LINE(CACHE_LINE),
 		.WAYS(WAYS),
 		.TRACK_DIRTY(1'b0),
-		.VALID_GROUP(32'd16)
+		.VALID_GROUP(32'd16),
+		.VICTIM_RANDOM(1'b1)
 	) u_cache_tag_ram(
 		.i_clk(i_clk),
 		.i_accepted_hit(1'b0),
