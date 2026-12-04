@@ -11,6 +11,13 @@ inputs train entries of every kind on a small pool of addresses, look them
 up, accept or hold the predictions, and repair (restore, call, return,
 clear) at random.
 
+The direction logic has changed since (DIR_HISTORY: a branch's last two
+outcomes, in RAMs of their own). It has nothing of the stack in it, but
+it decides which calls and returns the stack is given, so the reference
+gets it too: return_stack_gold_dir.patch is that change, made on the
+reference's file by the same five replacements that made the present one
+(the reference with it differs from the present file in the stack alone).
+
 Counted, and required: calls pushed, returns popped, repairs of each kind,
 reads of the stack in the clock after a write (a return or a repair
 straight after a call), where only the staged write holds the value, and
@@ -23,7 +30,9 @@ root = Path(__file__).resolve().parents[3]
 out = root / 'sim/cpu/build/return-stack-miter'
 out.mkdir(parents=True, exist_ok=True)
 gold = subprocess.check_output(['git', 'show', GOLD + ':rtl/cpu/arm925t_predict.sv'], cwd=root, text=True)
-(out / 'gold.sv').write_text(gold.replace('module arm925t_predict', 'module gold_predict'))
+(out / 'gold.sv').write_text(gold)
+subprocess.run(['patch', '-s', str(out / 'gold.sv'), str(Path(__file__).with_name('return_stack_gold_dir.patch'))], check=True)
+(out / 'gold.sv').write_text((out / 'gold.sv').read_text().replace('module arm925t_predict', 'module gold_predict'))
 CYCLES = int(sys.argv[1]) if len(sys.argv) > 1 else 3000000
 tb = '''module miter(output logic done);
     logic clk=0,reset,clear,lookup,thumb,accept,update,repair,sel_redirect,sel_predicted;

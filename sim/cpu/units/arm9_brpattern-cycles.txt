@@ -1,0 +1,25 @@
+# A forward branch over one add, taken by the bits of a pattern, in a
+# counted loop, warmed 0:0: the window is a whole run of the loop, 64
+# passes (two_of_three 96, random 128; thumb_alternate 32). Name, last
+# visit predictor on/off, penultimate visit on/off.
+# never, always: 5.1 and 4.1 clocks a pass.
+# alternate (every other time), pairs (two and two), two_of_three: the
+#   branch's own last two outcomes give its direction. Before 2026-12-04
+#   the entry's counter alone: 744, 527 and 632 (alternate was wrong at
+#   every pass, 11.6 clocks).
+# three_of_four: two outcomes do not tell its fourth pass; as before.
+# word: the bits of 0x9d2c5681 (580 before).
+# random: a shift register's bit; nothing predicts it. These two visits
+#   are a short sample (1133 and 1176 before); over 4,096 passes both
+#   predictors take 9.0 clocks a pass. random_ref: the same loop with a
+#   nop for the branch.
+never 328
+always 264
+alternate 296
+pairs 310
+two_of_three 464
+three_of_four 392
+word 538
+random 1232 1232 1161 1161
+random_ref 776
+thumb_alternate 152

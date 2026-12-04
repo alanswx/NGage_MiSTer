@@ -17,6 +17,14 @@ module predict_tb;
     wire [3:0] o_count;
     arm925t_predict dut (.*);
     int checks=0;
+    // DIR_HISTORY: the bench's own copy of one set's state.
+    logic [1:0] m_history, m_state;
+    logic [3:0][1:0] m_counter;
+    logic m_sure, m_taken;
+    int sure_seen=0, unsure_seen=0, wrong=0;
+    function automatic logic [1:0] moved(input logic [1:0] c, input logic taken);
+        return taken ? (c==3?2'd3:c+2'd1) : (c==0?2'd0:c-2'd1);
+    endfunction
     task automatic tick;
         #1; i_clk=1; #1; i_clk=0; #1;
     endtask
@@ -37,7 +45,7 @@ module predict_tb;
         tick(); i_reset=0;
         lookup(32'h100); check(!o_hit && !o_taken,"reset miss");
         train(32'h100,32'h180);
-        lookup(32'h100); check(o_hit && o_taken && o_target==32'h180 && o_state==2,"one-edge lookup");
+        lookup(32'h100); check(o_hit && o_taken && o_target==32'h180 && o_state==3,"one-edge lookup; a new taken entry's history is taken, taken");
         lookup(32'h300); check(!o_hit,"full source tag rejects index alias");
         lookup(32'h100,1); check(!o_hit,"source instruction state is tagged");
         // Same-edge write-first read must survive a disabled read clock.
@@ -49,16 +57,63 @@ module predict_tb;
         train(32'h300,32'h400);
         check(o_taken && o_target==32'h1c0,"held output unaffected by later alias write");
         lookup(32'h100); check(!o_hit,"replacement observed on next lookup");
-        // All counter transitions; payload and state are one coherent record.
-        for (int state_n=0;state_n<4;state_n++) begin
-            for(int taken_n=0;taken_n<2;taken_n++) begin
-                i_update=1; i_update_pc=32'h100; i_update_target=32'h200;
-                i_update_hit=1; i_update_state=2'(state_n); i_update_taken=1'(taken_n);
-                tick(); i_update=0; lookup(32'h100);
-                check(o_state==2'(taken_n != 0 ? (state_n==3?3:state_n+1) : (state_n==0?0:state_n-1)),"counter saturation");
-                check(o_taken==o_state[1],"counter direction");
+        // DIR_HISTORY against the bench's copy of the set, from a new
+        // entry there (taken). Updates name every history and
+        // both outcomes; one in three comes with a repair and writes the
+        // history, the others leave it; an accepted prediction shifts its
+        // own direction in. The direction is the selected counter's when it
+        // is saturated, the entry's own counter's otherwise.
+        train(32'h100,32'h200);
+        m_history=2'b11; m_state=2'b10; m_counter={4{2'b10}};
+        for (int n=0;n<240;n++) begin
+            lookup(32'h100);
+            m_sure=m_counter[m_history]==0||m_counter[m_history]==3;
+            m_taken=m_sure?m_counter[m_history][1]:m_state[1];
+            check(o_hit&&o_taken==m_taken&&o_state==m_history,"direction and history against the bench's copy");
+            sure_seen+=32'(m_sure); unsure_seen+=32'(!m_sure);
+            if(n%4==1)begin   // the prediction is accepted
+                i_accept=1; tick(); i_accept=0;
+                m_history={m_history[0],m_taken};
+            end
+            i_update=1; i_update_pc=32'h100; i_update_target=32'h200; i_update_hit=1;
+            i_update_state=2'(n/2); i_update_taken=1'((n/8+n/3)%2);
+            i_repair=(n%3==0); i_repair_pointer=o_pointer; i_repair_count=o_count; i_repair_action=0;
+            tick(); i_update=0; i_repair=0; tick();
+            m_counter[i_update_state]=moved(m_counter[i_update_state],i_update_taken);
+            m_state=moved(m_state,i_update_taken);
+            if(n%3==0)m_history={i_update_state[0],i_update_taken};
+        end
+        check(sure_seen>20&&unsure_seen>20,"both sources of the direction were met");
+        // A branch taken every other time, fetched again before its last
+        // outcome is known (two predictions accepted before each update, as
+        // in a short loop): wrong while its histories fill, then never. The
+        // entry's own counter alone gets it wrong every time.
+        train(32'h500,32'h600);
+        begin
+            logic [1:0] pending_history[$];
+            logic pending_taken[$], pending_wrong[$];
+            for(int n=0;n<60;n++) begin
+                lookup(32'h500);
+                pending_history.push_back(o_state); pending_taken.push_back(1'(n%2)); pending_wrong.push_back(o_taken!=1'(n%2));
+                if(n>=30&&o_taken!=1'(n%2))wrong++;
+                i_accept=1; tick(); i_accept=0;
+                if(pending_history.size()==2||pending_wrong[0])begin
+                    // the oldest outcome arrives; a wrong prediction comes with its repair and drops the younger fetches
+                    i_update=1; i_update_pc=32'h500; i_update_target=32'h600; i_update_hit=1;
+                    i_update_state=pending_history[0]; i_update_taken=pending_taken[0];
+                    i_repair=pending_wrong[0]; i_repair_pointer=o_pointer; i_repair_count=o_count; i_repair_action=0;
+                    tick(); i_update=0; i_repair=0; tick();
+                    if(pending_wrong[0])begin
+                        n-=pending_history.size()-1;   // the dropped fetches come again
+                        pending_history.delete(); pending_taken.delete(); pending_wrong.delete();
+                    end else begin
+                        void'(pending_history.pop_front()); void'(pending_taken.pop_front()); void'(pending_wrong.pop_front());
+                    end
+                end
             end
         end
+        check(wrong==0,"an alternating branch in a short loop is predicted once learned");
+        i_update_hit=0; i_update_taken=1;
         // Exercise all indexes and high address bits independently of source code.
         for(int n=0;n<256;n++) train(32'hfe000000+32'(n*2),32'h20000000+32'(n*4),1'(n%2));
         for(int n=0;n<256;n++) begin

@@ -18,6 +18,31 @@
 // from the stack with that write in, which is what the stack was in every
 // clock, and every read goes through it (the staged write chosen behind the
 // read's own multiplexer, not in front of it eight times).
+// DIR_HISTORY: a branch's own last two outcomes take part in its direction.
+// Beside each entry lie those two outcomes (a RAM of their own), the
+// two-bit counter the entry always had and a two-bit counter for each
+// value of the two outcomes (a RAM in two copies: one read with the entry
+// at a lookup, one read at an update). Where the counter the history
+// selects is saturated it gives the direction; otherwise the entry's own
+// counter does, as before.
+// The history is kept ahead of the outcomes: an accepted prediction of an
+// entry shifts its own direction in, since in a short loop the branch is
+// fetched again before its last outcome is known and a history of known
+// outcomes alone would be a different one at every other fetch. The
+// history a prediction was made with travels with the instruction in the
+// two bits that carried the entry's counter (o_state, i_update_state). An
+// update moves the counter of that history and the entry's own, from the
+// set's present state, a clock after the entry itself is written (the RAM
+// forwards a write to a read of the same clock, so updates in consecutive
+// clocks see each other). It writes the history only where the prediction
+// was not the outcome's: with a repair in its clock (the redirect of the
+// branch it trains), the travelled history with the outcome shifted in,
+// which also undoes what the wrong path shifted in behind it; and where no
+// entry was found at the fetch, when every counter starts unsaturated at
+// the outcome, so that a new branch is predicted by the entry's own
+// counter until a history has repeated. A history left wrong (a wrong
+// path's fetch of another branch, an update dropped behind a repair's)
+// costs that branch one prediction and is repaired by it.
 module arm925t_predict #(
     parameter integer ENTRIES = 256,
     localparam integer INDEX_W = $clog2(ENTRIES),
@@ -51,8 +76,14 @@ module arm925t_predict #(
         logic [TAG_W-1:0] tag;
         logic thumb;
         logic [31:0] target; // bit 0 is target instruction state
-        logic [1:0] state, kind;
+        logic [1:0] kind;
     } entry_t;
+    // DIR_HISTORY. HISTORY is the width of o_state and i_update_state.
+    localparam integer HISTORY = 2;
+    typedef struct packed {
+        logic [1:0] state;                       // the entry's own counter
+        logic [(1<<HISTORY)-1:0][1:0] counter;   // one for each history
+    } counters_t;
     entry_t write_entry, read_entry;
     logic [ENTRIES-1:0] valid;
     // Snapshot the bitmap, not valid[late_next_pc]. Selection from read_pc
@@ -69,21 +100,15 @@ module arm925t_predict #(
     (* dont_retime *) logic [2:0] push_ptr_r, push_ptr_a;
     (* dont_retime *) logic [31:0] push_link_r, push_link_a;
     wire [31:0] call_link = (read_pc + (read_thumb ? 32'd2 : 32'd4)) | {31'd0,read_thumb};
-    logic [1:0] update_state;
     wire write_enable = i_update && !i_reset && !i_clear;
     wire [INDEX_W-1:0] rd_index = i_pc[INDEX_W:1];
     wire [INDEX_W-1:0] wr_index = i_update_pc[INDEX_W:1];
     wire unused = &{1'b0, i_pc[0], i_update_pc[0], i_pc_redirect[31:INDEX_W+1], i_pc_redirect[0],
                     i_pc_sequential[31:INDEX_W+1], i_pc_sequential[0]};
 
-    always_comb begin
-        update_state = i_update_hit ? i_update_state : 2'b01;
-        if (i_update_taken) begin
-            if (update_state != 2'b11) update_state = update_state + 1'b1;
-        end else if (update_state != 2'b00) update_state = update_state - 1'b1;
+    always_comb
         write_entry = {i_update_pc[31:INDEX_W+1], i_update_thumb,
-                       i_update_target, update_state, i_update_kind};
-    end
+                       i_update_target, i_update_kind};
     arm925t_ram_nopipe #(.WIDTH($bits(entry_t)), .DEPTH(ENTRIES)) u_entries (
         .i_clk(i_clk), .i_wr_en(write_enable), .i_rd_en(i_lookup),
         .i_wr_data(write_entry), .i_wr_addr(wr_index), .i_rd_addr(rd_index),
@@ -119,7 +144,60 @@ module arm925t_predict #(
         else if (i_lookup) read_valid_bit <= valid_launch;
     assign o_hit = read_valid_bit && read_entry.tag == read_pc[31:INDEX_W+1] &&
                    read_entry.thumb == read_thumb;
-    assign o_taken = o_hit && read_entry.state[1];
+    // DIR_HISTORY
+    counters_t counters_read, counters_old, counters_new;
+    logic [HISTORY-1:0] history_read, history_write;
+    logic history_wr;
+    logic [INDEX_W-1:0] history_index;
+    (* dont_retime *) logic train_v, train_taken, train_hit, train_repair;
+    (* dont_retime *) logic [HISTORY-1:0] train_history;   // the history the prediction was made with
+    (* dont_retime *) logic [INDEX_W-1:0] train_index;
+    arm925t_ram_nopipe #(.WIDTH($bits(counters_t)), .DEPTH(ENTRIES)) u_counters_lookup (
+        .i_clk(i_clk), .i_wr_en(train_v), .i_rd_en(i_lookup),
+        .i_wr_data(counters_new), .i_wr_addr(train_index), .i_rd_addr(rd_index),
+        .o_rd_data(counters_read)
+    );
+    arm925t_ram_nopipe #(.WIDTH($bits(counters_t)), .DEPTH(ENTRIES)) u_counters_train (
+        .i_clk(i_clk), .i_wr_en(train_v), .i_rd_en(write_enable),
+        .i_wr_data(counters_new), .i_wr_addr(train_index), .i_rd_addr(wr_index),
+        .o_rd_data(counters_old)
+    );
+    arm925t_ram_nopipe #(.WIDTH(HISTORY), .DEPTH(ENTRIES)) u_history (
+        .i_clk(i_clk), .i_wr_en(history_wr), .i_rd_en(i_lookup),
+        .i_wr_data(history_write), .i_wr_addr(history_index), .i_rd_addr(rd_index),
+        .o_rd_data(history_read)
+    );
+    function automatic logic [1:0] moved(input logic [1:0] counter, input logic taken);
+        moved = taken ? (counter == 2'b11 ? 2'b11 : counter + 1'b1) :
+                        (counter == 2'b00 ? 2'b00 : counter - 1'b1);
+    endfunction
+    always_comb begin
+        counters_new = counters_old;
+        if (!train_hit) begin
+            counters_new.state = train_taken ? 2'b10 : 2'b01;
+            counters_new.counter = {(1<<HISTORY){train_taken ? 2'b10 : 2'b01}};
+        end else begin
+            counters_new.counter[train_history] = moved(counters_old.counter[train_history], train_taken);
+            counters_new.state = moved(counters_old.state, train_taken);
+        end
+    end
+    always_ff @(posedge i_clk) begin
+        train_v <= write_enable;
+        train_index <= wr_index;
+        train_taken <= i_update_taken;
+        train_hit <= i_update_hit;
+        train_history <= i_update_state;
+        train_repair <= i_repair;
+    end
+    wire [1:0] read_counter = counters_read.counter[history_read];
+    assign o_taken = o_hit && (read_counter[1] == read_counter[0] ? read_counter[1] : counters_read.state[1]);
+    // The history's one write port: an update's (a new entry, a repair)
+    // before an accepted prediction's.
+    wire train_history_wr = train_v && (!train_hit || train_repair);
+    assign history_wr = train_history_wr || (i_accept && o_hit);
+    assign history_index = train_history_wr ? train_index : read_pc[INDEX_W:1];
+    assign history_write = !train_history_wr ? {history_read[HISTORY-2:0], o_taken} :
+                           !train_hit ? {HISTORY{train_taken}} : {train_history[HISTORY-2:0], train_taken};
     assign o_target = read_entry.kind == RETURN && count != 0 ?
                       ras_top : read_entry.target;
     function automatic logic [31:0] staged_over(input logic [2:0] at, input logic [31:0] entry);
@@ -138,7 +216,7 @@ module arm925t_predict #(
         push_r_v <= !i_reset && i_repair && i_repair_action == CALL;
         push_a_v <= !i_reset && !i_repair && !i_clear && i_accept && o_taken && read_entry.kind == CALL;
     end
-    assign o_state = o_hit ? read_entry.state : 2'b01;
+    assign o_state = history_read;   // DIR_HISTORY: back in i_update_state at the update
     assign o_kind = read_entry.kind;
     assign o_pointer = pointer;
     assign o_count = count;

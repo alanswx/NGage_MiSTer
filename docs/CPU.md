@@ -179,10 +179,30 @@ Eight stages, single issue, in order (`arm925t_core.sv`):
 | M | The D-cache RAMs' read, launched by A; the D-TLB lookup and the cache compare from M's address register. |
 | W | The cache's registered response, register writes, faults and retirement. |
 
-It has a branch predictor with a four-entry return stack (the ARM925T has
-none) and a fetch queue between F2 and D1. A correctly predicted branch
-loses no fetch slot. CP15 operations are carried out in order while the
-pipeline waits.
+It has a branch predictor (the ARM925T has none) and a fetch queue
+between F2 and D1. A correctly predicted branch loses no fetch slot. CP15
+operations are carried out in order while the pipeline waits.
+
+The predictor (`arm925t_predict`) is a table of 256 entries, one for a
+branch address by its bits 8:1 with the rest as a tag, each with the
+target, the kind (call, return, other) and a two-bit counter, and a
+return stack of eight entries. (The core's parameters BP_ENTRIES = 512 and
+RAS_DEPTH = 4 reach nothing; these are the module's own sizes.) Since
+2026-12-04 a branch's own last two outcomes take part in its direction
+(DIR_HISTORY): beside the entry lie those two outcomes and a two-bit
+counter for each of their four values, and where the counter they select
+is saturated it decides; otherwise the entry's counter does, as before.
+The history is kept ahead of the outcomes (an accepted prediction shifts
+its own direction in, and a redirect of the branch puts the true one
+back), because a branch in a short loop is fetched again before its last
+outcome is known; the history a prediction was made with travels with
+the instruction, in the two bits that carried the entry's counter, and
+its update moves the counter of that history. A branch taken every other
+time, two and two, or two times of three is predicted once seen a few
+times (`arm9_brpattern`: the loop with an alternating branch 4.6 clocks a
+pass, 11.6 before); three of four needs a third outcome and is as it was,
+and a branch on a random bit costs what it did, 9.0 clocks a pass against
+the 5.6 of its two paths (half its passes are redirected, 7 clocks each).
 
 A branch that was predicted wrongly, or not at all, is redirected from A
 when A has its target as a register: a conditional branch, BX, and (since
@@ -216,8 +236,8 @@ when the add reads the load (`arm9_reload`; 14 and 15 before);
 `arm9_waw_order_rtl` holds the order through misses.
 
 The cycle shapes are pinned by tests with exact counts (`arm9_cycles`,
-`arm9_slots`, `arm9_branch_slots`, `arm9_predict`, `arm9_pcjump`,
-`arm9_reload`, `arm9_stream_timing`, `arm9_tail`; the counts are the
+`arm9_slots`, `arm9_branch_slots`, `arm9_predict`, `arm9_brpattern`,
+`arm9_pcjump`, `arm9_reload`, `arm9_stream_timing`, `arm9_tail`; the counts are the
 `*-cycles.txt` files in `sim/cpu/units`), and the stages have unit
 benches there (`make -C sim/cpu units`).
 
@@ -536,7 +556,7 @@ The core's own figures, traced on 2026-12-03 (docs/PROGRESS-LOG.md):
   by a load that misses and returns late), 4 minus the distance in
   clocks. Since 2026-12-03 it passes, and the load retires in order
   instead when it does not hit at once (The pipeline, above).
-- The jump by a register is predicted from the 512-entry table like any
+- The jump by a register is predicted from the 256-entry table like any
   branch; the probe's sled has more jump sites than the table tells
   apart. Unpredicted it cost 11 clocks (redirect at retirement; bx 9,
   b 6); since 2026-12-03 it is redirected from A like BX, 9 (The

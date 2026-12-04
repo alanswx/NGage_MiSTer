@@ -10909,8 +10909,9 @@ module arm925t_predict (
 	output wire [3:0] o_count;
 	localparam [1:0] CALL = 1;
 	localparam [1:0] RETURN = 2;
-	reg [TAG_W + 36:0] write_entry;
-	wire [TAG_W + 36:0] read_entry;
+	localparam integer HISTORY = 2;
+	reg [TAG_W + 34:0] write_entry;
+	wire [TAG_W + 34:0] read_entry;
 	reg [ENTRIES - 1:0] valid;
 	reg [ENTRIES - 1:0] valid_next;
 	(* dont_retime *) reg read_thumb;
@@ -10926,7 +10927,6 @@ module arm925t_predict (
 	(* dont_retime *) reg [31:0] push_link_r;
 	(* dont_retime *) reg [31:0] push_link_a;
 	wire [31:0] call_link = (read_pc + (read_thumb ? 32'd2 : 32'd4)) | {31'd0, read_thumb};
-	reg [1:0] update_state;
 	wire write_enable = (i_update && !i_reset) && !i_clear;
 	wire [INDEX_W - 1:0] rd_index = i_pc[INDEX_W:1];
 	wire [INDEX_W - 1:0] wr_index = i_update_pc[INDEX_W:1];
@@ -10934,17 +10934,10 @@ module arm925t_predict (
 	always @(*) begin
 		if (_sv2v_0)
 			;
-		update_state = (i_update_hit ? i_update_state : 2'b01);
-		if (i_update_taken) begin
-			if (update_state != 2'b11)
-				update_state = update_state + 1'b1;
-		end
-		else if (update_state != 2'b00)
-			update_state = update_state - 1'b1;
-		write_entry = {i_update_pc[31:INDEX_W + 1], i_update_thumb, i_update_target, update_state, i_update_kind};
+		write_entry = {i_update_pc[31:INDEX_W + 1], i_update_thumb, i_update_target, i_update_kind};
 	end
 	arm925t_ram_nopipe #(
-		.WIDTH(((TAG_W + 36) >= 0 ? TAG_W + 37 : 1 - (TAG_W + 36))),
+		.WIDTH(((TAG_W + 34) >= 0 ? TAG_W + 35 : 1 - (TAG_W + 34))),
 		.DEPTH(ENTRIES)
 	) u_entries(
 		.i_clk(i_clk),
@@ -10982,9 +10975,89 @@ module arm925t_predict (
 			read_valid_bit <= 1'b0;
 		else if (i_lookup)
 			read_valid_bit <= valid_launch;
-	assign o_hit = (read_valid_bit && (read_entry[TAG_W + 36-:((TAG_W + 36) >= 37 ? TAG_W + 0 : 38 - (TAG_W + 36))] == read_pc[31:INDEX_W + 1])) && (read_entry[36] == read_thumb);
-	assign o_taken = o_hit && read_entry[3];
-	assign o_target = ((read_entry[1-:2] == RETURN) && (count != 0) ? ras_top : read_entry[35-:32]);
+	assign o_hit = (read_valid_bit && (read_entry[TAG_W + 34-:((TAG_W + 34) >= 35 ? TAG_W + 0 : 36 - (TAG_W + 34))] == read_pc[31:INDEX_W + 1])) && (read_entry[34] == read_thumb);
+	wire [(2 + ((1 << HISTORY) * 2)) - 1:0] counters_read;
+	wire [(2 + ((1 << HISTORY) * 2)) - 1:0] counters_old;
+	reg [(2 + ((1 << HISTORY) * 2)) - 1:0] counters_new;
+	wire [HISTORY - 1:0] history_read;
+	wire [HISTORY - 1:0] history_write;
+	wire history_wr;
+	wire [INDEX_W - 1:0] history_index;
+	(* dont_retime *) reg train_v;
+	(* dont_retime *) reg train_taken;
+	(* dont_retime *) reg train_hit;
+	(* dont_retime *) reg train_repair;
+	(* dont_retime *) reg [HISTORY - 1:0] train_history;
+	(* dont_retime *) reg [INDEX_W - 1:0] train_index;
+	arm925t_ram_nopipe #(
+		.WIDTH(1 * (2 + ((1 << HISTORY) * 2))),
+		.DEPTH(ENTRIES)
+	) u_counters_lookup(
+		.i_clk(i_clk),
+		.i_wr_en(train_v),
+		.i_rd_en(i_lookup),
+		.i_wr_data(counters_new),
+		.i_wr_addr(train_index),
+		.i_rd_addr(rd_index),
+		.o_rd_data(counters_read)
+	);
+	arm925t_ram_nopipe #(
+		.WIDTH(1 * (2 + ((1 << HISTORY) * 2))),
+		.DEPTH(ENTRIES)
+	) u_counters_train(
+		.i_clk(i_clk),
+		.i_wr_en(train_v),
+		.i_rd_en(write_enable),
+		.i_wr_data(counters_new),
+		.i_wr_addr(train_index),
+		.i_rd_addr(wr_index),
+		.o_rd_data(counters_old)
+	);
+	arm925t_ram_nopipe #(
+		.WIDTH(HISTORY),
+		.DEPTH(ENTRIES)
+	) u_history(
+		.i_clk(i_clk),
+		.i_wr_en(history_wr),
+		.i_rd_en(i_lookup),
+		.i_wr_data(history_write),
+		.i_wr_addr(history_index),
+		.i_rd_addr(rd_index),
+		.o_rd_data(history_read)
+	);
+	function automatic [1:0] moved;
+		input reg [1:0] counter;
+		input reg taken;
+		moved = (taken ? (counter == 2'b11 ? 2'b11 : counter + 1'b1) : (counter == 2'b00 ? 2'b00 : counter - 1'b1));
+	endfunction
+	always @(*) begin
+		if (_sv2v_0)
+			;
+		counters_new = counters_old;
+		if (!train_hit) begin
+			counters_new[((1 << HISTORY) * 2) + 1-:((((1 << HISTORY) * 2) + 1) >= (((1 << HISTORY) * 2) + 0) ? ((((1 << HISTORY) * 2) + 1) - (((1 << HISTORY) * 2) + 0)) + 1 : ((((1 << HISTORY) * 2) + 0) - (((1 << HISTORY) * 2) + 1)) + 1)] = (train_taken ? 2'b10 : 2'b01);
+			counters_new[((1 << HISTORY) * 2) - 1-:(1 << HISTORY) * 2] = {1 << HISTORY {(train_taken ? 2'b10 : 2'b01)}};
+		end
+		else begin
+			counters_new[(((1 << HISTORY) * 2) - 1) - ((((1 << HISTORY) * 2) - 1) - (train_history * 2))+:2] = moved(counters_old[(((1 << HISTORY) * 2) - 1) - ((((1 << HISTORY) * 2) - 1) - (train_history * 2))+:2], train_taken);
+			counters_new[((1 << HISTORY) * 2) + 1-:((((1 << HISTORY) * 2) + 1) >= (((1 << HISTORY) * 2) + 0) ? ((((1 << HISTORY) * 2) + 1) - (((1 << HISTORY) * 2) + 0)) + 1 : ((((1 << HISTORY) * 2) + 0) - (((1 << HISTORY) * 2) + 1)) + 1)] = moved(counters_old[((1 << HISTORY) * 2) + 1-:((((1 << HISTORY) * 2) + 1) >= (((1 << HISTORY) * 2) + 0) ? ((((1 << HISTORY) * 2) + 1) - (((1 << HISTORY) * 2) + 0)) + 1 : ((((1 << HISTORY) * 2) + 0) - (((1 << HISTORY) * 2) + 1)) + 1)], train_taken);
+		end
+	end
+	always @(posedge i_clk) begin
+		train_v <= write_enable;
+		train_index <= wr_index;
+		train_taken <= i_update_taken;
+		train_hit <= i_update_hit;
+		train_history <= i_update_state;
+		train_repair <= i_repair;
+	end
+	wire [1:0] read_counter = counters_read[(((1 << HISTORY) * 2) - 1) - ((((1 << HISTORY) * 2) - 1) - (history_read * 2))+:2];
+	assign o_taken = o_hit && (read_counter[1] == read_counter[0] ? read_counter[1] : counters_read[((1 << HISTORY) * 2) + 1]);
+	wire train_history_wr = train_v && (!train_hit || train_repair);
+	assign history_wr = train_history_wr || (i_accept && o_hit);
+	assign history_index = (train_history_wr ? train_index : read_pc[INDEX_W:1]);
+	assign history_write = (!train_history_wr ? {history_read[HISTORY - 2:0], o_taken} : (!train_hit ? {HISTORY {train_taken}} : {train_history[HISTORY - 2:0], train_taken}));
+	assign o_target = ((read_entry[1-:2] == RETURN) && (count != 0) ? ras_top : read_entry[33-:32]);
 	function automatic [31:0] staged_over;
 		input reg [2:0] at;
 		input reg [31:0] entry;
@@ -11009,7 +11082,7 @@ module arm925t_predict (
 		push_r_v <= (!i_reset && i_repair) && (i_repair_action == CALL);
 		push_a_v <= ((((!i_reset && !i_repair) && !i_clear) && i_accept) && o_taken) && (read_entry[1-:2] == CALL);
 	end
-	assign o_state = (o_hit ? read_entry[3-:2] : 2'b01);
+	assign o_state = history_read;
 	assign o_kind = read_entry[1-:2];
 	assign o_pointer = pointer;
 	assign o_count = count;

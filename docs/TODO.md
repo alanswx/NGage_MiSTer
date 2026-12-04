@@ -163,10 +163,19 @@ needs looking at again under the original NOS before it is worked on.
 
 Found by QDProbe on 2026-11-30. The aim is never below the phone.
 
-- [ ] A mispredicted branch costs 7 clocks, the phone's taken branch 3: a
-  branch taken every other time makes its loop 11.5 clocks against 7.5.
+- [ ] A mispredicted branch costs 7 clocks more than a predicted one, the
+  phone's taken branch 3: a branch taken every other time made its loop
+  11.5 clocks against 7.5, the probe's 32-bit pattern 8.7 against 7.4, a
+  branch on a random bit 9.0 against 8.5. Since 2026-12-04 (branch
+  `accuracy/branch-history`, DIR_HISTORY in docs/CPU.md; in simulation,
+  not yet fitted or on the board) the predictor keeps each branch's last
+  two outcomes: the alternating loop takes 4.6 clocks a pass, the 32-bit
+  pattern 8.4 (9.1 in the same test before). The random bit is as it was;
+  it would equal the phone with the redirect one clock shorter (a
+  conditional branch settled in S with A's flags: a path behind the ALU
+  into the fetch address, not started).
 - [ ] A jump by a register (add pc, pc, register) costs 10 clocks against
-  3. It is predicted from the 512-entry table like any branch, and the
+  3. It is predicted from the 256-entry table like any branch, and the
   probe's sled has more jump sites than the table tells apart (hence
   one layout only). Since 2026-12-03 (branch `accuracy/pc-early`, not
   merged; checked in simulation, not yet fitted or on the board) an unpredicted one and a `mov pc`
