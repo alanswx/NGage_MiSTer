@@ -13394,3 +13394,32 @@ from RAM; `core-iways-seed50-real-20261204.txt`). The phone in brackets.
   (60,300; 42,000).
 - FillRate is the one SPMark04 figure still under the phone: 30 s for
   its 29.
+
+**What the table cannot give: the replay with other predictors.** The
+plugin got direction predictors beside the entry's counter (the
+branch's own last two or four outcomes, as DIR_HISTORY has two; a
+global history of 8 or 12) and, for a suspicion about calls through a
+pointer, a variant that takes a jump behind "mov lr, pc" for a call.
+Clocks lost to the ARM9 on branches, as a share of the phone's time:
+
+| table of 2,048 with | 3D Game | FillRate | PolyCount |
+| --- | --- | --- | --- |
+| the entry's counter | 3.6 % | 3.7 % | 2.0 % |
+| the last two outcomes (the core) | 2.4 % | 2.8 % | 1.2 % |
+| the last four outcomes | 2.3 % | 2.7 % | 1.2 % |
+| a global history of 8 | 2.5 % | 2.9 % | 1.4 % |
+
+- More history gives nothing worth a RAM; the core's two outcomes are
+  where direction ends.
+- Calls through a pointer are not it: 0.06, 0.17 and 0.03 million jumps
+  stand behind "mov lr, pc" in the three windows, and pushing the
+  return stack for them leaves the wrong targets where they were (1.9,
+  1.5 and 1.2 million). An RTL form of it (the instruction behind "mov
+  lr, pc" trained as a call) was written and thrown away unbuilt.
+- FillRate's wrong targets are its jumps through a register or a table
+  themselves: 2.0 million taken, 1.9 million of them to another target
+  than the last time. The ARM9 pays 3 cycles for add pc and 5 for a
+  load of the PC; this pipeline 9 to 11 (a predicted one with the wrong
+  target waits for retirement). With the wrong directions that is about
+  two clocks a texel of the 2.4 the core is behind the phone there (62.5
+  against 60.1 clocks a texel).

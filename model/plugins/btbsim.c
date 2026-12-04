@@ -40,6 +40,11 @@
  *   global N    a table of 4,096 two-bit counters by the address and the
  *               last N conditional outcomes of all branches (gshare); the
  *               entry gives the target
+ *   link calls  a jump by a register or a load of the PC straight behind
+ *               "mov lr, pc" is a call and pushes the return stack (ARMv4
+ *               code calls through a pointer so; the core's predictor
+ *               knows BL only, and the return behind such a call pops an
+ *               entry that is not its own)
  *
  * Counters cover guest seconds t0 to t1 (instructions / 62.5 million with
  * the model's default -icount shift=4); the tables run from the start.
@@ -47,6 +52,7 @@
  *   window N0 N1 N             the instruction counts
  *   events BRANCHES TAKEN EXCEPTIONS
  *   kinds DIRECT COND CALL RETURN INDIRECT   taken transfers by kind
+ *   linked N                   of the indirect ones, behind "mov lr, pc"
  *   table|name|ok|ok_nt|late_d|late|target|dir
  *   site ADDRESS COUNT          the first table's late and target events by branch
  */
@@ -59,7 +65,7 @@
 QEMU_PLUGIN_EXPORT int qemu_plugin_version = QEMU_PLUGIN_VERSION;
 
 enum { K_NONE, K_DIRECT, K_COND, K_CALL, K_RETURN, K_INDIRECT, K_CONDIND };
-typedef struct { uint32_t first, last, fall; uint8_t kind, thumb; } Tb;
+typedef struct { uint32_t first, last, fall; uint8_t kind, thumb, linked; } Tb;
 typedef struct { uint32_t site, target; uint8_t valid, ret, ctr, hist; uint8_t pat[16]; } Ent;
 typedef struct {
     const char *name;
@@ -68,6 +74,7 @@ typedef struct {
     int cleared;            /* emptied at every exception */
     int local;              /* the branch's own last outcomes: 0, 2 or 4 */
     int global;             /* gshare with that many outcomes: 0 or up to 12 */
+    int link;               /* a jump behind "mov lr, pc" pushes the return stack */
     Ent *e;
     uint8_t *pht; uint32_t ghist;
     uint32_t ras[8]; int top, depth;
@@ -92,6 +99,9 @@ static Table tables[] = {
     { "65536, history 2",                   65536, 0, 0, 2, 0 },
     { "65536, history 4",                   65536, 0, 0, 4, 0 },
     { "65536, global 12",                   65536, 0, 0, 0, 12 },
+    { "2048, link calls",                    2048, 0, 0, 0, 0, 1 },
+    { "2048, history 2, link calls",         2048, 0, 0, 2, 0, 1 },
+    { "65536, history 2, link calls",       65536, 0, 0, 2, 0, 1 },
 };
 #define NT (sizeof tables / sizeof tables[0])
 
@@ -101,7 +111,7 @@ static qemu_plugin_u64 insns;
 static uint64_t n0, n1 = UINT64_MAX;
 static bool done;
 static Tb *prev;
-static uint64_t branches, taken_n, exceptions, kinds[8];
+static uint64_t branches, taken_n, exceptions, kinds[8], linked_n;
 static GHashTable *site_bad;
 
 static gint by_count(gconstpointer a, gconstpointer b, gpointer t)
@@ -120,6 +130,7 @@ static void report(uint64_t n)
     fprintf(fp, "events %" PRIu64 " %" PRIu64 " %" PRIu64 "\n", branches, taken_n, exceptions);
     fprintf(fp, "kinds %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 "\n",
             kinds[K_DIRECT], kinds[K_COND] + kinds[K_CONDIND], kinds[K_CALL], kinds[K_RETURN], kinds[K_INDIRECT]);
+    fprintf(fp, "linked %" PRIu64 "\n", linked_n);
     for (size_t i = 0; i < NT; i++) {
         Table *t = &tables[i];
         fprintf(fp, "table|%s|%" PRIu64 "|%" PRIu64 "|%" PRIu64 "|%" PRIu64 "|%" PRIu64 "|%" PRIu64 "\n",
@@ -168,7 +179,7 @@ static inline void one(Table *t, const Tb *b, bool taken, uint32_t target, bool 
         }
     }
     /* the return stack, as the redirects' repairs leave it */
-    if (taken && b->kind == K_CALL) {
+    if (taken && (b->kind == K_CALL || (t->link && b->linked))) {
         t->ras[t->top & 7] = b->fall | b->thumb;
         t->top = (t->top + 1) & 7;
         if (t->depth < 8) t->depth++;
@@ -218,7 +229,7 @@ static void tb_exec(unsigned int vcpu, void *udata)
                 }
             }
         } else {
-            if (counting) { branches++; if (taken) { taken_n++; kinds[prev->kind]++; } }
+            if (counting) { branches++; if (taken) { taken_n++; kinds[prev->kind]++; linked_n += prev->linked; } }
             uint32_t target = cur->first | cur->thumb;
             for (size_t i = 0; i < NT; i++) one(&tables[i], prev, taken, target, counting, i == 0);
         }
@@ -265,6 +276,12 @@ static void tb_trans(struct qemu_plugin_tb *tb, void *udata)
     b->fall = b->last + (uint32_t)size;
     b->thumb = size == 2;
     b->kind = classify(w, size);
+    if (n >= 2 && size == 4 && (b->kind == K_INDIRECT || b->kind == K_CONDIND)) {
+        struct qemu_plugin_insn *before = qemu_plugin_tb_get_insn(tb, n - 2);
+        uint32_t wb = 0;
+        if (qemu_plugin_insn_size(before) == 4 && qemu_plugin_insn_data(before, &wb, 4) == 4 && wb == 0xE1A0E00F)
+            b->linked = 1;
+    }
     qemu_plugin_register_vcpu_tb_exec_cb(tb, tb_exec, QEMU_PLUGIN_CB_NO_REGS, b);
     qemu_plugin_register_vcpu_tb_exec_inline_per_vcpu(tb, QEMU_PLUGIN_INLINE_ADD_U64, insns, n);
 }

@@ -23,10 +23,13 @@ def main():
     n = n1 - n0
     branches, taken, other = (int(x) for x in lines[1].split()[1:])
     kinds = [int(x) for x in lines[2].split()[1:]]
+    linked = [int(l.split()[1]) for l in lines if l.startswith("linked ")]
     print("%.0f M instructions (%.1f guest seconds), %d branches in 1000, %.1f M taken, %.2f M other transfers"
           % (n / 1e6, n / 62.5e6, branches * 1000 // max(n, 1), taken / 1e6, other / 1e6))
     print("taken, in millions: direct %.1f, conditional %.1f, call %.1f, return %.1f, indirect %.1f"
           % tuple(k / 1e6 for k in kinds))
+    if linked:
+        print("of the indirect ones %.2f M stand behind \"mov lr, pc\" (calls through a pointer)" % (linked[0] / 1e6))
     print("%-36s %7s %7s %7s %7s %7s %7s | %9s %6s" % ("table (millions)", "right", "right-", "late d", "late",
                                                      "target", "dir", "clocks", "share"))
     for line in lines:
