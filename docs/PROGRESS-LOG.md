@@ -13034,3 +13034,27 @@ user's fast setting; to be confirmed).
 - Units and proofs, lint, `make test` pass. flashcopy 7,829,800 clocks
   (7,667,373), dfill 6,092,804 (5,217,062).
 - Not yet fitted or on the board.
+
+**The SDRAM pace on the board, and the read's figure.** Seed 80, from
+RAM, the phone's caches, without the cycle counts yet (the phone's
+SPMark04 in brackets): 3D Game 8.17 fps (8.05), FillRate 1.60 (1.73),
+PolyCount 25.36 (27.52), 2D Image 37.75 (37.33), Image Scaling 1.89
+(1.58), JPEG 169.71 (156.78); with the 32 KB caches 9.19, 1.67, 36.57,
+37.79. Tony Hawk into play. FillRate and PolyCount are under the phone.
+QDProbe
+(`tools/phoneprobe/results/core-sdrampace-seed80-real-20261204.txt`)
+against the phone: a word out of the write buffer every 6.08 clocks
+(6.17), a load then a store over a big buffer 58.4 (57.5), lines in
+other rows 32.3 (31.3), a walk of lines by pointer 24.6 (23.7), by step
+25.1 (25.5); the big copy 3.87 clocks a byte (3.63). A fill is 1.5
+clocks longer than the phone's in both walks once the loop's own clocks
+are taken off (22.4 and 21.9 against 20.9 and 20.4): 13 clocks for the
+read's first beat was two too many. And with the ARM9's cycle counts on,
+the CPU no longer runs the loop's instructions under a fill, so the fill
+it sees is a clock longer still (`make -C sim dfill`: 21.1 at 11). The
+figure is 10 now: in dfill, with the cycle counts, the loop of hits
+takes the phone's 6.0 clocks a load, a fill 20.2 (the phone 20.4 to
+20.9), with a change of row 28.0 (28.5), a walk that leaves every line
+dirty 47.3. The stores over 64 lines are the one row that does not fit
+(6.95 clocks a store against 6.09, where a big buffer gives 6.16): not
+traced.

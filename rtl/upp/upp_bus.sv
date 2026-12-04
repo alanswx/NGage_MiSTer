@@ -41,7 +41,11 @@
 //     (docs/CPU.md) reads as one open row of 1 KB: a line read 20.6 clocks
 //     at the CPU, 7.7 more when the row changes, a word written every 6.1
 //     clocks from the write buffer, a line written back in about 15. The
-//     bus holds its answers to that: a read's first beat no earlier than
+//     bus holds its answers to that (the figures below are set by the
+//     probe's run on the board, where 13 for a read made a fill 1.5
+//     clocks longer than the phone's, and by the fill as the CPU with the
+//     ARM9's cycle counts sees it, 20.2 clocks): a read's first beat no
+//     earlier than
 //     SDR_RD_CLKS after it is seen and the following beats SDR_BEAT_CLKS
 //     apart, the request after a write no earlier than SDR_WR_CLKS (a
 //     word) or SDR_LINE_WR_CLKS (a line) after the write's, and
@@ -84,7 +88,7 @@ module upp_bus #(
 	parameter int          CS0_AW          = 23,
 	parameter int          CS1_AW          = 22,
 	// PACE (the phone's SDRAM as QDProbe measured it), in clocks
-	parameter int          SDR_RD_CLKS      = 13,
+	parameter int          SDR_RD_CLKS      = 10,
 	parameter int          SDR_BEAT_CLKS    = 2,
 	parameter int          SDR_ROW_CLKS     = 8,
 	parameter int          SDR_WR_CLKS      = 6,

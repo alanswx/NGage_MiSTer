@@ -436,7 +436,7 @@ struct Bench {
 // (A refresh makes an access later, never earlier: the exact figures are
 // asked of most accesses, the lower bound of all.)
 void pace(Bench &b) {
-	const uint64_t RD = 13, ROW = 8, WR = 6;   // upp_bus's SDR_RD_CLKS, SDR_ROW_CLKS, SDR_WR_CLKS, as the bench counts a latency
+	const uint64_t RD = 10, ROW = 8, WR = 6;   // upp_bus's SDR_RD_CLKS, SDR_ROW_CLKS, SDR_WR_CLKS, as the bench counts a latency
 	const uint32_t A = 0x0A340000u, B = 0x0A348400u;   // two rows
 	uint64_t exact = 0, asked = 0;
 	auto quiet = [&]() { for (int i = 0; i < 40; i++) b.tick(); };
@@ -942,7 +942,7 @@ int main(int argc, char **argv) {
 	printf("%llu beats acked, %llu peripheral accesses, %llu clocks\n", (unsigned long long)b.acks,
 		(unsigned long long)b.p_accesses, (unsigned long long)b.cyc);
 	printf("SDRAM line fills in the random traffic: %llu\n", (unsigned long long)b.fills);
-	CHECK(b.lat["sdram read burst first"].min >= 13 && b.lat["sdram read"].min >= 13,
+	CHECK(b.lat["sdram read burst first"].min >= 10 && b.lat["sdram read"].min >= 10,
 		"an SDRAM read was answered earlier than the phone's line read");
 	CHECK(b.lat["sdram read burst next"].min >= 1, "SDRAM beats closer than two clocks");
 	printf("clocks from a beat on the bus to its ack (min / mean / max):\n");

@@ -470,8 +470,9 @@ cycles):
   one a clock, and the walk costs 17.8 clocks a line, the load whose word
   is used at once 16.8. On branch `accuracy` (2026-12-04) the bus reads
   nothing ahead and holds the SDRAM's answers to the phone's measured
-  figures (PACE in `rtl/upp/upp_bus.sv`): the walk costs 24.2 clocks a
-  line there, 20.2 of them the fill, the phone's 20.4 to 20.9.
+  figures (PACE in `rtl/upp/upp_bus.sv`): with the ARM9's cycle counts
+  on, the walk costs 26.2 clocks a line there, 20.2 of them the fill, the
+  phone's 20.4 to 20.9.
 
 ## Differences from a real ARM925T
 
