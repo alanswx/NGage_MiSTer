@@ -12737,3 +12737,107 @@ seed 40 built 261203 (-1.764 ns at slow 100C, -1.543 at slow -40C; md5
 2894af02, `build/write-buffer-20261203`), with the board figures above.
 It is not a release: the released file is still NGage_20261202.rbf
 (-1.384 ns, without either change).
+
+## 2026-12-04: the accuracy list, the jump by a register and the reloaded register
+
+The list is docs/TODO.md's "Speed fidelity": where QDProbe found the core
+slower than the phone. Two of its items, each on a branch of its own,
+the second on top of the first; neither is merged.
+
+**The jump by a register** (`accuracy/pc-early`, PC_EARLY). A
+data-processing write of the PC without S waited for retirement to be
+checked against its prediction. Execute settles it now where no compare
+has to stand behind the adder: a MOV is checked as BX is, anything else
+is redirected from execute when nothing was predicted for it. The jump
+and the instruction it lands on: 2 clocks predicted right, 9 unpredicted
+or a MOV with the wrong target (11 before), 11 for a predicted add with
+the wrong target as before (`arm9_pcjump`).
+
+- CPU suite, the four runs: 360 of 360; signatures and traces as master's
+  but for thirteen files of tests that read the clock counter. Units and
+  proofs, lint, `make test` pass; flashcopy 6,453,501 clocks (6,453,740),
+  dfill 3,596,346 (3,596,679).
+- Twenty seeds on GitHub (built 261203, the baseline's same seeds of the
+  same day in brackets): worse corner -2.076 ns on average (-2.263), best
+  -1.629 / -1.413 at seed 30 (-1.764), worst -2.644 (-3.194); 3,565
+  failing endpoints a fit at slow 100C (5,266); about 660 ALMs more,
+  which the change does not explain. Thirteen seeds better, seven worse:
+  a good draw within what a netlist is worth. Seed 30's file is kept
+  (`build/sweeps/t-gpce-s30`, md5 c963d443).
+- On the board (seed 30, from RAM, 2026-12-04): SPMark04 as the
+  baseline build (Real: 3D Game 9.00 fps, FillRate 1.73, PolyCount
+  29.76, 2D Image 37.96, JPEG 169.34, Calendar 7.21, Disk Access 22.22;
+  32 KB: 9.70, 1.80, 37.50, 38.22), Tony Hawk into play. QDProbe
+  (`tools/phoneprobe/results/core-pcearly-seed30-real-20261204.txt`):
+  a stub of the jump sled 10.2 clocks (12.1 before; the phone 5.2), of
+  the second sled 9.0 (11.0; the phone 4.1), User::TickCount 73.8
+  (75.9); nothing else moves by more than 3 %. The two
+  clocks are there; the sled stays at twice the phone, since its jumps
+  are more than the predictor's table tells apart and an unpredicted
+  jump costs this pipeline 9 clocks.
+
+**The register loaded again** (`accuracy/waw-pass`, WAW_PASS). QDProbe's
+load kernels load r2 four times, and a writer of a register that does
+not read it waited in decode until the load ahead of it was known to
+have hit: a load that misses retires with its register locked and the
+cache writes the word later, and nothing younger may write the register
+before that. The wait cost every reloaded register up to three clocks
+whether anything missed or not. Now the writer passes while the load is
+in A, M or the skid record and carries a mark, and W does the ordering
+instead: while a marked record is behind it, a scalar load completes at
+once only with its accepted first-clock hit, and otherwise takes the
+path a load into the PC takes (it stays in W until its word is there
+and retires in order). A friend's change on the same subject
+(pull request 11) moves the wait from decode to S, which saves one of
+the clocks; this takes all of them.
+
+- `arm9_reload` (the sequence and one instruction more): four times
+  ldr, add into one register 9 clocks (15), with the add reading the
+  load 13 (16): the phone's 2 and 3 clocks a pair. ldr, str 13 (16);
+  ldr, add, mov over the register 17 (21); two loads of one register 16
+  (30).
+- `arm9_waw_order_rtl`: 432 cases of a load, a younger writer of its
+  register and readers on both sides, through misses, lines being
+  evicted and fills under way, each twice at two bus latencies. It
+  passes here and on the tree before, and fails in 345 of its 1,728
+  runs with W's rule taken out.
+- CPU suite, the four runs: 366 of 366. Against the tree before, 47
+  traces differ only in registers printed as outstanding at a retirement
+  (fewer now), and six tests that read the clock counter differ in what
+  they read. Clocks over the suite: +0.015 % with the phone's caches,
+  -0.003 % with the 32 KB ones; the tests that miss at every load are up
+  to 1 % slower (an ordered load costs about three clocks more than one
+  that returns in the background), the others faster.
+- Units and proofs, lint, `make test` pass. flashcopy 6,452,942 clocks
+  (6,453,501), dfill 3,596,346 as before.
+- Twenty seeds on GitHub (built 261204, a day after the others, so the
+  seeds do not line up with theirs): worse corner -2.253 ns on average,
+  best -1.901 / -1.819 at seed 20, worst -2.757; 5,903 failing endpoints
+  a fit at slow 100C. A draw like the baseline's (-2.263, 5,266), not
+  like the jump's. The mark's registers start 6 of the 118,073 failing
+  endpoints of the twenty fits (worst -0.80 ns): the change is not in
+  the slow paths. 35,941 ALMs on average, 92 over the baseline's 35,849;
+  the jump's fits had 36,511, so the 660 there were those fits' own
+  (this tree holds the jump's change too).
+- On the board (seed 20, from RAM): SPMark04 above the jump's build of
+  the hour before in everything the CPU decides (Real: 3D Game 9.06 fps
+  against 9.00, FillRate 1.80 against 1.73, a second less, PolyCount
+  29.76, 2D Image 38.05, JPEG 171.26 against 169.34, Calendar 7.25, Disk
+  Access 22.38; 32 KB: 9.77, 1.86, 37.69, 38.22, JPEG 173.61), Tony Hawk
+  into play. QDProbe
+  (`tools/phoneprobe/results/core-wawpass-seed20-real-20261204.txt`):
+  four loads with an add that reads them 14.0 clocks a pass (17.0 before,
+  the phone 16.1), with an add that does not 10.0 (15.9, the phone 12.1),
+  byte and halfword loads the same; a load that hits 3.2 clocks (4.2), a
+  word a line from flash 12.9 (15.0). Loads that miss in RAM 32 bytes
+  apart and more cost a clock more, 20.4 to 21.4 (19.4 to 20.6; the
+  phone 25.5 to 27.1): the kernel loads one register, so every miss is
+  an ordered one.
+
+**What the two do not explain.** User::TickCount in a loop is at 73.8
+clocks (the phone 57.7 to 61.7 over its passes) and Mem::Copy of 64
+bytes at 181.1 (116.5),
+neither moved by the reloaded register, the first by two clocks with the
+jump. docs/TODO.md had guessed the reloaded register behind both. They
+are the two rows left where the core is slower than the phone by more
+than a branch that cannot be predicted, and they are not traced yet.
