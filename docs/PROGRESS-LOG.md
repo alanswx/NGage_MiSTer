@@ -13249,3 +13249,23 @@ second in the games.
   2,404 fewer redirects from A).
 - Twenty seeds of the gate alone: worse corner mean -2.064 ns, best
   -1.503 (seed 50); the tree before -2.335 and -2.053.
+
+**The gate on the board** (the design of 647e658, seed 50, from RAM;
+`core-fillgate-seed50-real-20261204.txt`). Against the store-path build
+before it; the phone in brackets.
+- QDProbe, clocks a stub. The second sled, 32 bytes apart: 23.4 (42.5
+  before; 20.6); its other strides 23.4 to 25.2 (42.5 to 44.1; 20.3 to
+  22.7). The first sled 32 bytes apart 43.5 (42.5; 40.6).
+- The first sled with a new line each stub and the stubs in a row: 29.2
+  (26.4; 20.6), and the cold call 60,300 clocks (54,000; 42,000). There
+  the line behind the jump is the next stub's, and the fill the gate
+  holds until the jump is in A is one the pipeline used to start as
+  soon as it had the line before: three clocks a stub that hid part of
+  what a jump costs this pipeline. Of the probe's 324 rows 38 are
+  nearer the phone with the gate, 16 further, 270 within 2 %.
+- SPMark04 with the phone's setting: 3D Game 8.41 fps (8.30; 8.05),
+  FillRate 1.66 (1.66; 1.73), PolyCount 26.45 (25.41; 27.52), 2D Image
+  37.41 (37.37; 37.33), Image Scaling 1.68, JPEG 168.62. With 32 KB as
+  before (9.35, 1.80, 37.36, 38.22). Tony Hawk into play.
+- Twenty seeds with the kept predictor: worse corner mean -2.340 ns,
+  best -1.984 (seed 120): the gate's tree was a good draw.
