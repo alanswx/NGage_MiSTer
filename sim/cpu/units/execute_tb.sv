@@ -35,6 +35,8 @@ module execute_tb;
     wire i_waw=1'b0;
     wire o_a_waw;
     wire o_a_may_flag;
+    wire i_account=1'b0, i_mem_wait=1'b0;   // ACCOUNT off: this bench counts the stage's own clocks
+    wire [1:0] i_use_load=2'd0;
     wire o_ready_payload;
     logic [18:0] i_shift_pre;
     // WRITES_PRE: decode's destination mask for this record (arm925t_decode

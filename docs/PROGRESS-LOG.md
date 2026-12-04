@@ -12975,3 +12975,62 @@ in the module is not paced.
 - Not yet fitted or on the board. SPMark04 there will come down toward
   the phone's figures; 2D Image stood at 38.05 fps against the phone's
   37.33 before this.
+
+**The block transfer's fits and its run on the board.** Twenty seeds
+(built 261204, the branch history's same seeds in brackets): worse
+corner -2.197 ns on average (-2.343), best -1.750 at seed 110, 5,284
+failing endpoints a fit (4,960); twelve seeds better, eight worse. The
+flags' new readers in decode end 221 of the 105,708 failing endpoints,
+the worst at -2.0 ns. 35,890 ALMs: the 700 more of the branch history's
+fits were those fits' own, this tree holds its predictor too. On the
+board (seed 110, from RAM): SPMark04 Real 3D Game 9.21 fps (9.12),
+PolyCount 30.57 (30.07), FillRate 1.80, 2D Image 38.05, JPEG 171.34;
+32 KB 9.95, 38.96, 1.86, 38.22, 173.91; Tony Hawk into play. QDProbe
+(`tools/phoneprobe/results/core-condblock-seed110-real-20261204.txt`):
+Mem::Copy of 64 bytes 111.2 clocks (181.1; the phone 116.5), nothing
+else moved by more than 3 %. 2D Image has read 38.05 on every build of
+these two days: the CPU does not bound it.
+
+**The SDRAM pace's fits.** Twenty seeds (built 261204): worse corner
+-2.291 ns on average (-2.197 for the tree before), best -2.025 at seed
+80, 5,115 failing endpoints a fit (5,284); nine seeds better, eleven
+worse. The read-ahead's compare is gone from the bus address's paths
+and the fits are no better for it.
+
+**The ARM9's cycle counts** (ACCOUNT in `arm925t_execute`). The plan of
+docs/CPU.md was a clock enable for the whole CPU. What is built charges
+where an instruction finishes A: a count goes up by the instruction's
+cost on the ARM9 and down by one a clock, and A waits while it is above
+zero (docs/CPU.md, The pipeline, has the costs). Where the pipeline is
+slower than the ARM9 the count goes below zero and what follows runs
+freely until that is made up; it stops at 4,096 clocks (with 64, tried
+first, a stretch of redirects left the CPU behind for good, and with it
+every window of the older cycle tests, which start owing). Clocks the
+phone would spend waiting for memory as the core does are not counted.
+Decode tells execute when an instruction reads the register the one
+ahead of it loaded. The account goes with the phone's caches: "CPU
+caches: Real" is the phone's CPU, "32 KB" the pipeline as it is (the
+user's fast setting; to be confirmed).
+
+- `arm9_phone`: QDProbe's 28 CPU kernels, 16 passes each. With the
+  account on, 27 windows are the phone's measured clocks to the clock
+  (subs and bne 4 a pass; four taken branches 16; four multiplies 16,
+  20, 24 and 28 by the multiplier's bytes, 16 with a multiplier of sign
+  bytes; umull 20 and 32, 32 with sign bytes; four loads with an add
+  that reads them 16, that does not 12, byte and halfword loads 20;
+  four chained loads 11; a call and return 10; ldr pc 9; four register
+  shifts 12; the branch by pattern 7, 8 and 7.5). The block transfers'
+  window (stm and ldm of eight, 21 a pass) is a clock over in sixteen
+  passes.
+- The pinned tests have two sets of counts now: `X-cycles.txt`, the
+  pipeline's own, checked with the caches as built, where the account
+  is off, and `X-arm9.txt`, checked with the phone's caches.
+- CPU suite, the four runs: 375 of 375. With the caches as built every
+  signature and trace is the tree before's: the account off is the
+  pipeline as it was. With the phone's caches two signatures (tests that
+  read the clock counter) and 27 traces differ, seven of them in more
+  than registers outstanding at a retirement: the tests that count
+  clocks or time interrupts. The suite takes 5.8 % more clocks there.
+- Units and proofs, lint, `make test` pass. flashcopy 7,829,800 clocks
+  (7,667,373), dfill 6,092,804 (5,217,062).
+- Not yet fitted or on the board.

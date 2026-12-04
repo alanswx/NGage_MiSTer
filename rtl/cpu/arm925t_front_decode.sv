@@ -39,6 +39,7 @@ module arm925t_front_decode #(
     output logic o_waw,
     input logic [3:0] i_flags,
     input logic i_a_may_flag,
+    output logic [1:0] o_use_load,
     input logic i_ready,
     input logic i_ready_payload,
     output logic o_valid,

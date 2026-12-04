@@ -1,0 +1,34 @@
+# QDProbe's kernels with the caches as built (--big-caches), where the
+# ARM9's cycle account is off: the pipeline's own clocks for the windows
+# of arm9_phone-arm9.txt (16 passes of each loop, two multiplies and an
+# instruction), warmed 0:0. A taken branch that is predicted costs a clock
+# here and three on the ARM9, a multiply two whatever its operand.
+loop 44
+add4 108
+not_taken4 124
+taken4 108
+mul8 172
+mul16 172
+mul24 172
+mul32 172
+mul_neg 172
+mla8 236
+umull8 172
+umull32 172
+umull_neg 172
+smull_neg 172
+ldr_use4 236
+ldr_nouse4 172
+ldrb_use4 236
+ldrb_nouse4 172
+ldrsh_use4 236
+ldr_chase4 156
+stm_ldm8 302
+call_bx 76
+call_mov 76
+ldr_pc 92
+shift_reg4 172
+never 92
+always 76
+alternate 84
+thumb_loop 51

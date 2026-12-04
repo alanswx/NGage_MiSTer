@@ -288,6 +288,8 @@ arm925t_core #(
         .CP15_CTYPE(CP15_CTYPE)
 ) u_core
 (
+.i_account              (i_small_caches),   // ARM925T: the phone's cycle counts go with the phone's caches
+
 // ARM925T: debug trace taps.
 .o_dbg_wb_valid         (o_dbg_wb_valid),
 .o_dbg_wfi              (o_dbg_wfi),

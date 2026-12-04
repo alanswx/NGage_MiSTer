@@ -249,11 +249,48 @@ registers take 12 clocks (64 before; the ARM9 8) in `arm9_condblock`,
 which also holds that a failing transfer changes no register, base or
 memory.
 
+**The ARM9's cycle counts** (ACCOUNT in `arm925t_execute`, since
+2026-12-04 on branch `accuracy`). The pipeline above is quicker than the
+ARM9 at most things and slower at a few, and the phone's timing is the
+ARM9's. With the phone's caches chosen (the menu's "CPU caches: Real",
+`real_caches`), every instruction that finishes A is charged what it
+costs on the ARM9, and the next may not finish while clocks are still
+owed: a count goes up by an instruction's cost and down by one a clock,
+and A waits while it is above zero. The costs are the ones QDProbe read
+on the phone: 1; a data operation with a register-specified shift 2; any
+taken branch 3; a load into the PC 5; a multiply 2 + m and a long one
+3 + m, with m the multiplier's significant bytes (sign bytes do not
+count, but for the unsigned long ones); a block transfer a clock a
+word, one more for a load, three more with the PC; SWI and an undefined
+instruction 3; an instruction whose condition fails 1; and an
+instruction that reads the register the one ahead of it loaded 1 more,
+2 behind a byte or halfword load (decode says so). Where the pipeline is
+the slower one (a redirect costs it 7 clocks more than a right
+prediction, the ARM9's taken branch 2 more than an untaken one) the
+count goes below zero and what follows runs freely until it is made up,
+to 4,096 clocks. Clocks in which the phone's CPU would be waiting for
+memory as this one is (W held by the cache, a line being filled, the
+fetch waiting for its cache) are not counted: the memory bus keeps the
+phone's pace itself (`rtl/upp/upp_bus.sv`, PACE). With "CPU caches:
+32 KB" the account is off and the pipeline runs as described above: that
+setting is the fast one.
+
+`arm9_phone` runs QDProbe's 28 CPU kernels, 16 passes each: with the
+account on every window is the phone's measured figure (the loop of
+subs and bne 4 clocks a pass, four taken branches 16, four multiplies
+16 to 28 by the multiplier, four loads with an add that reads them 16,
+byte loads 20, a call and its return 10, the branch by pattern 7, 8 and
+7.5), but for the block transfers' window, a clock over in sixteen
+passes.
+
 The cycle shapes are pinned by tests with exact counts (`arm9_cycles`,
 `arm9_slots`, `arm9_branch_slots`, `arm9_predict`, `arm9_brpattern`,
-`arm9_condblock`, `arm9_pcjump`, `arm9_reload`, `arm9_stream_timing`,
-`arm9_tail`; the counts are the `*-cycles.txt` files in `sim/cpu/units`),
-and the stages have unit benches there (`make -C sim/cpu units`).
+`arm9_condblock`, `arm9_pcjump`, `arm9_phone`, `arm9_reload`,
+`arm9_stream_timing`, `arm9_tail`). Each has two sets of counts in
+`sim/cpu/units`: `X-cycles.txt`, the pipeline's own, checked in the runs
+with the caches as built (`--big-caches`: the account is off), and
+`X-arm9.txt`, checked with the phone's caches (the account is on). The
+stages have unit benches there (`make -C sim/cpu units`).
 
 Three sets of registers in the front of the pipeline used to load under a
 decision that comes late in its clock; since 2026-12-02 they load without
@@ -900,6 +937,11 @@ case measured, 2026-11-20).
 ## Plan for the timing-fidelity pass
 
 The goal is ARM9TDMI cycle counts at 104 MHz, without changing behaviour.
+Done on branch `accuracy` in December 2026, not as step 2 below has it:
+the costs are charged where an instruction finishes A and A waits (The
+pipeline, ACCOUNT), the SDRAM is paced on the memory bus, flash timing
+is still to come (with a menu option), and the TLBs' size is open. The
+plan as it was written:
 
 1. Cycle-cost model: a table of ARM9TDMI cycle counts per instruction
    class from the ARM9TDMI TRM (data processing 1, +1 with a register

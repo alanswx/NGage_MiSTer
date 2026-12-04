@@ -87,6 +87,9 @@ module arm925t_decode  (
     // still write it.
     input logic [3:0] i_flags,
     input logic i_a_may_flag,
+    // ACCOUNT (arm925t_execute): the S record reads the register the
+    // instruction ahead of it loaded: 1 a word, 2 a byte or a halfword.
+    output logic [1:0] o_use_load,
     input logic i_ready,
     input logic i_ready_payload,   // i_ready without the terms that also flush decode
     output logic o_valid,
@@ -599,6 +602,19 @@ module arm925t_decode  (
     wire trim=d2.kind==K_BLOCK&&!d2.p.ins[22]&&!d2.p.fault&&!s_may_flag&&!i_a_may_flag&&
         !cond_pass(d2.condition,i_flags);
     wire d2_last=d2.last||trim;
+    // ACCOUNT: the load-use interlock is the ARM9's, charged in execute to
+    // the instruction that reads the load ahead of it. The instruction
+    // that left D2 last, if it was a load, and its register.
+    (* dont_retime *) logic [1:0] prev_load, use_load;
+    (* dont_retime *) logic [5:0] prev_dest;
+    logic [1:0] d2_use_load;
+    always_comb begin
+        d2_use_load=0;
+        if(d2.first&&prev_load!=0)
+            for(int src=0;src<4;src++)
+                if(d2.used[src]&&d2.tag[src]==prev_dest)d2_use_load=prev_load;
+    end
+    assign o_use_load=use_load;
     assign next_remaining=clear_first(d2.remaining);
     assign next_register=first16(d2.remaining[14:0]);
     assign taken_match=d2.p.pred_target=={d2.target[31:1],d2.p.thumb};
@@ -712,7 +728,7 @@ module arm925t_decode  (
     end
     // The S-entry payload loaded on payload_en (PAYLOAD_NORESET: in reset too).
 `define S_ENTRY_PAYLOAD \
-                issued<=d2;issued.last<=d2_last;values<=raw_values;self_dep<=d2_self_dep;waw<=d2_waw; \
+                issued<=d2;issued.last<=d2_last;values<=raw_values;self_dep<=d2_self_dep;waw<=d2_waw;use_load<=d2_use_load; \
                 for(int n=0;n<4;n++)tag_class_ff[n]<={d2.tag[n]==17,d2.tag[n]==15}; \
                 shift_pre_ff<={op1_class(d2),shift_controls(d2)}; \
                 write_through_data<={i_wr_data_c,i_wr_data_b,i_wr_data_a}; \
@@ -722,6 +738,7 @@ module arm925t_decode  (
     always_ff @(posedge i_clk) begin
         if(i_reset) begin
             fenced<=0;count<=0;head_select<=2'b01;tail<=0;d2_valid<=0;out_valid<=0;redirect_ff.valid<=0;redirect_in_d2<=0;
+            prev_load<=0;
             d2_owner<=0;
             previous_prefix<=0;prefix_valid<=0;previous_next_pc<=0;prefix_target<=0;
             o_pending<=0;
@@ -764,6 +781,12 @@ module arm925t_decode  (
                 out_valid<=1;
                 if(d2.kind==K_BL_PREFIX)prefix_valid<=!d2.p.fault;
                 else prefix_valid<=0;
+                if(d2_last)begin
+                    prev_dest<=d2.dest[0];
+                    prev_load<=d2.p.fault||!d2.p.ins[20]?2'd0:
+                        d2.kind==K_MEM?((d2.p.ins[27:26]==2'b01&&!d2.p.ins[22])?2'd1:2'd2):
+                        d2.kind==K_BLOCK?2'd1:2'd0;
+                end
                 if(d2_last)d2_valid<=0;
                 else begin
                     d2_q.first<=0;d2_q.left<=d2.left-1'b1;d2_q.last<=d2.left==2;
@@ -797,6 +820,7 @@ module arm925t_decode  (
                 if(i_flush||!redirect_in_d2)d2_valid<=0;
             end
             if(i_flush)begin fenced<=0;out_valid<=0;redirect_ff.valid<=0;end
+            if(kill_younger)prev_load<=0;
             // A valid redirect is set only by the late (step) or the admit
             // (new_d2) branch; d2_late chooses between them without step.
             redirect_ff.target<=d2_late?d2.target:admitted.target;

@@ -1,0 +1,47 @@
+# QDProbe's kernels with the ARM9's cycle account on (the phone's caches),
+# warmed 0:0. A window is 16 passes of the kernel's loop, two multiplies
+# of 6 clocks and an instruction: 16 times the phone's clocks a pass, less
+# 2 (the last branch is not taken), plus 13. The phone's clocks a pass
+# (QDProbe on a real QD, 2026-11-30, less nothing: its loops are these):
+#   loop 4 (subs, bne); add4 8; not_taken4 9; taken4 16;
+#   mul8, mul16, mul24, mul32 16, 20, 24, 28 (four multiplies of 2 + m);
+#   mul_neg 16 (a multiplier of sign bytes: m = 1); mla8 16;
+#   umull8, umull32 20, 32 (3 + m); umull_neg 32 (unsigned: sign bytes
+#   count); smull_neg 20;
+#   ldr_use4 16, ldr_nouse4 12, ldrb_use4 20, ldrb_nouse4 12, ldrsh_use4 20
+#   (the interlock behind a load: 1, behind a byte or halfword 2);
+#   ldr_chase4 11 (three of its four loads wait for the one ahead);
+#   stm_ldm8 21; call_bx, call_mov 10; ldr_pc 9; shift_reg4 12;
+#   never 7, always 8, alternate 7.5 (the probe's branch by pattern).
+# Every window is the phone's figure but stm_ldm8, a clock over in its
+# sixteen passes. thumb_loop: 16 passes of 4, less 2, and two moves, three
+# multiplies of 6 and an instruction.
+loop 75
+add4 139
+not_taken4 155
+taken4 267
+mul8 267
+mul16 331
+mul24 395
+mul32 459
+mul_neg 267
+mla8 267
+umull8 331
+umull32 523
+umull_neg 523
+smull_neg 331
+ldr_use4 267
+ldr_nouse4 203
+ldrb_use4 331
+ldrb_nouse4 203
+ldrsh_use4 331
+ldr_chase4 187
+stm_ldm8 348
+call_bx 171
+call_mov 171
+ldr_pc 155
+shift_reg4 203
+never 123
+always 139
+alternate 131
+thumb_loop 83

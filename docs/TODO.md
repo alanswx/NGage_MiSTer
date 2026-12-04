@@ -155,9 +155,13 @@ needs looking at again under the original NOS before it is worked on.
 - [ ] Flash program and erase times (assumed values) and the MMC clock
   (26 MHz against 8.66 MHz, `MMC_DIV`): Contacts, Calendar and Disk Access
   run 1.3 to 5.8 times the phone (low).
-- [ ] CPU cycle timing: no branch predictor on the phone (a taken branch
+- [x] CPU cycle timing: no branch predictor on the phone (a taken branch
   3, bl and return 6, here 1 and 2), MUL of 3 to 6 and long multiplies of
-  4 to 7 (here 2) (high; the plan is in docs/CPU.md).
+  4 to 7 (here 2). Since 2026-12-04 (branch `accuracy`, ACCOUNT in
+  docs/CPU.md) every instruction is charged the ARM9's cost and the next
+  waits while clocks are owed, with "CPU caches: Real"; "32 KB" runs the
+  pipeline as it is. In simulation QDProbe's 28 CPU kernels take the
+  phone's measured clocks (`arm9_phone`). Not yet fitted or on the board.
 - [ ] The instruction side walks a page twice after a TLB miss (found
   2026-11-15; low to medium).
 - [ ] Section, large-page and tiny-page TLBs are still one way; whether to

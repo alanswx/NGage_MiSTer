@@ -16,6 +16,8 @@
 //     --dcdbg           also trace the D-cache state machine every cycle
 //     --arm9-cycles    check the embedded retirement windows
 //     --arm9-cycle-model FILE  use a complete versioned expectation table
+//                       (X-cycles.txt; with the phone's caches, where the
+//                       ARM9's cycle account is on, X-arm9.txt beside it)
 //     --measure-cycles         report warm windows without exact-count assertions
 //     --pddbg           also trace the branch prediction every cycle
 //     --buslog FILE     write one line per bus access
@@ -293,8 +295,20 @@ int main(int argc, char **argv) {
         // immutable when a pipeline change improves timing. A model must name
         // every embedded window exactly once; missing/extra entries are errors.
         if (arm9_cycle_model) {
-            FILE *model = fopen(arm9_cycle_model, "r");
-            if (!model) { perror(arm9_cycle_model); return 2; }
+            // The counts of X-cycles.txt are the pipeline's own, checked with the
+            // caches as built (--big-caches), where the ARM9's cycle account is
+            // off. With the phone's caches the account is on and the windows
+            // take the ARM9's counts: X-arm9.txt, beside it.
+            std::string model_path = arm9_cycle_model;
+            if (!big_caches) {
+                const std::string tail = "-cycles.txt";
+                if (model_path.size() < tail.size() || model_path.compare(model_path.size() - tail.size(), tail.size(), tail)) {
+                    fprintf(stderr, "cycle model %s: not a -cycles.txt file\n", arm9_cycle_model); return 2;
+                }
+                model_path.replace(model_path.size() - tail.size(), tail.size(), "-arm9.txt");
+            }
+            FILE *model = fopen(model_path.c_str(), "r");
+            if (!model) { perror(model_path.c_str()); return 2; }
             std::vector<bool> named(windows.size(), false);
             char line[256], name[128], extra;
             unsigned expected, without_predictor, penultimate, penultimate_without_predictor;
