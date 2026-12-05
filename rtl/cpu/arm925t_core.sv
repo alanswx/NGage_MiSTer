@@ -117,6 +117,7 @@ output logic [1:0]                       o_dcache_line_op,
 output logic                             o_dcache_line_va,
 output logic [31:0]                      o_dcache_line_addr,
 output logic                             o_dcache_line_way,   // ARM925T
+output logic                             o_dcache_line_all,   // ARM925T, LINE_ALL
 input  logic                             i_dcache_line_done,
 input  logic                             i_dcache_writeback_busy,
 
@@ -1325,6 +1326,7 @@ arm925t_cp15 #(
         .o_dcache_line_va       (o_dcache_line_va),
         .o_dcache_line_addr     (o_dcache_line_addr),
         .o_dcache_line_way      (o_dcache_line_way),
+        .o_dcache_line_all      (o_dcache_line_all),
         .i_dcache_line_done     (i_dcache_line_done),
         .i_dcache_writeback_busy (i_dcache_writeback_busy)
 );

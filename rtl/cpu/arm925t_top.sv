@@ -256,6 +256,7 @@ logic            cpu_dline_req, cpu_dline_va, dc_line_done;   // ARM925T
 logic [1:0]      cpu_dline_op;                                // ARM925T
 logic [31:0]     cpu_dline_addr;                              // ARM925T
 logic            cpu_dline_way;                               // ARM925T
+logic            cpu_dline_all;                               // ARM925T
 logic [31:0]     cpu_daddr_va;      // ARM925T
 logic [5:0] cpu_dldfmt_check;
 logic [5:0]      cpu_dldfmt;        // ARM925T
@@ -371,6 +372,7 @@ arm925t_core #(
 .o_dcache_line_va       (cpu_dline_va),
 .o_dcache_line_addr     (cpu_dline_addr),
 .o_dcache_line_way      (cpu_dline_way),
+.o_dcache_line_all      (cpu_dline_all),
 .i_dcache_line_done     (dc_line_done),
 .i_dcache_writeback_busy (dc_writeback_busy),
 .o_dac                  (cpu_dac_reg),
@@ -516,6 +518,7 @@ u_data_cache (
 .i_line_va              (cpu_dline_va),
 .i_line_addr            (cpu_dline_addr),
 .i_line_way             (cpu_dline_way),
+.i_line_all             (cpu_dline_all),
 .o_line_done            (dc_line_done),
 .i_reg_idx              (dc_rreg_idx),
 .i_reg_idx_bin          (dc_rreg_idx_bin),

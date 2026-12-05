@@ -32,6 +32,24 @@ root = Path(__file__).resolve().parents[3]
 b = root / 'sim/cpu/build/valid-group-miter'; b.mkdir(parents=True, exist_ok=True)
 gold = subprocess.check_output(['git', 'show', GOLD + ':rtl/cpu/arm925t_cache_tag_ram.sv'], cwd=root, text=True)
 gold = gold.replace('arm925t_cache_tag_ram', 'gold_cache_tag_ram').replace('arm925t_cache_metadata_lanes', 'gold_cache_metadata_lanes')
+# Two things of 2026-12-05 are given to the reference's text, so that every
+# other clock of it is still compared: a line operation's single clock of
+# waiting for the RAMs (it waited four), and the port of an operation on
+# every way of a set (i_line_all), which the reference does not have and
+# which is held low here. Both are held by the tests of the line
+# operations in the CPU suite (dcsize_rtl has both ways and every colour
+# of a set, cleaned and invalidated by one operation), not by this
+# comparison.
+waits = ('''        LINE_W0: begin rd_flat_nxt = rd_flat_ff; state_nxt = LINE_W1; end
+        LINE_W1: begin rd_flat_nxt = rd_flat_ff; state_nxt = LINE_W2; end
+        LINE_W2: begin rd_flat_nxt = rd_flat_ff; state_nxt = LINE_W3; end
+        LINE_W3: begin rd_flat_nxt = rd_flat_ff; state_nxt = LINE_CHECK; end
+''')
+assert gold.count(waits) == 1
+gold = gold.replace(waits, '        LINE_W0: begin rd_flat_nxt = rd_flat_ff; state_nxt = LINE_CHECK; end\n')
+way = 'input   logic    [(WAYS > 1 ? $clog2(WAYS) : 1)-1:0] i_line_way,\n'
+assert gold.count(way) == 1
+gold = gold.replace(way, way + 'input   logic                             i_line_all,\n')
 (b / 'gold.sv').write_text(gold)
 
 def port_list(src):
@@ -48,11 +66,11 @@ for direction, width, names in port_list(now):
             ins.append(name); decl += f'logic {width} {name};\n'
         else:
             outs.append(name); decl += f'wire {width} ref_{name};\nwire {width} dut_{name};\n'
-assert 'i_small' in ins and len(ins) == 28 and len(outs) >= 20, (len(ins), len(outs))
+assert 'i_small' in ins and 'i_line_all' in ins and len(ins) == 29 and len(outs) >= 20, (len(ins), len(outs))
 con = lambda pre: ',\n'.join([f'.{n}({n})' for n in ins] + [f'.{n}({pre}_{n})' for n in outs])
 checks = '\n'.join(f'assert(dut_{n} === ref_{n}) else $fatal(1,"%m cycle %0d {n}",cycle);' for n in outs)
 checks += '\n' + '\n'.join(f'assert(dut.{n} === gold.{n}) else $fatal(1,"%m cycle %0d {n}",cycle);' for n in ['valid_q', 'dirty_q', 'lru_q', 'state_ff'])
-rand = '\n'.join(f'{n} = $random(rng);' for n in ins if n not in ['i_clk', 'i_reset', 'i_small'])
+rand = '\n'.join(f'{n} = $random(rng);' for n in ins if n not in ['i_clk', 'i_reset', 'i_small', 'i_line_all'])
 CYCLES = int(sys.argv[1]) if len(sys.argv) > 1 else 600000
 
 tb = '''`include "arm925t_defines.svh"
@@ -110,7 +128,7 @@ task tick;
  for(int w=0;w<WAYS;w++)if(!dut.valid_q[w]&&!(|((dut.tag_va[w]^dut.lk_tag)&dut.tag_mask)))stale++;
 endtask
 initial begin
- done=0; i_clk=0; i_reset=1; i_small=1'(SMALL);
+ done=0; i_clk=0; i_reset=1; i_line_all=0; i_small=1'(SMALL);
  {rand}
  i_hold=0; tick(); i_reset=0;
  for(cycle=0;cycle<{CYCLES};cycle++) begin
@@ -153,7 +171,7 @@ initial begin
   tick();
  end
  // a whole dirty walk to its end, a line operation by index, an invalidate
- i_reset=1; tick(); i_reset=0;
+ i_reset=1; i_line_all=0; tick(); i_reset=0;
  i_cache_tag_wr_en=1; i_cache_line_ben='1; i_cache_tag_dirty=1;
  i_cache_en=1; i_idle=0; i_access=0;
  i_cache_clean_req=0; i_cache_inv_req=0; i_line_req=0; i_hold=0;

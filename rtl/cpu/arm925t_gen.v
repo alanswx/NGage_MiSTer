@@ -297,6 +297,7 @@ module arm925t_cache_tag_ram (
 	i_line_va,
 	i_line_addr,
 	i_line_way,
+	i_line_all,
 	o_line_done,
 	o_wb_cyc_ff,
 	o_wb_cyc_nxt,
@@ -368,6 +369,7 @@ module arm925t_cache_tag_ram (
 	input wire i_line_va;
 	input wire [31:0] i_line_addr;
 	input wire [(WAYS > 1 ? $clog2(WAYS) : 1) - 1:0] i_line_way;
+	input wire i_line_all;
 	output reg o_line_done;
 	output reg o_wb_cyc_ff;
 	output reg o_wb_cyc_nxt;
@@ -1308,18 +1310,6 @@ module arm925t_cache_tag_ram (
 			end
 			13'b0000010000000: begin
 				rd_flat_nxt = rd_flat_ff;
-				state_nxt = 13'b0000100000000;
-			end
-			13'b0000100000000: begin
-				rd_flat_nxt = rd_flat_ff;
-				state_nxt = 13'b0001000000000;
-			end
-			13'b0001000000000: begin
-				rd_flat_nxt = rd_flat_ff;
-				state_nxt = 13'b0010000000000;
-			end
-			13'b0010000000000: begin
-				rd_flat_nxt = rd_flat_ff;
 				state_nxt = 13'b0100000000000;
 			end
 			13'b0100000000000: begin
@@ -1345,8 +1335,14 @@ module arm925t_cache_tag_ram (
 				line_mode_nxt = 1'd0;
 				line_done_nxt = 1'd1;
 				state_nxt = 13'b0000000000001;
-				if (((!i_line_va && (INDEX_SIZE < CACHE_SIZE)) && !in_small) && ((rd_flat_ff & sv2v_cast_50C4F(LINES - INDEX_LINES)) != sv2v_cast_50C4F(LINES - INDEX_LINES))) begin
-					rd_flat_nxt = rd_flat_ff + sv2v_cast_50C4F(INDEX_LINES);
+				if (((i_line_all && !i_line_va) && (WAYS > 1)) && (rd_way != sv2v_cast_4BDF2(WAYS - 1))) begin
+					rd_flat_nxt = flat(rd_way + sv2v_cast_4BDF2_signed(1), rd_flat_ff[SET_W - 1:0]);
+					line_mode_nxt = 1'd1;
+					line_done_nxt = 1'd0;
+					state_nxt = 13'b0100000000000;
+				end
+				else if (((!i_line_va && (INDEX_SIZE < CACHE_SIZE)) && !in_small) && ((rd_flat_ff[SET_W - 1:0] & sv2v_cast_18E2F(LINES - INDEX_LINES)) != sv2v_cast_18E2F(LINES - INDEX_LINES))) begin
+					rd_flat_nxt = (i_line_all ? flat(i_line_way, rd_flat_ff[SET_W - 1:0] + sv2v_cast_18E2F(INDEX_LINES)) : rd_flat_ff + sv2v_cast_50C4F(INDEX_LINES));
 					line_mode_nxt = 1'd1;
 					line_done_nxt = 1'd0;
 					state_nxt = 13'b0000010000000;
@@ -1533,6 +1529,7 @@ module arm925t_core (
 	o_dcache_line_va,
 	o_dcache_line_addr,
 	o_dcache_line_way,
+	o_dcache_line_all,
 	i_dcache_line_done,
 	i_dcache_writeback_busy,
 	i_fiq,
@@ -1660,6 +1657,7 @@ module arm925t_core (
 	output wire o_dcache_line_va;
 	output wire [31:0] o_dcache_line_addr;
 	output wire o_dcache_line_way;
+	output wire o_dcache_line_all;
 	input wire i_dcache_line_done;
 	input wire i_dcache_writeback_busy;
 	input wire i_fiq;
@@ -2992,6 +2990,7 @@ module arm925t_core (
 		.o_dcache_line_va(o_dcache_line_va),
 		.o_dcache_line_addr(o_dcache_line_addr),
 		.o_dcache_line_way(o_dcache_line_way),
+		.o_dcache_line_all(o_dcache_line_all),
 		.i_dcache_line_done(i_dcache_line_done),
 		.i_dcache_writeback_busy(i_dcache_writeback_busy)
 	);
@@ -3041,6 +3040,7 @@ module arm925t_cp15 (
 	o_dcache_line_va,
 	o_dcache_line_addr,
 	o_dcache_line_way,
+	o_dcache_line_all,
 	i_dcache_writeback_busy,
 	i_dcache_line_done
 );
@@ -3096,6 +3096,7 @@ module arm925t_cp15 (
 	output reg o_dcache_line_va;
 	output reg [31:0] o_dcache_line_addr;
 	output reg o_dcache_line_way;
+	output wire o_dcache_line_all;
 	input wire i_dcache_writeback_busy;
 	input wire i_dcache_line_done;
 	localparam [1:0] SECTION_ID = 2'b10;
@@ -3432,6 +3433,7 @@ module arm925t_cp15 (
 	reg [31:0] ti_rd_data;
 	wire [2:0] cp_op1;
 	reg line_both;
+	assign o_dcache_line_all = line_both && (DATA_CACHE_WAYS != 1);
 	localparam [31:0] DLINE_LO = $clog2(DATA_CACHE_LINE);
 	localparam [31:0] DSET_W = $clog2((DATA_CACHE_SIZE / 2) / DATA_CACHE_LINE);
 	function automatic [31:0] index_line;
@@ -3501,7 +3503,7 @@ module arm925t_cp15 (
 			65536: xCACHE_TYPE_WORD[8-:3] = 3'd7;
 			default: begin
 				xCACHE_TYPE_WORD[8-:3] = {3 {1'bx}};
-				$display("Fatal [%0t] rtl/cpu/arm925t_cp15.sv:293:17 - arm925t_cp15.<unnamed_block>.<unnamed_block>\n msg: ", $time, "Code cache size not in range.");
+				$display("Fatal [%0t] rtl/cpu/arm925t_cp15.sv:297:17 - arm925t_cp15.<unnamed_block>.<unnamed_block>\n msg: ", $time, "Code cache size not in range.");
 				$finish(2);
 			end
 		endcase
@@ -3532,7 +3534,7 @@ module arm925t_cp15 (
 			65536: xCACHE_TYPE_WORD[20-:3] = 3'd7;
 			default: begin
 				xCACHE_TYPE_WORD[20-:3] = {3 {1'bx}};
-				$display("Fatal [%0t] rtl/cpu/arm925t_cp15.sv:322:17 - arm925t_cp15.<unnamed_block>.<unnamed_block>\n msg: ", $time, "Data cache size not in range.");
+				$display("Fatal [%0t] rtl/cpu/arm925t_cp15.sv:326:17 - arm925t_cp15.<unnamed_block>.<unnamed_block>\n msg: ", $time, "Data cache size not in range.");
 				$finish(2);
 			end
 		endcase
@@ -3820,7 +3822,7 @@ module arm925t_cp15 (
 					o_dcache_line_req <= 1'd1;
 					if (i_dcache_line_done) begin
 						o_dcache_line_req <= 1'd0;
-						if (line_both) begin
+						if (line_both && (DATA_CACHE_WAYS == 1)) begin
 							line_both <= 1'd0;
 							if (DATA_CACHE_WAYS == 1)
 								o_dcache_line_addr[DLINE_LO + DSET_W] <= 1'd1;
@@ -5165,6 +5167,7 @@ module arm925t_dcache (
 	i_line_va,
 	i_line_addr,
 	i_line_way,
+	i_line_all,
 	o_line_done,
 	i_cpsr,
 	i_sr,
@@ -5263,6 +5266,7 @@ module arm925t_dcache (
 	input wire i_line_va;
 	input wire [31:0] i_line_addr;
 	input wire i_line_way;
+	input wire i_line_all;
 	output wire o_line_done;
 	input wire [CPSR_MODE:0] i_cpsr;
 	input wire [1:0] i_sr;
@@ -5746,6 +5750,7 @@ module arm925t_dcache (
 		.i_line_va(i_line_va),
 		.i_line_addr(i_line_addr),
 		.i_line_way(i_line_way),
+		.i_line_all(i_line_all),
 		.o_line_done(tr_line_done),
 		.o_wb_cyc_ff(),
 		.o_wb_stb_ff(),
@@ -10489,6 +10494,7 @@ module arm925t_icache (
 		.i_line_va(1'd0),
 		.i_line_addr(32'd0),
 		.i_line_way(sv2v_uu_u_cache_tag_ram_ext_i_line_way_0),
+		.i_line_all(1'd0),
 		.o_line_done(),
 		.o_wb_cyc_ff(),
 		.o_wb_stb_ff(),
@@ -14423,6 +14429,7 @@ module arm925t_top (
 	wire [1:0] cpu_dline_op;
 	wire [31:0] cpu_dline_addr;
 	wire cpu_dline_way;
+	wire cpu_dline_all;
 	wire [31:0] cpu_daddr_va;
 	wire [5:0] cpu_dldfmt_check;
 	wire [5:0] cpu_dldfmt;
@@ -14514,6 +14521,7 @@ module arm925t_top (
 		.o_dcache_line_va(cpu_dline_va),
 		.o_dcache_line_addr(cpu_dline_addr),
 		.o_dcache_line_way(cpu_dline_way),
+		.o_dcache_line_all(cpu_dline_all),
 		.i_dcache_line_done(dc_line_done),
 		.i_dcache_writeback_busy(dc_writeback_busy),
 		.o_dac(cpu_dac_reg),
@@ -14638,6 +14646,7 @@ module arm925t_top (
 		.i_line_va(cpu_dline_va),
 		.i_line_addr(cpu_dline_addr),
 		.i_line_way(cpu_dline_way),
+		.i_line_all(cpu_dline_all),
 		.o_line_done(dc_line_done),
 		.i_reg_idx(dc_rreg_idx),
 		.i_reg_idx_bin(dc_rreg_idx_bin),

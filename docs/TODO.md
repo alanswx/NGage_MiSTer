@@ -161,13 +161,17 @@ needs looking at again under the original NOS before it is worked on.
   I-TLB 23. EKA1 cleans and invalidates the whole D-cache a line an
   operation behind a move of chunks: 52,600 operations a second in Tony
   Hawk's start, 2.0 million clocks, which is the start's whole distance
-  to the view server's limit. To do: the two ways of a set in one visit
-  and without the four clocks of waiting each (about 13 clocks less);
-  then no emptying of the pipeline behind an operation that changes
-  nothing a fetched instruction depends on (the D-cache's and the write
-  buffer's), with the memory accesses behind it looked up again. What
-  the phone takes for one is not known: a QDProbe row cannot ask it
-  (user mode), a row that times a call to another process could.
+  to the view server's limit. Since 2026-12-05 (LINE_ALL) the two ways
+  of a set are one visit of the tag RAM and three clocks of waiting are
+  gone: 26 clocks by index (41 as built), 24 by address. Over the whole
+  start that is 7.3 million clocks of the 12.7 to 25.4 million it is
+  late by. To do: no instruction into A behind a CP15 write that is on
+  its way to W, and no emptying of the pipeline behind the writes that
+  change nothing a fetched instruction depends on (the D-cache's
+  operations, the drain, the D-TLB's invalidation): the other seventeen
+  clocks. What the phone takes for one is not known: a QDProbe row
+  cannot ask it (user mode), a row that times a call to another process
+  could.
 - [x] SDRAM bus timing. Measured on the phone: a line 20.4 to 20.9 clocks
   (28.5 after a row change) against 13.6 to 17.5 (22.9) here; a store
   6.1 a word against 3.1; a dirty line's write-back 32 against 8.5 to

@@ -297,6 +297,7 @@ arm925t_cache_tag_ram #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE
         .i_line_va              (1'd0),
         .i_line_addr            (32'd0),
         .i_line_way             ('0),
+        .i_line_all             (1'd0),
         /* verilator lint_off PINCONNECTEMPTY */
         .o_line_done            (),
         /* verilator lint_on PINCONNECTEMPTY */

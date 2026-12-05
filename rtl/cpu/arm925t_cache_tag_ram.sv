@@ -179,6 +179,14 @@ input   logic    [1:0]                    i_line_op,
 input   logic                             i_line_va,
 input   logic    [31:0]                   i_line_addr,
 input   logic    [(WAYS > 1 ? $clog2(WAYS) : 1)-1:0] i_line_way,
+// ARM925T, LINE_ALL: an operation by index on every way of the set, from
+// i_line_way on. The ways are read together, so the second is checked in
+// the clock behind the first's invalidation, without the wait for the
+// RAMs again. EKA1 cleans and invalidates the whole D-cache this way, a
+// set an operation, behind a move of chunks: 52,600 operations a second
+// in a game's start, and each was two visits here (a request for either
+// way from arm925t_cp15).
+input   logic                             i_line_all,
 output  logic                             o_line_done,
 
 //
@@ -963,11 +971,14 @@ begin:blk1
                 end
         end
 
-        // ARM925T: wait for the pipelined RAMs (as for a clean).
-        LINE_W0: begin rd_flat_nxt = rd_flat_ff; state_nxt = LINE_W1; end
-        LINE_W1: begin rd_flat_nxt = rd_flat_ff; state_nxt = LINE_W2; end
-        LINE_W2: begin rd_flat_nxt = rd_flat_ff; state_nxt = LINE_W3; end
-        LINE_W3: begin rd_flat_nxt = rd_flat_ff; state_nxt = LINE_CHECK; end
+        // ARM925T: the RAMs read the line's set in this clock (rd_set is
+        // the operation's from the first clock out of IDLE, and nothing
+        // holds the reads during an operation: the D-cache's hold is low
+        // in its LINEOP state and it has no stall), so the tags, the valid
+        // and dirty bits and the data of every way stand at the RAMs'
+        // outputs in the next. Until 2026-12-05 three more clocks were
+        // waited here, as a clean of the whole cache waits for its line.
+        LINE_W0: begin rd_flat_nxt = rd_flat_ff; state_nxt = LINE_CHECK; end
 
         LINE_CHECK:
         begin
@@ -1012,10 +1023,20 @@ begin:blk1
                 // Reuse the maintenance read/write pipeline, preserving the
                 // selected way and low set bits. No live hit-path logic.
                 // (The small cache has the reported sets and no more: one visit.)
-                if (!i_line_va && INDEX_SIZE < CACHE_SIZE && !in_small &&
-                    (rd_flat_ff & FLAT_W'(LINES - INDEX_LINES)) != FLAT_W'(LINES - INDEX_LINES))
+                if (i_line_all && !i_line_va && WAYS > 1 && rd_way != WAY_W'(WAYS - 1))
                 begin
-                        rd_flat_nxt   = rd_flat_ff + FLAT_W'(INDEX_LINES);
+                        // LINE_ALL: the set's next way, read with this one.
+                        rd_flat_nxt   = flat ( rd_way + WAY_W'(1), rd_flat_ff[SET_W-1:0] );
+                        line_mode_nxt = 1'd1;
+                        line_done_nxt = 1'd0;
+                        state_nxt     = LINE_CHECK;
+                end
+                else if (!i_line_va && INDEX_SIZE < CACHE_SIZE && !in_small &&
+                    (rd_flat_ff[SET_W-1:0] & SET_W'(LINES - INDEX_LINES)) != SET_W'(LINES - INDEX_LINES))
+                begin
+                        // (with LINE_ALL from the first way again)
+                        rd_flat_nxt   = i_line_all ? flat ( i_line_way, rd_flat_ff[SET_W-1:0] + SET_W'(INDEX_LINES) )
+                                                   : rd_flat_ff + FLAT_W'(INDEX_LINES);
                         line_mode_nxt = 1'd1;
                         line_done_nxt = 1'd0;
                         state_nxt     = LINE_W0;

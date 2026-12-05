@@ -33,7 +33,7 @@ for direction, width, names in port_list((root / 'rtl/cpu/arm925t_cache_tag_ram.
             ins.append(name); decl += f'logic {width} {name};\n'
         else:
             outs.append(name); decl += f'wire {width} ref_{name};\nwire {width} dut_{name};\n'
-assert 'i_small' in ins and len(ins) == 28 and len(outs) >= 20, (len(ins), len(outs))
+assert 'i_small' in ins and 'i_line_all' in ins and len(ins) == 29 and len(outs) >= 20, (len(ins), len(outs))
 con = lambda pre: ',\n'.join([f'.{n}({n})' for n in ins if n != 'i_small'] + [f'.{n}({pre}_{n})' for n in outs])
 checks = '\n'.join(f'assert(dut_{n} === ref_{n}) else $fatal(1,"cfg %0d cycle %0d {n}",CFG,cycle);' for n in outs)
 checks += '\n' + '\n'.join(f'assert(dut.{n} === phone.{n}) else $fatal(1,"cfg %0d cycle %0d {n}",CFG,cycle);' for n in ['valid_q', 'dirty_q', 'lru_q', 'state_ff'])

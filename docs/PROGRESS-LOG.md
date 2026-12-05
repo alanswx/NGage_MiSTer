@@ -13949,3 +13949,49 @@ as fast as it goes, the phone's caches): closed.
 - Not yet on the board: the MiSTer went off the network after the last
   run of the night (it was at its menu, the run's files removed).
 
+**The D-cache's line operations, first step** (LINE_ALL).
+- An operation by index is for both ways of its set with the firmware's
+  setting (TI configuration C = 0), and `arm925t_cp15` asked the tag RAM
+  for either way in turn: twice the request and its answer through the
+  D-cache's state machine, twice four clocks of waiting for the RAMs,
+  the check, the invalidation. Now it asks once for every way
+  (`i_line_all`): the ways are read together, so the second is checked
+  in the clock behind the first's invalidation.
+- The four clocks of waiting were three too many: the RAMs read the
+  operation's set in the first clock out of IDLE (nothing holds their
+  reads during an operation: the D-cache's hold is low in LINEOP, and it
+  has no stall), and tags, valid and dirty bits and data are at their
+  outputs in the next, with no register behind them.
+- On the bench: clean and invalidate by index 26 clocks (38), with the
+  caches as built 41 (74); clean by address 24 (27). The twelve tests
+  that use the operations pass at both settings.
+- What it is worth to Tony Hawk's start, reckoned over the whole start
+  and not by the second: the model counts 605,000 of the operation and
+  2.12 million ROM lines in it. The build with the flash's pace
+  adjustable says the start is late by more than 12.7 million clocks
+  (six a ROM line, still closed) and by less than 25.4 million (twelve,
+  not closed). The operations cost 23 million clocks as they were;
+  twelve clocks less each is 7.3 million. Not enough by itself: the
+  other seventeen clocks of every one are the pipeline emptied and
+  fetched again behind any CP15 write.
+- Next step, not begun: no instruction is let into A behind a CP15
+  write that is on its way to W (it waits in decode's output, where it
+  has looked nothing up), and for the writes that change nothing a
+  fetched instruction depends on (the D-cache's line and whole-cache
+  operations, the write buffer's drain, the D-TLB's invalidation) the
+  pipeline is not emptied. A write then costs its way to W, the
+  operation, and one clock.
+- Checks: the CPU suite's four runs (411 each), lint, `make test`,
+  flashcopy 8,031,441 clocks (unchanged), dfill, the bus bench. The
+  three proofs that compare the cache unit with an older revision in
+  every clock needed their references told of the change: the single
+  clock of waiting is put into the reference's text (so that every
+  other clock is still compared), and the new input is held low where
+  the reference has none; that one clock is enough and that both ways
+  are served is held by the suite's tests of the line operations
+  (`dcsize_rtl` has both ways and every colour of a set), not by those
+  comparisons. Units and proofs pass (30).
+- Twenty seeds: worse corner on average -2.182 ns, best -1.794 (seed
+  20), 4,465 failing endpoints on average; the tree before -2.393,
+  -1.870 and 5,707. Kept in `build/la-20261205`. Not yet on the board.
+

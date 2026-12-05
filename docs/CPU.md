@@ -531,6 +531,11 @@ Identity and CP15:
   c7,c13,1 (prefetch I line) as no-ops, c7,c0,4 wait for interrupt. Any
   other c7 operation cleans and flushes both caches. Cache operations reset
   I_max/I_min, as QEMU does.
+- c7 line operations of the D-cache (by address: the line that holds
+  it; by index: with TI configuration C = 0 both ways of the set, in
+  one visit of the tag RAM since 2026-12-05, LINE_ALL): 24 and 26 clocks
+  on the bench with the phone's caches (27 and 38 before), 17 of them
+  any CP15 write's: the pipeline behind it is emptied and fetched again.
 - c8: flush I, D or both TLBs; the entry forms flush the whole TLB.
 - c10 TLB lockdown: stored and read back, no effect.
 - c13 FCSE PID: bits 31:25.

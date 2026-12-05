@@ -19,6 +19,23 @@ git=lambda f:subprocess.check_output(['git','show','9037af9:'+f],cwd=root,text=T
 # The golden revision is from before the CPU's files were renamed: its paths,
 # module names and header files are the old ones (zap_*).
 s=git('rtl/cpu/zap/zap_cache_tag_ram.sv')
+# One thing is changed in the golden's text, as it was changed in the
+# current one on purpose (2026-12-05): a line operation waited four clocks
+# for the RAMs' read where one is enough (the read is made in the first
+# clock out of IDLE and nothing holds it during an operation). The golden
+# gets the same single wait, so that every other clock of it is still
+# compared; that one clock is enough is held by the tests of the line
+# operations in the CPU suite (cache_rtl, dcsize_rtl with both ways and
+# every colour of a set, dstore_rtl, dcwf_rtl, dcache_rtl,
+# arm9_dcinv_mva_rtl) and not by this comparison. (An operation on every way of a set, i_line_all,
+# is not asked here: the golden has no such thing.)
+waits=('''        LINE_W0: begin rd_flat_nxt = rd_flat_ff; state_nxt = LINE_W1; end
+        LINE_W1: begin rd_flat_nxt = rd_flat_ff; state_nxt = LINE_W2; end
+        LINE_W2: begin rd_flat_nxt = rd_flat_ff; state_nxt = LINE_W3; end
+        LINE_W3: begin rd_flat_nxt = rd_flat_ff; state_nxt = LINE_CHECK; end
+''')
+assert s.count(waits)==1
+s=s.replace(waits,'        LINE_W0: begin rd_flat_nxt = rd_flat_ff; state_nxt = LINE_CHECK; end\n')
 ren=lambda t:(t.replace('zap_cache_tag_ram','gold_cache_tag_ram').replace('zap_cache_metadata_ram','gold_cache_metadata_ram')
               .replace('zap_ram_simple_ben','gold_ram_simple_ben').replace('zap_ram_simple ','gold_ram_simple ').replace('module zap_ram_simple','module gold_ram_simple')
               .replace('endmodule : zap_ram_simple_ben','endmodule : gold_ram_simple_ben').replace('endmodule : zap_ram_simple','endmodule : gold_ram_simple'))

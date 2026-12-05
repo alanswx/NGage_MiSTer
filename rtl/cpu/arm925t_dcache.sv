@@ -118,6 +118,7 @@ input   logic [1:0]      i_line_op,
 input   logic            i_line_va,
 input   logic [31:0]     i_line_addr,
 input   logic            i_line_way,     // ARM925T: of an operation by index
+input   logic            i_line_all,     // ARM925T: ... or every way of the set (LINE_ALL)
 output  logic            o_line_done,
 
 input   logic [CPSR_MODE:0]    i_cpsr,
@@ -419,6 +420,7 @@ arm925t_cache_tag_ram #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE
         .i_line_va              (i_line_va),
         .i_line_addr            (i_line_addr),
         .i_line_way             (i_line_way),
+        .i_line_all             (i_line_all),
         .o_line_done            (tr_line_done),
 
         /* verilator lint_off PINCONNECTEMPTY */

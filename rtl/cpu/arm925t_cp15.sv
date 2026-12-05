@@ -178,6 +178,9 @@ module arm925t_cp15
         output  logic                            o_dcache_line_va,
         output  logic     [31:0]                 o_dcache_line_addr,
         output  logic                            o_dcache_line_way,
+        // ARM925T: an operation by index on every way of the set, in one
+        // visit of the tag RAM (LINE_ALL, arm925t_cache_tag_ram).
+        output  logic                            o_dcache_line_all,
         input   logic                            i_dcache_writeback_busy, // ARM925T: saved victim drain
         input   logic                            i_dcache_line_done
 );
@@ -205,6 +208,7 @@ logic [31:0] ti_lock_i;   // c10,c0,1 I-TLB lockdown (stored only)
 logic [31:0] ti_rd_data;  // MRC result
 logic [2:0]  cp_op1;      // opcode_1 of the current instruction
 logic        line_both;   // ARM925T: index op on both "ways" (TI config C = 0)
+assign       o_dcache_line_all = line_both && DATA_CACHE_WAYS != 1;
 
 // ARM925T: line address for an index operand (the set); with one way the
 // operand's way w selects one of the two lines that stand in for a set.
@@ -844,7 +848,7 @@ begin
                         begin
                                 o_dcache_line_req <= 1'd0;
 
-                                if ( line_both )
+                                if ( line_both && DATA_CACHE_WAYS == 1 )
                                 begin
                                         // and the other way's line
                                         line_both <= 1'd0;
