@@ -548,9 +548,14 @@ arm925t_tlb_fsm #(
 // ARM925T: passed straight on, like o_cacheable through arm925t_tlb_fsm.
 assign o_wt = wt;
 
-// ARM925T, CHECK_WALK: an install or consumed fault makes the registered
-// check stale until it registers again (at the next edge without i_hold).
-// In particular, a consumed abort must not restart its old miss check.
+// ARM925T: an install makes the registered check stale until it registers
+// again (at the next edge without i_hold): the check registered in the
+// install's clock was made with the entry from before. No walk starts on
+// a stale check, and the TLB stays busy. On both sides since 2026-12-04;
+// until then the instruction side started a second walk behind every
+// install, for the next fetch address: two walks a miss. With CHECK_WALK
+// (the data side) a consumed fault does the same, so that a consumed abort
+// does not restart its old miss check.
 //
 // READ_SAME: so does a check whose entries were read for another address.
 // The buffers read at i_address_nxt and the check a clock later is for
@@ -570,9 +575,9 @@ always_ff @(posedge i_clk) read_va <= i_address_nxt[31:10];
 wire read_other = read_va != i_address_check[31:10];
 
 always_ff @(posedge i_clk)
-        if (i_reset || !CHECK_WALK) check_stale <= 1'b0;
-        else if (setlb_wen || sptlb_wen || lptlb_wen || fptlb_wen || (o_fault && i_access_done)) check_stale <= 1'b1;
-        else if (!i_hold) check_stale <= read_other && (i_rd_check || i_wr_check);
+        if (i_reset) check_stale <= 1'b0;
+        else if (setlb_wen || sptlb_wen || lptlb_wen || fptlb_wen || (CHECK_WALK && o_fault && i_access_done)) check_stale <= 1'b1;
+        else if (!i_hold) check_stale <= CHECK_WALK && read_other && (i_rd_check || i_wr_check);
 
 assign o_busy = fsm_busy || (check_stale && walk && i_mmu_en);
 

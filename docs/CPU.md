@@ -644,9 +644,11 @@ Functional:
   ran at 60 to 85 % of a real phone's rate depending on where its buffers
   lay (test `arm9_tlb_assoc_rtl`). The other three buffers can still do
   it (two sections 64 MB apart share an entry; not measured in the
-  firmware). The instruction side walks a page twice
-  after a miss (the next fetch address is checked against the entry from
-  before the install). TLB lockdown has no effect. Until 2026-12-04 the
+  firmware). Until 2026-12-04 the instruction side walked a page twice
+  after a miss: the next fetch address was checked against the entry
+  from before the install, and that check started a walk of its own. An
+  install now makes the registered check stale on both sides, and no
+  walk starts on a stale check. TLB lockdown has no effect. Until 2026-12-04 the
   data side also walked for a page it held when a store had waited
   exactly one clock for the write buffer: the check after the hold used
   entries read for the next instruction's address, and a miss was
@@ -1124,8 +1126,7 @@ plan as it was written:
   FPGA resources and timing).
 - No cache or TLB lockdown; cache disable discards the D-cache contents;
   external aborts on line fills are lost. The section, large-page and
-  tiny-page TLBs are direct-mapped; the instruction side walks twice a
-  miss.
+  tiny-page TLBs are direct-mapped.
 - Stored PC is + 8 (probably + 12 on the ARM925T).
 - Cycle timing is this pipeline's, not the ARM9TDMI's (see the plan
   above).

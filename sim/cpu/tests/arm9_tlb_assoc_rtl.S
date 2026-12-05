@@ -10,9 +10,11 @@
 @ more, two pages stay.
 @
 @ After a warm-up pass, 16 passes over N = 2 pages must make no walk on
-@ either side. The walks for N = 3 and 4 are recorded only: they are 0
-@ with four ways and a walk an access with two (the set keeps the last
-@ two pages installed).
+@ either side. The walks for N = 3 and 4 are 0 with four ways and a walk
+@ an access with two (the set keeps the last two pages installed), and
+@ the code side makes as many as the data side: a walk a miss. Until
+@ 2026-12-04 it made two (the fetch address behind the walk was checked
+@ against the entry from before the install; arm925t_tlb, check_stale).
 @ Results: SIG_DATA + 4*k = D walks for N = 2, 3, 4, then I walks.
 @@ qemu: no
 	.include "test.inc"
@@ -86,6 +88,12 @@ test_main:
 	CHECK	r0, 0				@ D walks, two pages
 	ldr	r0, [r9, #12]
 	CHECK	r0, 0				@ I walks, two pages
+	ldr	r0, [r9, #4]
+	ldr	r1, [r9, #16]
+	CHECKR	r1, r0				@ three pages: a walk a miss on either side
+	ldr	r0, [r9, #8]
+	ldr	r1, [r9, #20]
+	CHECKR	r1, r0				@ four pages
 	NOABT
 	ldmfd	sp!, {r4-r11, pc}
 	.ltorg

@@ -171,8 +171,15 @@ needs looking at again under the original NOS before it is worked on.
   phone's measured clocks (`arm9_phone`). On the board since that day:
   the probe's CPU rows are the phone's but for the branch by a 32-bit
   pattern (8.1 against 7.4) and on a random bit (9.0 against 8.5).
-- [ ] The instruction side walks a page twice after a TLB miss (found
-  2026-11-15; low to medium).
+- [x] The instruction side walked a page twice after a TLB miss (found
+  2026-11-15): the fetch address behind the walk was checked in the
+  install's clock against the entry from before, and that check started
+  a second walk. Since 2026-12-04 an install makes the registered check
+  stale on both sides and no walk starts on a stale check
+  (`arm925t_tlb`; `arm9_tlb_assoc_rtl` holds that code and data make the
+  same number of walks). The kernel empties both TLBs at every change of
+  process, about 5,900 times a second in SPMark04's FillRate, so every
+  code page used behind one was walked twice. Not yet on the board.
 - [ ] Section, large-page and tiny-page TLBs are still one way; whether to
   model the phone's 64-entry fully associative TLBs outright (open
   question, see the log). Measured: the phone misses from 65 pages on

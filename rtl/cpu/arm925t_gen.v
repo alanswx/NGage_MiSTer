@@ -13640,12 +13640,12 @@ module arm925t_tlb (
 	always @(posedge i_clk) read_va <= i_address_nxt[31:10];
 	wire read_other = read_va != i_address_check[31:10];
 	always @(posedge i_clk)
-		if (i_reset || !CHECK_WALK)
+		if (i_reset)
 			check_stale <= 1'b0;
-		else if ((((setlb_wen || sptlb_wen) || lptlb_wen) || fptlb_wen) || (o_fault && i_access_done))
+		else if ((((setlb_wen || sptlb_wen) || lptlb_wen) || fptlb_wen) || ((CHECK_WALK && o_fault) && i_access_done))
 			check_stale <= 1'b1;
 		else if (!i_hold)
-			check_stale <= read_other && (i_rd_check || i_wr_check);
+			check_stale <= (CHECK_WALK && read_other) && (i_rd_check || i_wr_check);
 	assign o_busy = fsm_busy || ((check_stale && walk) && i_mmu_en);
 endmodule
 module arm925t_top (
