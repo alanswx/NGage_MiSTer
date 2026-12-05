@@ -36,11 +36,18 @@
 //   * SDRAM write: posted. A classic write is answered as soon as the
 //     request register is free; a burst's beats are gathered (a beat every
 //     2 clocks) into one line write with byte enables;
-//   * PACE: the module's SDRAM answers faster than the phone's, and keeps
-//     a row open in each of its four banks. QDProbe on a real QD
-//     (docs/CPU.md) reads as one open row of 1 KB: a line read 20.6 clocks
-//     at the CPU, 7.7 more when the row changes, a word written every 6.1
-//     clocks from the write buffer, a line written back in about 15. The
+//   * PACE: the module's SDRAM answers faster than the phone's. QDProbe
+//     on a real QD (docs/CPU.md) reads as rows of 1 KB: a line read 20.6
+//     clocks at the CPU, 7.7 more when the row changes, a word written
+//     every 6.1 clocks from the write buffer, a line written back in about
+//     15. One row is open in each of the chip's four banks (4 MB each, by
+//     the address's top two bits), as an SDRAM has them. Until 2026-12-04
+//     the pace knew one open row in all; the probe's buffers lie in one
+//     bank and cannot tell the two apart, but its TLB rows can: a walk
+//     reads the first-level and the second-level table by turns, and the
+//     phone's takes 28.7 clocks, two reads without a change of row (45 in
+//     one run of two, where the two tables will have shared a bank). With
+//     one row in all a walk cost 46.7 here whatever the tables' banks. The
 //     bus holds its answers to that (the figures below are set by the
 //     probe's run on the board, where 13 for a read made a fill 1.5
 //     clocks longer than the phone's, and by the fill as the CPU with the
@@ -351,13 +358,14 @@ module upp_bus #(
 	// PACE
 	logic [5:0]  rd_wait  = 6'd0;        // clocks before the read's next beat may be answered
 	logic [5:0]  sdr_hold = 6'd0;        // clocks before the next request may be made
-	logic [24:10] row_q;                 // the row of the last paced access
-	logic        row_v = 1'b0;
-	logic        row_we = 1'b0;          // ... which was a write
+	logic [21:10] row_q [4];             // the open row of each bank (the last paced access to it)
+	logic [3:0]  row_v = 4'd0;
+	logic [3:0]  row_we = 4'd0;          // ... which was a write
 	logic        sdr_req_d = 1'b0, rd_first = 1'b0;
 	wire         sdr_issue = sdr_req && !sdr_req_d;                // the clock after a request was made
-	wire         row_new   = !row_v || sdr_addr[24:10] != row_q;
-	wire [5:0]   row_clks  = !row_new ? 6'd0 : (sdr_we && row_we) ? 6'(SDR_ROW_WR_CLKS) : 6'(SDR_ROW_CLKS);
+	wire [1:0]   row_bank  = sdr_addr[23:22];
+	wire         row_new   = !row_v[row_bank] || sdr_addr[21:10] != row_q[row_bank];
+	wire [5:0]   row_clks  = !row_new ? 6'd0 : (sdr_we && row_we[row_bank]) ? 6'(SDR_ROW_WR_CLKS) : 6'(SDR_ROW_CLKS);
 	wire         sdr_free = !sdr_req && sdr_hold == 6'd0;
 	assign       sdr_pair = 1'b0;        // no pair reads: the controller's read-ahead is not used
 
@@ -818,9 +826,9 @@ module upp_bus #(
 		// row is not the last access's.
 		if (sdr_issue) rd_first <= 1'b0;
 		if (sdr_issue && !sdr_addr[24]) begin
-			row_q <= sdr_addr[24:10];
-			row_v <= 1'b1;
-			row_we <= sdr_we;
+			row_q[row_bank]  <= sdr_addr[21:10];
+			row_v[row_bank]  <= 1'b1;
+			row_we[row_bank] <= sdr_we;
 			if (sdr_we) sdr_hold <= 6'((sdr_line ? SDR_LINE_WR_CLKS : SDR_WR_CLKS) - 2) + row_clks;
 			else if (rd_first) rd_wait <= 6'(SDR_RD_CLKS - 3) + row_clks;
 		end
@@ -828,8 +836,8 @@ module upp_bus #(
 		if (reset) begin
 			rd_wait  <= 6'd0;
 			sdr_hold <= 6'd0;
-			row_v    <= 1'b0;
-			row_we   <= 1'b0;
+			row_v    <= 4'd0;
+			row_we   <= 4'd0;
 			rd_first <= 1'b0;
 			state    <= S_IDLE;
 			ack_q    <= 1'b0;

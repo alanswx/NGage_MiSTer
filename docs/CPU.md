@@ -363,8 +363,12 @@ line being filled, the fetch waiting for its cache, and the reload that
 brings a store to W while the write buffer is full. The reloads behind
 any other hold are the pipeline's own clocks and are counted. The memory
 bus keeps the phone's pace itself (`rtl/upp/upp_bus.sv`, PACE: the SDRAM
-always, the flash with the menu's "Flash: Real", a line of it 46 clocks
-at the CPU against 20.6 from the SDRAM). With "CPU caches:
+always, with a row of 1 KB open in each of its four banks of 4 MB as
+the phone's chip has them, and the flash with the menu's "Flash: Real",
+a line of it 46 clocks at the CPU against 20.6 from the SDRAM). A walk
+of the tables for a small page, two reads, takes 30.9 clocks when the
+two tables lie in different banks and 46.7 when they share one; the
+phone's took 28.7 in one run of QDProbe and 45 in the other. With "CPU caches:
 32 KB" the account is off and the pipeline runs as described above: that
 setting is the fast one.
 

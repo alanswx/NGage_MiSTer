@@ -427,10 +427,10 @@ struct Bench {
 };
 
 // The phone's pace (upp_bus, PACE). The module answers a line read 9 clocks
-// after the beat is seen and keeps a row open in each bank; the phone's
-// SDRAM, as QDProbe read it, takes longer and has one row open. Here: a
+// after the beat is seen; the phone's SDRAM, as QDProbe read it, takes
+// longer, with a row of 1 KB open in each of its four banks of 4 MB. Here: a
 // line fill's first beat comes RD clocks after it is seen when its row is
-// the last access's and ROW more when it is not, and the other beats two
+// its bank's open one and ROW more when it is not, and the other beats two
 // clocks apart; word writes one after another are WR clocks apart, and
 // ROWW more when the row changes (a write behind a write: more than the
 // read's ROW); a fill behind a write waits for the write's time; the on-chip RAM's copy is answered as the module gives it.
@@ -438,7 +438,8 @@ struct Bench {
 // asked of most accesses, the lower bound of all.)
 void pace(Bench &b) {
 	const uint64_t RD = 10, ROW = 8, ROWW = 11, WR = 6;   // upp_bus's SDR_RD_CLKS, SDR_ROW_CLKS, SDR_ROW_WR_CLKS, SDR_WR_CLKS, as the bench counts a latency
-	const uint32_t A = 0x0A340000u, B = 0x0A348400u;   // two rows
+	const uint32_t A = 0x0A340000u, B = 0x0A348400u;   // two rows of one bank
+	const uint32_t C = 0x0A748400u;                    // a row of another bank (4 MB on)
 	uint64_t exact = 0, asked = 0;
 	auto quiet = [&]() { for (int i = 0; i < 40; i++) b.tick(); };
 	auto fill = [&](uint32_t a, uint64_t want, const char *what) {
@@ -456,6 +457,11 @@ void pace(Bench &b) {
 	for (int n = 0; n < 16; n++) {
 		quiet();
 		fill((n & 1 ? B : A) + 0x10 * n, RD + ROW, "pace: fills in two rows by turns");
+	}
+	// two banks by turns: each keeps its row open (the first fill of each opens it)
+	for (int n = 0; n < 16; n++) {
+		quiet();
+		fill((n & 1 ? C : A) + 0x10 * n, n < 2 ? RD + ROW : RD, "pace: fills in two banks by turns");
 	}
 	// word writes one after another
 	for (int rows = 0; rows < 2; rows++) {
@@ -477,11 +483,16 @@ void pace(Bench &b) {
 	b.run(b.single(true, A, 0xF, 0x22220000u, "pace: write"));
 	b.run(b.single(true, B, 0xF, 0x22220001u, "pace: write"));
 	fill(A + 0x20, RD + ROW, "pace: a fill behind a write to another row");
-	// the on-chip RAM's copy is not paced (the second fill finds its row open)
+	// the on-chip RAM's copy is not paced (a fill that finds its row open
+	// and no refresh in its way is answered as the module answers)
 	quiet();
 	b.run(b.burst(false, 0x0C004200u, 4, 1, "on-chip RAM fill"));
-	b.run(b.burst(false, 0x0C004210u, 4, 1, "on-chip RAM fill"));
-	CHECK(b.first_lat < RD, "an on-chip RAM fill's first beat after %llu clocks: paced", (unsigned long long)b.first_lat);
+	uint64_t oc_least = ~0ull;
+	for (int n = 1; n <= 4; n++) {
+		b.run(b.burst(false, 0x0C004200u + 0x10 * n, 4, 1, "on-chip RAM fill"));
+		if (b.first_lat < oc_least) oc_least = b.first_lat;
+	}
+	CHECK(oc_least < RD, "an on-chip RAM fill's first beat after %llu clocks at the least: paced", (unsigned long long)oc_least);
 	CHECK(exact * 10 >= asked * 8, "the phone's exact figures in %llu of %llu paced accesses", (unsigned long long)exact, (unsigned long long)asked);
 	// A store that was answered is carried out through a reset of the
 	// guest, also while the pace holds the SDRAM's next request back.

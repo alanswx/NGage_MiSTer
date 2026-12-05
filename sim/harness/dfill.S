@@ -54,6 +54,16 @@
 @          5.1 for a load that hits, so a line from the flash is 46
 @          clocks at the CPU (`--status 0x20000`, the menu's "Flash:
 @          Fast", answers as soon as the core has the words)
+@   tw3h, tw3, tw3x  three loads a pass (2730 passes) from three small
+@          pages, a megabyte apart, that are in the cache: in three sets
+@          of the small-page TLB (no walk), and at the same offset in
+@          their megabytes, in one set of two ways, where every load
+@          walks the tables (two levels). Clocks a walk = (tw3 - tw3h) *
+@          3 / 8190. tw3's second-level tables are in the first-level
+@          table's bank of the SDRAM (a change of row for either read);
+@          tw3x's three megabytes share one second-level table in another
+@          bank (no change of row). The phone's walk is 28.7 clocks
+@          (QDProbe's d.tlb beyond 64 pages), and was 45 in one run of two
 @ Output on the STI window (kern.log): "dfill: NAME ticks", then
 @ "dfill: done" and "#END". Clocks a load = ticks * 3 / N; a fill's cost
 @ is a loop's clocks a load less hit's.
@@ -65,11 +75,15 @@
 						@ invalidated between loops, so nothing of the
 						@ program's own may sit dirty in it
 	.equ	BUFA,	0x0A400000
-	.equ	BUFB,	0x0A800000
+	.equ	BUFB,	0x0A600000
 	.equ	SLEDA,	0x0A900000
 	.equ	SLEDB,	0x0A940000
 	.equ	TMR1,	0x0C120A20		@ UPP timer 1
 	.equ	FLD,	0x00100000		@ flash read as data (CS0, cached)
+	.equ	TWV,	0x10000000		@ three megabytes of small pages (VA)
+	.equ	TWP,	0x0AD00000		@ ... of the SDRAM
+	.equ	COARSE,	0x0A110000		@ their three coarse tables
+	.equ	COARSEX, 0x0A510000		@ one more, in another bank, for megabytes 8 to 10
 	.equ	N,	8192
 	.equ	CR_M, 0x0001
 	.equ	CR_C, 0x0004
@@ -116,6 +130,37 @@ start:
 	add	r2, r2, #1
 	cmp	r2, #16
 	bne	1b
+	@ three megabytes at TWV by small pages (cached and bufferable)
+	ldr	r5, =COARSE
+	mov	r2, #0
+1:	add	r3, r5, r2, lsl #10		@ megabyte r2's coarse table
+	orr	r4, r3, #0x11
+	add	r6, r0, #(TWV >> 20) << 2
+	str	r4, [r6, r2, lsl #2]
+	ldr	r4, =(TWP + 0xFFE)		@ a small page, AP 11, C and B
+	add	r4, r4, r2, lsl #20
+	mov	r6, #256
+2:	str	r4, [r3], #4
+	add	r4, r4, #4096
+	subs	r6, r6, #1
+	bne	2b
+	add	r2, r2, #1
+	cmp	r2, #3
+	bne	1b
+	@ megabytes 8 to 10 at TWV through one table in another bank (aliases
+	@ of megabyte 0's pages)
+	ldr	r3, =COARSEX
+	orr	r4, r3, #0x11
+	add	r6, r0, #(TWV >> 20) << 2
+	str	r4, [r6, #(8 << 2)]
+	str	r4, [r6, #(9 << 2)]
+	str	r4, [r6, #(10 << 2)]
+	ldr	r4, =(TWP + 0xFFE)
+	mov	r6, #256
+2:	str	r4, [r3], #4
+	add	r4, r4, #4096
+	subs	r6, r6, #1
+	bne	2b
 	mcr	p15, 0, r0, c2, c0, 0		@ TTB
 	mvn	r1, #0
 	mcr	p15, 0, r1, c3, c0, 0		@ every domain manager
@@ -434,6 +479,40 @@ l_fword:
 	mov	pc, lr
 	.ltorg
 	.align	2
+	.align	5
+l_tw3h:
+	ldr	r0, =(TWV + 0x005000)
+	ldr	r3, =(TWV + 0x106010)
+	ldr	r7, =(TWV + 0x207020)
+	b	tw
+	.ltorg
+	.align	5
+l_tw3:
+	ldr	r0, =(TWV + 0x005000)
+	ldr	r3, =(TWV + 0x105010)
+	ldr	r7, =(TWV + 0x205020)
+	b	tw
+	.ltorg
+	.align	5
+l_tw3x:
+	ldr	r0, =(TWV + 0x805000)
+	ldr	r3, =(TWV + 0x905010)
+	ldr	r7, =(TWV + 0xA05020)
+	b	tw
+	.ltorg
+	.align	5
+tw:	ldr	r2, =2730
+	ldr	r1, [r0]			@ the three lines into the D-cache
+	ldr	r1, [r3]
+	ldr	r1, [r7]
+1:	ldr	r1, [r0]
+	ldr	r1, [r3]
+	ldr	r1, [r7]
+	subs	r2, r2, #1
+	bne	1b
+	mov	pc, lr
+	.ltorg
+	.align	2
 table:
 	.word	l_hit, n_hit, l_seq, n_seq, l_use, n_use, l_row, n_row
 	.word	l_copy, n_copy, l_two, n_two, l_rmw, n_rmw
@@ -442,7 +521,8 @@ table:
 	.word	l_b0, n_b0, l_b16, n_b16, l_b24, n_b24, l_b32, n_b32
 	.word	l_sa, n_sa, l_sb, n_sb
 	.word	l_ifill, n_ifill
-	.word	l_fseq, n_fseq, l_ffar, n_ffar, l_fword, n_fword, 0
+	.word	l_fseq, n_fseq, l_ffar, n_ffar, l_fword, n_fword
+	.word	l_tw3h, n_tw3h, l_tw3, n_tw3, l_tw3x, n_tw3x, 0
 n_hit:	.asciz	"hit"
 n_seq:	.asciz	"seq"
 n_use:	.asciz	"use"
@@ -467,6 +547,9 @@ n_ifill: .asciz	"ifill"
 n_fseq:	.asciz	"fseq"
 n_ffar:	.asciz	"ffar"
 n_fword: .asciz	"fword"
+n_tw3h:	.asciz	"tw3h"
+n_tw3:	.asciz	"tw3"
+n_tw3x:	.asciz	"tw3x"
 s_hello: .asciz	"dfill: start\n"
 s_name:	.asciz	"dfill: "
 s_done:	.asciz	"dfill: done\n"

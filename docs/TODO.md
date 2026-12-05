@@ -180,6 +180,17 @@ needs looking at again under the original NOS before it is worked on.
   same number of walks). The kernel empties both TLBs at every change of
   process, about 5,900 times a second in SPMark04's FillRate, so every
   code page used behind one was walked twice. Not yet on the board.
+- [x] A walk of the tables cost more than the phone's: 46.7 clocks for a
+  small page (`make -C sim dfill`, tw3) against 28.7 on the phone, and
+  45 in one of its two runs. Two causes, both in the memory, mended
+  2026-12-04. The bus's pace knew one open row of the SDRAM in all; the
+  phone's figures are those of a row open in each of four banks (28.7:
+  the two tables in two banks, no change of row; 45: in one). And the
+  core's own SDRAM module had its banks by address bits 13:12, so two
+  reads in different banks of the phone met in one bank of the module
+  whenever those bits agreed; its banks are the phone's now (bits
+  23:22). In the bench a walk is 46.7 clocks with the tables in one bank
+  and 30.9 with them in two. Not yet on the board.
 - [ ] Section, large-page and tiny-page TLBs are still one way; whether to
   model the phone's 64-entry fully associative TLBs outright (open
   question, see the log). Measured: the phone misses from 65 pages on
