@@ -19,7 +19,12 @@
  * The caches are virtually indexed and tagged; the way to replace is taken
  * by chance (the core's shift register, one step a fill) or by LRU. The
  * kernel's invalidations of the whole cache (c7,c5,0 and c7,c7,0) are
- * applied.
+ * applied when they are executed: QEMU calls a plugin for a conditional
+ * instruction whether or not it runs, and the kernel's switch of threads
+ * passes a conditional one thousands of times a second without running
+ * it. (Until the night of 2026-12-04 every pass counted as an
+ * invalidation: fills, flushes and the distances of any report from
+ * before are far too high.)
  *
  * Counters cover guest seconds t0 to t1 (instructions / 62.5 million with
  * the model's default -icount shift=4); the caches run from the start. FILE
@@ -74,6 +79,26 @@ static char *outname;
 static GHashTable *pcs;
 
 static bool is_rom(uint32_t a) { return (a >> 28) == 5; }
+
+static struct qemu_plugin_register *cpsr_reg;
+static GByteArray *regbuf;
+
+/* The ARM condition field against the CPSR's flags. */
+static bool condition(uint32_t cond, uint32_t cpsr)
+{
+    bool n = cpsr >> 31, z = (cpsr >> 30) & 1, c = (cpsr >> 29) & 1, v = (cpsr >> 28) & 1, r;
+    switch (cond >> 1) {
+    case 0: r = z; break;
+    case 1: r = c; break;
+    case 2: r = n; break;
+    case 3: r = v; break;
+    case 4: r = c && !z; break;
+    case 5: r = n == v; break;
+    case 6: r = !z && n == v; break;
+    default: return true;
+    }
+    return r != (cond & 1);
+}
 
 static gint by_count(gconstpointer a, gconstpointer b, gpointer t)
 {
@@ -149,6 +174,14 @@ static void tb_exec(unsigned int vcpu, void *udata)
 
 static void flush(unsigned int vcpu, void *udata)
 {
+    uint32_t word = (uint32_t)(uintptr_t)udata, cpsr = 0;
+    if ((word >> 28) != 14 && cpsr_reg) {
+        g_byte_array_set_size(regbuf, 0);
+        if (qemu_plugin_read_register(cpsr_reg, regbuf) && regbuf->len >= 4) {
+            memcpy(&cpsr, regbuf->data, 4);
+            if (!condition(word >> 28, cpsr)) return;
+        }
+    }
     for (size_t c = 0; c < NC; c++) {
         memset(caches[c].s, 0, sizeof(Set) * caches[c].sets);
         caches[c].flushes++;
@@ -192,11 +225,20 @@ static void tb_trans(struct qemu_plugin_tb *tb, void *udata)
         uint32_t x = 0;
         if (qemu_plugin_insn_size(insn) == 4 && qemu_plugin_insn_data(insn, &x, 4) == 4 &&
             ((x & 0x0FFF0FFF) == 0x0E070F15 || (x & 0x0FFF0FFF) == 0x0E070F17))
-            qemu_plugin_register_vcpu_insn_exec_cb(insn, flush, QEMU_PLUGIN_CB_NO_REGS, NULL);
+            qemu_plugin_register_vcpu_insn_exec_cb(insn, flush, QEMU_PLUGIN_CB_R_REGS, (void *)(uintptr_t)x);
     }
 }
 
 static void at_exit(void *udata) { report(qemu_plugin_u64_sum(insns)); }
+
+static void vcpu_init(unsigned int vcpu, void *udata)
+{
+    g_autoptr(GArray) regs = qemu_plugin_get_registers();
+    for (guint i = 0; i < regs->len; i++) {
+        qemu_plugin_reg_descriptor *d = &g_array_index(regs, qemu_plugin_reg_descriptor, i);
+        if (!strcmp(d->name, "cpsr")) cpsr_reg = d->handle;
+    }
+}
 
 QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_t *info, int argc, char **argv)
 {
@@ -213,6 +255,8 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_
     pcs = g_hash_table_new(g_direct_hash, g_direct_equal);
     score = qemu_plugin_scoreboard_new(sizeof(uint64_t));
     insns = qemu_plugin_scoreboard_u64(score);
+    regbuf = g_byte_array_new();
+    qemu_plugin_register_vcpu_init_cb(id, vcpu_init, NULL);
     qemu_plugin_register_vcpu_tb_trans_cb(id, tb_trans, NULL);
     qemu_plugin_register_atexit_cb(id, at_exit, NULL);
     return 0;

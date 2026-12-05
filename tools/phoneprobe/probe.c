@@ -751,6 +751,20 @@ void probe_main(void)
 	t0 = User_TickCount();
 	if (RFs_Connect(&x.fs, -1) != 0)
 		return;
+#ifdef ERRRD
+	/* QDErrRd: the empty file that makes the firmware's "App. closed" note
+	   name the panic's category and number. Nothing else is done. */
+	path(&des, nm, 0, "C:\\System\\Bootdata\\");
+	RFs_MkDirAll(&x.fs, &des);
+	path(&des, nm, 0, "C:\\System\\Bootdata\\ErrRd");
+	r = RFile_Replace(&x.out, &x.fs, &des, EFileWrite);
+	if (r == 0)
+		RFsBase_Close(&x.out);
+	show(r == 0 ? "ErrRd is on" : "ErrRd: no file");
+	User_After(3000000);
+	(void)t0; (void)size; (void)i; (void)us; (void)dchunk;
+	return;
+#else
 	for (x.drive = 'E'; x.drive >= 'C' && !x.out_ok; x.drive -= 2) {
 		path(&des, nm, x.drive, APPDIR);
 		RFs_MkDirAll(&x.fs, &des);
@@ -837,4 +851,5 @@ void probe_main(void)
 	RFsBase_Close(&x.out);
 	show(APPNAME " finished");
 	User_After(1500000);
+#endif
 }
