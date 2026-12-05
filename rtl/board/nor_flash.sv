@@ -91,7 +91,7 @@ module nor_flash #(
 	parameter int          BANKS_LOG2        = 4,
 	parameter int          CLK_HZ            = 104_000_000,
 	parameter int          PROGRAM_CLKS      = CLK_HZ / 100_000,      // 10 us
-	parameter int          PROGRAM_REAL_CLKS = CLK_HZ / 1_000_000 * 14, // 14 us: with real_pace
+	parameter int          PROGRAM_REAL_CLKS = CLK_HZ / 1_000_000 * 16, // 16 us: with real_pace
 	parameter int          SECTOR_ERASE_CLKS = CLK_HZ / 10 * 7,       // 0.7 s
 	parameter int          ERASE_WINDOW_CLKS = CLK_HZ / 20_000,       // 50 us
 	parameter bit          PROGRAM_FAIL_DQ5  = 1'b1,
@@ -104,11 +104,12 @@ module nor_flash #(
 	input  logic          nem4,
 	// A word programmed in PROGRAM_REAL_CLKS: the phone's time, as its
 	// file system shows it. QDProbe writes a file of 64 KB to C: in 63 and
-	// 71 ticks of 1/64 s on a real QD; the core, with the flash's reads at
-	// the phone's pace, takes 49 with 10 us a word and 88 with 18 us (on
-	// the board, 2026-12-04), so 14 us makes it 68. SPMark04's Contacts,
-	// 2.37 a second on the phone, is 3.00 with 10 us and 2.29 with 18: 14
-	// leaves it above the phone's.
+	// 71 ticks of 1/64 s on a real QD. The core, with the flash's reads at
+	// the phone's pace: 49 ticks with 10 us a word and 55 with 14, which is
+	// 1.5 ticks a microsecond and makes the phone's 63 about 19 us (a run
+	// with 18 us took 88: an erase fell into it). SPMark04's Contacts, 2.37
+	// a second on the phone, is 3.00 with 10 us and 2.29 with 18: 17 us by
+	// that test. 16 us keeps both at or above the phone's.
 	input  logic          real_pace,
 
 	input  logic          bus_req,
