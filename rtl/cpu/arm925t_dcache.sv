@@ -548,6 +548,7 @@ u_tlb (
         .i_mmu_en       (i_mmu_en),
         .i_inv          (i_tlb_inv),
         .i_limit        (i_small),      // ARM925T: the phone's 64 entries with the phone's caches
+        .i_walk_ok      (1'b1),         // ARM925T: WALK_GATE is the instruction side's
         .o_phy_addr     (tlb_phy_addr),
         .o_fsr          (tlb_fsr),
         .o_far          (tlb_far),

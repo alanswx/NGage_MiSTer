@@ -397,6 +397,34 @@ straight code that misses every line takes 3 clocks a line more (ifill
 10.1 against 7.1) where nothing around it leaves the count a clock to
 give back. Test `arm9_fill_gate_rtl` counts the lines filled.
 
+**No walk for a fetch that is not executed** (WALK_GATE in
+`arm925t_core`, at either cache setting: it is not a matter of timing).
+The fetch also runs through predicted branches and returns, and a
+prediction that is out of date sends it to an address the program does
+not go to. The I-TLB's tables used to be walked for such a fetch like
+for any other, and the entry stayed, for whatever the address mapped to
+at that moment. An ARM9 cannot make that entry: it fetches the two
+instructions behind the one it executes and nothing else. EKA1 counts
+on it: it moves a process's data chunks in and out of one range of
+addresses at every change of process and invalidates the D-TLB alone.
+SPMark04's FillRate runs code it has written into its heap; a predicted
+return into that code while another process was in left an I-TLB entry
+for the other process's memory at the heap's address, and the test was
+closed with KERN-EXEC 3 when it came back (on the board with TLB_64,
+2026-12-05: until then the page's own entry was nearly always still in
+the TLB, so no walk was made; the fault was in the design from the
+start). The I-TLB now walks only for a fetch that is the next
+instruction to execute: the request itself, with nothing in the fetch
+queue, decode, A, M, the skid record or W in the two clocks before and
+no fetch answered since (the TLB takes this from registers of its own;
+taken straight from the pipeline it cost the fits a quarter of a
+nanosecond). Until then the miss waits as it does while a walk runs,
+and a redirect takes it away. Test
+`arm9_itlb_spec_rtl`: a call taught to go to a page, the page given
+other memory with the D-TLB alone invalidated, the call misled there and
+taken back, the page given its memory again: the page's routine runs
+(the other one's ran before, at either setting).
+
 `arm9_phone` runs QDProbe's 28 CPU kernels, 16 passes each: with the
 account on every window is the phone's measured figure (the loop of
 subs and bne 4 clocks a pass, four taken branches 16, four multiplies
@@ -475,7 +503,9 @@ Derived from ZAP's (rtl/cpu/NOTICE):
   is stale behind the install. Test `arm9_tlb64_rtl`: 56 pages by turns
   never walk, 80 walk for 36 to 40 % of the accesses on either side and
   with sections among them (37 % by a random choice among 64; the phone
-  38 %); with "CPU caches: 32 KB" nothing is limited. On the whole core
+  38 %); with "CPU caches: 32 KB" nothing is limited.
+  `arm9_tlb64_mix_rtl` holds what the pages hold while entries go:
+  stores, loads, calls and block transfers over 192 pages. On the whole core
   (`make -C sim dfill`, t60 and t80) 3,056 of 8,160 loads from 80 pages
   walk, and a load costs 9.1 clocks more than from 60 pages (the phone
   11.0 more).

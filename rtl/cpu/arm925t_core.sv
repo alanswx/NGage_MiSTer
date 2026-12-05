@@ -235,7 +235,8 @@ output logic [1:0] o_dbg_fetch,
 // FILL_GATE: the I-cache may start a line fill; a lookup it leaves
 // unanswered now is a miss
 output logic o_instr_fill_ok,
-input logic i_icache_gate
+input logic i_icache_gate,
+output logic o_instr_walk_ok     // WALK_GATE
 
 );
 
@@ -851,6 +852,40 @@ input logic i_icache_gate
     // retires in order, so that no background return follows the younger
     // write. The mark is not matched to the load: any marked record makes
     // every such load ordered.
+    // WALK_GATE. The I-TLB's tables are walked only for a fetch that is
+    // the next instruction to execute: nothing in the fetch queue, in
+    // decode, in A, M, the skid record or W (a redirect comes in the clock
+    // its instruction is still in A or W, and takes the fetch away). The
+    // TLB registers this and asks it of two clocks running, with no fetch
+    // answered since (arm925t_tlb). The ARM9 fetches two instructions
+    // behind the one it executes, in a straight line; this pipeline
+    // fetches a dozen ahead and through predicted branches and returns,
+    // and a prediction that is out of date sends a fetch to an address
+    // the program does not go to. If the I-TLB had no entry for it the
+    // tables were walked and an entry installed for whatever the address
+    // mapped to at that moment. EKA1 moves a process's data chunks in and
+    // out of one range of addresses at every change of process and
+    // invalidates the D-TLB alone, because no program fetches from
+    // another's data: such an entry stayed. SPMark04's FillRate runs code
+    // it has written into its heap, and a predicted return into that code
+    // while another process was in, with the page's entry out of the
+    // I-TLB, had it fetch the other process's memory when it came back
+    // (KERN-EXEC 3 on the board with TLB_64, 2026-12-05; without the
+    // limit the page's own entry was nearly always still there, and no
+    // walk was made). A wrong-path fetch that needs a walk now waits like
+    // any fetch whose walk is not finished, and the redirect takes it
+    // away. With the caches as built too: this is not a matter of timing.
+    //
+    // Instructions that stand in the queue or in decode with nothing in
+    // A, M or W for 255 clocks are waiting for the fetch itself (the first
+    // half of a Thumb BL whose second half is on the next page): the walk
+    // is made then.
+    logic [7:0] walk_wait;
+    wire back_empty=!a_a_valid&&!m.valid&&!skid.valid&&!w.valid;
+    assign o_instr_walk_ok=back_empty&&(f_ahead==4'd0||walk_wait==8'hFF);
+    always_ff @(posedge i_clk)
+        if(i_reset||!back_empty||f_ahead==4'd0)walk_wait<=0;
+        else if(walk_wait!=8'hFF)walk_wait<=walk_wait+1'b1;
     wire waw_behind=(d_valid&&d_waw)||(a_a_valid&&a_waw)||(m.valid&&m.waw)||(skid.valid&&skid.waw);
     wire w_ordered=waw_behind&&w.sp&&!w.store&&!w_load_hit;
     assign defer_load=request_done&&!retry&&!resp_err&&!w.store&&((w.dest[0]==15&&!fast_pc_hit)||w.kind==SWP||w_ordered);

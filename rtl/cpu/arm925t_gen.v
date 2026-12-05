@@ -1612,7 +1612,8 @@ module arm925t_core (
 	o_dbg_stall,
 	o_dbg_fetch,
 	o_instr_fill_ok,
-	i_icache_gate
+	i_icache_gate,
+	o_instr_walk_ok
 );
 	reg _sv2v_0;
 	parameter [31:0] DATA_CACHE_SIZE = 8192;
@@ -1739,6 +1740,7 @@ module arm925t_core (
 	output wire [1:0] o_dbg_fetch;
 	output wire o_instr_fill_ok;
 	input wire i_icache_gate;
+	output wire o_instr_walk_ok;
 	wire d_ready;
 	wire d_valid;
 	wire [31:0] d_pc;
@@ -2416,6 +2418,14 @@ module arm925t_core (
 		late_err2 <= i_dcache_err2;
 		late_dat <= i_data_wb_dat;
 	end
+	reg [7:0] walk_wait;
+	wire back_empty = ((!a_a_valid && !m[544]) && !skid[544]) && !w[544];
+	assign o_instr_walk_ok = back_empty && ((f_ahead == 4'd0) || (walk_wait == 8'hff));
+	always @(posedge i_clk)
+		if ((i_reset || !back_empty) || (f_ahead == 4'd0))
+			walk_wait <= 0;
+		else if (walk_wait != 8'hff)
+			walk_wait <= walk_wait + 1'b1;
 	assign defer_load = (((request_done && !retry) && !resp_err) && !w[537]) && ((((w[92+:6] == 15) && !fast_pc_hit) || (w[8-:4] == SWP)) || w_ordered);
 	assign load_data = ((memory_state == 4'd6) || swap_write ? saved_load : (fast_pc_hit ? i_data_short_data : resp_dat));
 	wire [31:0] pc_load_data = ((memory_state == 4'd6) || swap_write ? saved_load : i_data_short_data);
@@ -5873,6 +5883,7 @@ module arm925t_dcache (
 		.i_mmu_en(i_mmu_en),
 		.i_inv(i_tlb_inv),
 		.i_limit(i_small),
+		.i_walk_ok(1'b1),
 		.o_phy_addr(tlb_phy_addr),
 		.o_fsr(tlb_fsr),
 		.o_far(tlb_far),
@@ -10011,6 +10022,7 @@ module arm925t_icache (
 	o_fill_done,
 	o_fill_fault,
 	i_fill_ok,
+	i_walk_ok,
 	o_gate,
 	o_dbg_icache,
 	i_mmu_en,
@@ -10081,6 +10093,7 @@ module arm925t_icache (
 	output wire o_fill_done;
 	output wire o_fill_fault;
 	input wire i_fill_ok;
+	input wire i_walk_ok;
 	output wire o_gate;
 	output wire [3:0] o_dbg_icache;
 	input wire i_mmu_en;
@@ -10539,6 +10552,7 @@ module arm925t_icache (
 		.i_mmu_en(i_mmu_en),
 		.i_inv(i_tlb_inv),
 		.i_limit(i_small),
+		.i_walk_ok(i_walk_ok),
 		.o_phy_addr(tlb_phy_addr),
 		.o_fsr(tlb_fsr),
 		.o_far(tlb_far),
@@ -12598,6 +12612,7 @@ module arm925t_tlb_fsm (
 	i_access,
 	i_inv,
 	i_walk,
+	i_walk_go,
 	i_fsr,
 	i_far,
 	i_cacheable,
@@ -12646,6 +12661,7 @@ module arm925t_tlb_fsm (
 	input wire i_access;
 	input wire i_inv;
 	input wire i_walk;
+	input wire i_walk_go;
 	input wire [7:0] i_fsr;
 	input wire [31:0] i_far;
 	input wire i_cacheable;
@@ -12909,7 +12925,7 @@ module arm925t_tlb_fsm (
 	end
 	assign o_phy_addr = i_phy_addr;
 	assign o_cacheable = i_cacheable;
-	assign walk = ((state_ff[IDLE] & i_mmu_en) & i_idle) & i_walk;
+	assign walk = (((state_ff[IDLE] & i_mmu_en) & i_idle) & i_walk) & i_walk_go;
 	assign examine_fsr = (((state_ff[IDLE] || state_ff[TRANSLATION_FAULT]) & i_mmu_en) & i_idle) & ~i_walk;
 	assign o_busy = walk | (~state_ff[IDLE] && (!state_ff[TRANSLATION_FAULT] || i_walk));
 	assign fault_match = (walk_fault_fsr[3:0] == FSR_SECTION_TRANSLATION_FAULT ? i_far[31:20] == address[31:20] : i_far[31:10] == address[31:10]);
@@ -12951,7 +12967,7 @@ module arm925t_tlb_fsm (
 				wb_stb_nxt = 0;
 				wb_cyc_nxt = 0;
 				wb_sel_nxt = 0;
-				state_nxt = ((i_mmu_en && i_idle) && i_walk ? 2 : state_ff);
+				state_nxt = (((i_mmu_en && i_idle) && i_walk) && i_walk_go ? 2 : state_ff);
 			end
 			state_ff[PRE_FETCH_L1_DESC_0]: begin
 				wb_stb_nxt = 1'd1;
@@ -13065,6 +13081,7 @@ module arm925t_tlb (
 	i_mmu_en,
 	i_inv,
 	i_limit,
+	i_walk_ok,
 	o_phy_addr,
 	o_fsr,
 	o_far,
@@ -13112,6 +13129,7 @@ module arm925t_tlb (
 	input wire i_mmu_en;
 	input wire i_inv;
 	input wire i_limit;
+	input wire i_walk_ok;
 	output wire [31:0] o_phy_addr;
 	output wire [7:0] o_fsr;
 	output wire [31:0] o_far;
@@ -13341,6 +13359,15 @@ module arm925t_tlb (
 	wire [31:0] walk_va;
 	wire fsm_busy;
 	reg check_stale;
+	reg walk_ok_q1;
+	reg walk_ok_q2;
+	reg answered_q;
+	always @(posedge i_clk) begin
+		walk_ok_q1 <= i_walk_ok;
+		walk_ok_q2 <= walk_ok_q1;
+		answered_q <= i_access_done;
+	end
+	wire walk_go = CHECK_WALK || (((walk_ok_q1 && walk_ok_q2) && !answered_q) && i_access);
 	wire setlb_drop;
 	wire lptlb_drop;
 	wire fptlb_drop;
@@ -13633,6 +13660,7 @@ module arm925t_tlb (
 		.i_baddr(i_baddr),
 		.i_address((CHECK_WALK ? walk_va : i_address)),
 		.i_walk(walk && !check_stale),
+		.i_walk_go(walk_go),
 		.i_fsr(fsr),
 		.i_far(far),
 		.i_cacheable(cacheable),
@@ -13681,7 +13709,7 @@ module arm925t_tlb (
 			check_stale <= 1'b1;
 		else if (!i_hold)
 			check_stale <= (CHECK_WALK && read_other) && (i_rd_check || i_wr_check);
-	assign o_busy = fsm_busy || ((check_stale && walk) && i_mmu_en);
+	assign o_busy = fsm_busy || (((check_stale || !walk_go) && walk) && i_mmu_en);
 	localparam [31:0] T64_IDX_W = $clog2(max(SECTION_TLB_ENTRIES, LPAGE_TLB_ENTRIES, SPAGE_TLB_ENTRIES, FPAGE_TLB_ENTRIES));
 	localparam [31:0] T64_WAY_W = (SPAGE_TLB_WAYS > 1 ? $clog2(SPAGE_TLB_WAYS) : 32'd1);
 	localparam [31:0] T64_LOC_W = (2 + T64_WAY_W) + T64_IDX_W;
@@ -14382,6 +14410,7 @@ module arm925t_top (
 	wire icache_fill_fault;
 	wire instr_fill_ok;
 	wire icache_gate;
+	wire instr_walk_ok;
 	wire cpu_dwe_check;
 	wire cpu_dre_check;
 	wire s_reset;
@@ -14439,6 +14468,7 @@ module arm925t_top (
 		.o_dbg_fetch(dbg_fetch),
 		.o_instr_fill_ok(instr_fill_ok),
 		.i_icache_gate(icache_gate),
+		.o_instr_walk_ok(instr_walk_ok),
 		.o_data_stall(arm9_data_stall),
 		.i_data_fill_busy(data_fill_busy),
 		.i_data_post_full(data_post_full),
@@ -14714,6 +14744,7 @@ module arm925t_top (
 		.o_err2(icache_err2),
 		.o_fill_pending(icache_fill_pending),
 		.i_fill_ok(instr_fill_ok),
+		.i_walk_ok(instr_walk_ok),
 		.o_gate(icache_gate),
 		.o_fill_done(icache_fill_done),
 		.o_fill_fault(icache_fill_fault),

@@ -223,11 +223,151 @@ start:
 	mov	r0, #'\n'
 	bl	putc
 	b	1b
-2:	ldr	r0, =s_done
+2:	bl	mix
+	movs	r7, r0
+	ldreq	r0, =s_mixok
+	ldrne	r0, =s_mixbad
+	bl	puts
+	cmp	r7, #0
+	beq	3f
+	mov	r0, r7
+	bl	puthex
+	mov	r0, #'\n'
+	bl	putc
+3:	ldr	r0, =s_done
 	bl	puts
 	ldr	r0, =s_end
 	bl	puts
 1:	b	1b
+
+@ More pages than the phone's TLB holds, in use as a program uses them
+@ (arm925t_tlb, TLB_64; the CPU bench's arm9_tlb64_mix_rtl on the whole
+@ core, where the walker's reads go through the memory bus at the phone's
+@ pace between the caches' own). MIXPAGES pages of data in megabyte 0 at
+@ TWV, each word its page's number and its own offset, and as many pages
+@ of code in megabyte 1, each with a routine that returns its page's
+@ number. MIXTURNS turns by a shift register's choice: a word stored (its
+@ own value), another page's word loaded and compared, a third page's
+@ routine called and its answer compared, and every eighth turn four words
+@ stored and loaded back across a line's end; then every word of every
+@ page once more. Returns r0 = 0, or the turn with bit 31 set.
+	.equ	MIXPAGES, 96
+	.equ	MIXTURNS, 3000
+	.macro	CHOOSE
+	movs	r8, r8, lsr #1
+	eorcs	r8, r8, r9
+	and	r0, r8, #0x7F
+	cmp	r0, #MIXPAGES
+	subhs	r0, r0, #MIXPAGES
+	.endm
+mix:
+	stmfd	sp!, {r4-r11, lr}
+	mov	r2, #0
+1:	ldr	r0, =TWV
+	add	r0, r0, r2, lsl #12
+	mov	r3, #0
+2:	orr	r1, r3, r2, lsl #24
+	str	r1, [r0, r3]
+	add	r3, r3, #4
+	cmp	r3, #0x1000
+	bne	2b
+	ldr	r0, =(TWV + 0x100000)
+	add	r0, r0, r2, lsl #12
+	and	r3, r2, #31
+	add	r0, r0, r3, lsl #6
+	ldr	r1, =0xE3A00000			@ mov r0, #page
+	orr	r1, r1, r2
+	str	r1, [r0]
+	ldr	r1, =0xE2800C01			@ add r0, r0, #0x100
+	str	r1, [r0, #4]
+	ldr	r1, =0xE1A0F00E			@ mov pc, lr
+	str	r1, [r0, #8]
+	mov	r1, #0
+	mov	r3, #12
+3:	str	r1, [r0, r3]
+	add	r3, r3, #4
+	cmp	r3, #64
+	bne	3b
+	add	r2, r2, #1
+	cmp	r2, #MIXPAGES
+	bne	1b
+	mov	r0, #0
+	mcr	p15, 0, r0, c7, c10, 0		@ the routines into the memory
+	mcr	p15, 0, r0, c7, c10, 4
+	mcr	p15, 0, r0, c7, c5, 0
+	ldr	r8, =0xACE1
+	ldr	r9, =0xB400
+	ldr	r10, =TWV
+	mov	r7, #0
+4:	CHOOSE					@ a store of the word's own value
+	and	r2, r8, #0xFC0
+	orr	r2, r2, #0x8
+	orr	r1, r2, r0, lsl #24
+	add	r3, r10, r0, lsl #12
+	str	r1, [r3, r2]
+	CHOOSE					@ a load from another page
+	mov	r2, r8, lsr #4
+	and	r2, r2, #0xFF0
+	orr	r2, r2, #0x4
+	add	r3, r10, r0, lsl #12
+	ldr	r1, [r3, r2]
+	orr	r3, r2, r0, lsl #24
+	cmp	r1, r3
+	bne	8f
+	CHOOSE					@ a call into a third
+	mov	r6, r0
+	add	r3, r10, #0x100000
+	add	r3, r3, r0, lsl #12
+	and	r2, r0, #31
+	add	r3, r3, r2, lsl #6
+	mov	lr, pc
+	mov	pc, r3
+	sub	r0, r0, #0x100
+	cmp	r0, r6
+	bne	8f
+	tst	r7, #7
+	bne	5f
+	CHOOSE					@ four words across a line's end
+	and	r2, r8, #0xF00
+	orr	r2, r2, #0x38
+	add	r3, r10, r0, lsl #12
+	add	r3, r3, r2
+	orr	r1, r2, r0, lsl #24
+	add	r6, r1, #4
+	add	r12, r1, #8
+	add	lr, r1, #12
+	stmia	r3, {r1, r6, r12, lr}
+	ldmia	r3, {r0, r2, r6, r12}
+	cmp	r0, r1
+	addeq	r1, r1, #4
+	cmpeq	r2, r1
+	addeq	r1, r1, #4
+	cmpeq	r6, r1
+	addeq	r1, r1, #4
+	cmpeq	r12, r1
+	bne	8f
+5:	add	r7, r7, #1
+	ldr	r0, =MIXTURNS
+	cmp	r7, r0
+	bne	4b
+	mov	r2, #0				@ every word once more
+6:	add	r0, r10, r2, lsl #12
+	mov	r3, #0
+7:	ldr	r1, [r0, r3]
+	orr	r6, r3, r2, lsl #24
+	cmp	r1, r6
+	bne	8f
+	add	r3, r3, #4
+	cmp	r3, #0x1000
+	bne	7b
+	add	r2, r2, #1
+	cmp	r2, #MIXPAGES
+	bne	6b
+	mov	r0, #0
+	ldmfd	sp!, {r4-r11, pc}
+8:	orr	r0, r7, #0x80000000
+	ldmfd	sp!, {r4-r11, pc}
+	.ltorg
 
 @ r5 = the loop. Both caches' data are put out first (the D-cache
 @ invalidated, so every line of the buffers is absent), then the loop is
@@ -589,6 +729,8 @@ n_t60:	.asciz	"t60"
 n_t80:	.asciz	"t80"
 s_hello: .asciz	"dfill: start\n"
 s_name:	.asciz	"dfill: "
+s_mixok: .asciz	"dfill: mix ok\n"
+s_mixbad: .asciz "dfill: mix FAILED "
 s_done:	.asciz	"dfill: done\n"
 s_exc:	.asciz	"dfill: exception\n"
 s_end:	.asciz	"\n#END\n"

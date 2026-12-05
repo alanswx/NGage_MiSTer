@@ -13463,14 +13463,17 @@ FillRate's window, as a share of the phone's time:
   (`model/plugins/hotblocks.c`): half the window's instructions are ARM
   code in the heap at 0x0042xxxx, a third in the engine's own code at
   0xFFExxxxx, 7 % in the ROM. One block of 60 instructions, a pixel of
-  two textures, is 26 % of them. The kernel empties the I-cache 46,900
-  times in the window's 8 s (`model/plugins/icsim.c`; its two such
-  instructions are at ekern 0x50323414, behind the invalidation of both
-  TLBs, and at 0x50323508: which of them it is was not counted), and
-  the phone's I-cache fills 1.88
-  million lines in it, a quarter from the ROM: 29 % at the target of a
-  taken branch, half three or more instructions behind the last branch,
-  19 % sixteen or more. The data side a second: 14.6 million loads, 5.5
+  two textures, is 26 % of them. (Written here at first: "the kernel
+  empties the I-cache 46,900 times in the window's 8 s". Wrong, found
+  2026-12-05: `model/plugins/icsim.c` counted the kernel's conditional
+  invalidation at every pass, also when its condition failed; QEMU
+  calls a plugin for a conditional instruction whether or not it runs.
+  With the condition checked the I-cache is emptied 19 times in the
+  test's 14 s, the D-TLB 88 times a second and the I-TLB by entry 17
+  times a second.) The phone's I-cache fills 177,000 lines a second in
+  the test (2.8 in 1,000 instructions), a quarter from the ROM: 29 % at
+  the target of a taken branch, half three or more instructions behind
+  the last branch, 19 % sixteen or more. The data side a second: 14.6 million loads, 5.5
   million stores, 0.46 million load misses with the phone's 8 KB and
   1.6 million stores to lines that are not in the cache.
 
@@ -13657,8 +13660,10 @@ b129936).
   game's start by enough to matter. Where: what the flash's speed had
   been hiding. A line of code that is not in the cache costs this
   pipeline more than the ARM9 wherever it comes from (QDProbe's cold
-  call in RAM 54,200 clocks against 42,000), the kernel empties both
-  TLBs and the I-cache at every change of process, and a walk of the
+  call in RAM 54,200 clocks against 42,000), the kernel empties the
+  D-TLB at every change of process (and, it was written here, the
+  I-cache: it does not, see the correction of 2026-12-05 above), and a
+  walk of the
   tables took up to 46.7 clocks here where the phone's takes 28.7 (45
   in one of its two runs), twice over on the instruction side (both
   below).
@@ -13800,4 +13805,147 @@ brackets.
   on the direction: 3.00 a second with 10 us, 2.29 with 18, the phone
   2.37 (17 us by that test alone; 14 keeps the core above the phone).
   `PROGRAM_REAL_CLKS` is 14 us from the next build on.
+
+## 2026-12-05
+
+**Games with "Flash: Real", and what closes Tony Hawk** (2180a92, seed
+6, from RAM).
+- `tools/phoneprobe` builds a third program, QDErrRd.app, which makes
+  the empty file C:\System\Bootdata\ErrRd and does nothing else. With
+  that file the firmware's "App. closed" note names the panic.
+- Tony Hawk's note is **ViewSrv 11**: the view server closed the game
+  for not answering it in time. A deadline missed, not a fault.
+- Seven more games, each started from its card with "Flash: Real" and
+  watched for 57 s: Sonic N, Asphalt, Rayman 3, Sega Rally, Super Monkey
+  Ball and King of Fighters reach their titles and demonstrations;
+  Bomberman its title, then a black screen from 40 s on (no reference
+  with Fast yet). None is closed.
+- Tony Hawk's title in the model (`NGAGE_ICSIM`, `NGAGE_BTBSIM`,
+  `NGAGE_EXCLOG`, guest seconds 100 to 116): the CPU is never idle;
+  10,800 kernel calls a second, the D-TLB and I-TLB invalidated 945
+  times a second, the I-cache about once; 4.95 code lines filled in
+  1,000 instructions with the phone's cache, 69 % from the ROM, which
+  at 46 clocks a line is about a tenth of the phone's time. Its start
+  (80.5 to 92): 28,200 kernel calls a second and 103 loops a second that
+  clean and invalidate the whole D-cache line by line.
+- The instruction-cache plugin had counted the kernel's conditional
+  invalidation at every pass (corrected in the log of 2026-12-04 and
+  in `icsim.c`).
+
+**TLB_64 on the board: QDProbe right, SPMark04 closed** (ca38b93, seed
+70 of twenty: -1.853 / -1.909 ns, the twenty's worse corner on average
+-2.332; 514 of 553 M10K blocks, 19 more).
+- QDProbe with "Flash: Real"
+  (`core-tlb64-seed70-flashreal-20261205.txt`), the phone in brackets:
+  loads from 64 pages by turns 2.73 clocks (2.75), from 65 pages 3.67
+  (3.70), 72 pages 12.1 (9.2), 128 pages 39.1 (26.3), 384 pages 47.7
+  (31.4). The share of loads that walk is the phone's at every count;
+  a walk is 45 clocks here, which the phone's first run had and its
+  second (the one in brackets) had 28.7: the tables in one bank of the
+  SDRAM or in two. Code pages miss from 66 on (the phone from 64), at
+  24 clocks a walk by the same reckoning.
+- The file of 64 KB written to C: took 55 ticks with 14 us a word. With
+  10 us it was 49, so a microsecond is 1.5 ticks and the phone's 63 is
+  19 us; the 88 of the run with 18 us had something else in it (an
+  erase, by its size). SPMark04's Contacts says 17 us. The word is 16 us
+  from here on, which keeps both at or above the phone's.
+- **SPMark04 was closed with KERN-EXEC 3** at the end of 3D Game or the
+  start of FillRate, with the flash at either pace. Controls: the same
+  file without the ErrRd marker, the same; seed 100 of the same
+  netlist, the same; the build before (2180a92) with the marker runs
+  the tests (8.52, 1.80, 28.89, 37.37). So the netlist, not the fit.
+- In simulation the limit was not to be faulted: the CPU suite with the
+  limit cut to four entries passes all but the three tests that count
+  walks; a new test of stores, loads, calls and block transfers over 192
+  pages with what every page holds checked (`arm9_tlb64_mix_rtl`)
+  passes, and so does the same on the whole core at the bus's pace (a
+  new stage of `make -C sim dfill`).
+
+**The cause: walks for fetches that are not executed** (WALK_GATE).
+- FillRate runs code that it has written into its heap. The heap is a
+  data chunk; EKA1 moves a process's data chunks in and out of one
+  range of addresses at every change of process (88 times a second in
+  FillRate) and invalidates the D-TLB only. It may: an ARM9 fetches the
+  two instructions behind the one it executes and nothing else, so no
+  I-TLB entry for another process's data can exist.
+- This pipeline fetches through predicted branches and returns. With a
+  prediction that is out of date (the return stack and the table are
+  kept across a change of process) a fetch goes to an address of the
+  heap while another process is in; if the I-TLB had no entry for the
+  page, the tables were walked and the entry installed, for the other
+  process's memory. Back in SPMark04 the entry was still there and its
+  code was fetched from that memory.
+- Without the limit the page's own entry was nearly always still held
+  (the kernel invalidates the I-TLB by entry only, 17 times a second
+  there), so no walk was made: the fault is as old as the predictor,
+  and showed once entries were dropped at every install.
+- `arm9_itlb_spec_rtl` shows it on the tree before the change at either
+  cache setting: a call taught to go to a page, the page given other
+  memory behind an invalidation of the D-TLB alone, the call misled
+  there and taken back, the page given its memory again: the other
+  memory's routine ran, and one walk had been made for the misled
+  fetch.
+- The change: the I-TLB's tables are walked only for a fetch that is
+  the next instruction to execute, nothing in the fetch queue, decode,
+  A, M, the skid record or W for two clocks (`arm925t_core`,
+  `o_instr_walk_ok`; the TLB is busy until then, as during a walk).
+  The test's routine is the page's own and no walk is made for the
+  misled fetch.
+- What the first full run of the checks found in it: a walk that waits
+  must still let a failed walk's answer through (the walker's fault
+  state takes the plain miss; only the start of a walk is gated), and on
+  the instruction side a walk starts only for the request itself. The
+  check also runs for the address behind a request while the request is
+  replayed, and a walk used to start for that one too; with walks
+  waiting for the pipeline it was always that one that started, and the
+  request's own never did (`mmu_fault_retry`, a fetch at the last word
+  of a mapped megabyte, hung at two of the three latencies).
+
+**How far Tony Hawk's start is from the view server's limit** (a build
+for this alone, 72e4de0 on ca38b93, never merged: the pace of a flash
+line and the cycle account by spare bits of the saved settings; seed 70,
+from RAM, the ErrRd marker set). With "Flash: Real" and a flash line of
+46 clocks at the CPU (the phone's), 43 and 40: closed with ViewSrv 11
+between 22 and 24 s after its start, each time. With 34 clocks: not
+closed in 57 s. With 46 clocks and the cycle account off (the pipeline
+as fast as it goes, the phone's caches): closed.
+- So it is not the instructions' cycle counts that make the core late
+  there, and the distance is what six to twelve clocks a ROM line come
+  to over that start: by the model's count of lines (2.9 from the ROM in
+  1,000 instructions) one to two per cent of some 20 s.
+- The start makes 28,000 kernel calls a second and cleans and
+  invalidates the whole D-cache, a line an operation, 103 times a
+  second: 52,600 CP15 writes a second, each of which this pipeline
+  carries out with everything behind it waiting and fetched again.
+- **What a CP15 write costs here** (a loop of 256 around each on the CPU
+  bench, less the loop): clean and invalidate a D line by index
+  (c7,c14,2) 38 clocks, and 74 with the caches as built; drain the write
+  buffer, write the domain register, invalidate the D-TLB 17 each;
+  invalidate the I-TLB 23; clean a D line by address 27; invalidate an I
+  line by address 44; an MRC 5. Of the 38, about 17 are any MCR's (it
+  waits in W, the operation is carried out, and the pipeline behind is
+  emptied and fetched again), and 21 the line's: two ways one after the
+  other, each four clocks of waiting for the tag RAM's read, a check and
+  the invalidation.
+- At 52,600 a second that is 2.0 million clocks, 1.9 % of the time of
+  Tony Hawk's start; what a real ARM925T takes for the operation is not
+  known (an MCR is a few cycles), and the distance to the view server's
+  limit measured above is 1.0 to 1.9 million clocks a second. So this is
+  where the start is lost, by all that is measured. In the title's loop
+  the same operations are 0.2 % and in SPMark04's FillRate 0.1 %.
+- The walk gate as first written cost the fits a quarter of a
+  nanosecond on twenty seeds (worse corner on average -2.570 against
+  -2.332, 6,400 failing endpoints against 4,700): its signal ran from
+  the far end of the pipeline and decode's queue into what a walk's
+  start feeds. The TLB now takes it through registers of its own: empty
+  in the last two clocks and no fetch answered in the last one, which
+  is the same statement, since nothing but an answered fetch puts an
+  instruction into the pipeline.
+- Checks of the gate in both forms: the CPU suite's four runs (411 each,
+  with the two new tests), units and proofs, lint, `make test` (twenty
+  benches), flashcopy 8,031,441 clocks (unchanged), dfill with its new
+  stage, the bus bench. Twenty seeds of the second form: worse corner on
+  average -2.393 ns, best -1.870 (seed 70); 514 of 553 M10K blocks.
+- Not yet on the board: the MiSTer went off the network after the last
+  run of the night (it was at its menu, the run's files removed).
 

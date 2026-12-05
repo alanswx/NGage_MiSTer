@@ -86,6 +86,12 @@ input   logic            i_inv,
 // only under reset, as the caches' i_small, which it is given.
 input   logic            i_limit,
 
+// ARM925T, WALK_GATE (arm925t_core): nothing stands between the fetch and
+// the end of the pipeline, so a walk for the request is a walk for the
+// next instruction to execute. The instruction side walks only then; a
+// miss waits meanwhile as it does while a walk runs (the TLB is busy).
+input   logic            i_walk_ok,
+
 // To cache FSM.
 output  logic    [31:0]  o_phy_addr,
 output  logic    [7:0]   o_fsr,
@@ -136,6 +142,26 @@ logic                            fptlb_ren, fptlb_ren_pre, fptlb_wen;
 logic                            walk;
 logic [31:0]                     walk_va;
 logic                            fsm_busy, check_stale;
+// ARM925T, WALK_GATE: a walk may start. On the instruction side only for
+// the request itself: the check also runs for the address behind it while
+// a request is replayed, and a walk for that one is a walk for a fetch
+// that may never be made (it also kept the request's own walk from ever
+// starting, once walks waited for the pipeline: mmu_fault_retry).
+//
+// i_walk_ok comes from the far end of the pipeline, and what a walk's start
+// feeds (busy, the cache's answer, the fetch) is among the core's slowest
+// paths, so it is used from registers here: empty in the last two clocks
+// and no fetch answered in the last one. Nothing but an answered fetch
+// puts an instruction into the pipeline, so it is still empty now.
+logic                            walk_ok_q1, walk_ok_q2, answered_q;
+always_ff @ ( posedge i_clk )
+begin
+        walk_ok_q1 <= i_walk_ok;
+        walk_ok_q2 <= walk_ok_q1;
+        answered_q <= i_access_done;
+end
+wire                             walk_go = CHECK_WALK ||
+                                           (walk_ok_q1 && walk_ok_q2 && !answered_q && i_access);
 logic                            setlb_drop, lptlb_drop, fptlb_drop;      // TLB_64
 logic                            setlb_dropped, lptlb_dropped, fptlb_dropped;
 logic [SPAGE_TLB_WAYS-1:0]       sptlb_drop, sptlb_dropped;
@@ -521,6 +547,7 @@ arm925t_tlb_fsm #(
 .i_baddr        (i_baddr),
 .i_address      (CHECK_WALK ? walk_va : i_address),
 .i_walk         (walk && !check_stale),
+.i_walk_go      (walk_go),
 .i_fsr          (fsr),
 .i_far          (far),
 .i_cacheable    (cacheable),
@@ -606,7 +633,7 @@ always_ff @(posedge i_clk)
         else if (setlb_wen || sptlb_wen || lptlb_wen || fptlb_wen || (CHECK_WALK && o_fault && i_access_done)) check_stale <= 1'b1;
         else if (!i_hold) check_stale <= CHECK_WALK && read_other && (i_rd_check || i_wr_check);
 
-assign o_busy = fsm_busy || (check_stale && walk && i_mmu_en);
+assign o_busy = fsm_busy || ((check_stale || !walk_go) && walk && i_mmu_en);
 
 // ----------------------------------------------------------------------------
 // ARM925T, TLB_64: the phone's 64 entries.

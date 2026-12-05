@@ -144,15 +144,30 @@ needs looking at again under the original NOS before it is worked on.
   the board with Real the probe's loads from the ROM take 50.6 clocks a
   line (51.0), and a system call with none of its code in the cache 785
   clocks more than without (804).
-- [ ] **With "Flash: Real" the core is slower than the phone where code
-  is not in the cache**, which the flash's speed had hidden: SPMark04's
-  2D Image 36.75 fps against the phone's 37.33, and Tony Hawk shows
-  "App. closed THPS" over its title 22 to 25 s after its start (the game
-  goes on behind the note; nothing of the kind with Fast). So Fast is
-  the menu's default until the CPU's side is done: a code line that is
-  not in the cache costs the pipeline more than the ARM9 (the entries
-  under "slower than the phone" below), and the walks of the tables did
-  (above).
+- [ ] **With "Flash: Real" the core is slower than the phone in places
+  the flash's speed had hidden**: SPMark04's 2D Image 36.83 fps against
+  the phone's 37.33, and Tony Hawk is closed with ViewSrv 11 between 22
+  and 24 s after its start (the view server's limit missed; nothing of
+  the kind with Fast, and seven other games start). So Fast is the
+  menu's default. Measured 2026-12-05 on a build with the flash's pace
+  adjustable: Tony Hawk is closed with a flash line of 46, 43 and 40
+  clocks and not with 34, and still with 46 and the cycle account off:
+  1.0 to 1.9 million clocks a second too many in that start, and not
+  the instructions' cycle counts.
+- [ ] **A CP15 write costs 17 clocks here and more** (the pipeline
+  behind it is emptied and fetched again): clean and invalidate a D
+  line by index 38 (74 with the caches as built), by address 27, the
+  write buffer drained, the domain register, the D-TLB 17 each, the
+  I-TLB 23. EKA1 cleans and invalidates the whole D-cache a line an
+  operation behind a move of chunks: 52,600 operations a second in Tony
+  Hawk's start, 2.0 million clocks, which is the start's whole distance
+  to the view server's limit. To do: the two ways of a set in one visit
+  and without the four clocks of waiting each (about 13 clocks less);
+  then no emptying of the pipeline behind an operation that changes
+  nothing a fetched instruction depends on (the D-cache's and the write
+  buffer's), with the memory accesses behind it looked up again. What
+  the phone takes for one is not known: a QDProbe row cannot ask it
+  (user mode), a row that times a call to another process could.
 - [x] SDRAM bus timing. Measured on the phone: a line 20.4 to 20.9 clocks
   (28.5 after a row change) against 13.6 to 17.5 (22.9) here; a store
   6.1 a word against 3.1; a dirty line's write-back 32 against 8.5 to
@@ -176,14 +191,15 @@ needs looking at again under the original NOS before it is worked on.
   figure from the phone since 2026-12-04: QDProbe writes a file of 64 KB
   to C: in 63 and 71 ticks of 1/64 s there; on the board, with the
   flash's reads at the phone's pace, in 49 with the assumed 10 us a word
-  and in 88 with 18 us, and SPMark04's Contacts (the phone 2.37 a
-  second) is 3.00 and 2.29. So "Flash: Real" programs a word in 14 us
-  (`rtl/board/nor_flash.sv`, real_pace), which should make the file 68
-  ticks and leave Contacts above the phone's; Fast keeps 10 us. The 14
-  is not yet on the board. Calendar and Disk Access are still 2.7 and
-  6.5 times the phone's with Real (6.27 and 17.30): the erase time (0.7 s
-  a sector, assumed) has no figure, and the card's clock is the user's
-  choice.
+  and in 55 with 14 (1.5 ticks a microsecond: the phone's 63 is 19 us;
+  a run with 18 us took 88, with an erase in it), and SPMark04's
+  Contacts (the phone 2.37 a second) is 3.00 with 10 us and 2.29 with
+  18 (17 us). "Flash: Real" programs a word in 16 us
+  (`rtl/board/nor_flash.sv`, real_pace), which keeps both at or above
+  the phone's; Fast keeps 10 us. The 16 is not yet on the board.
+  Calendar and Disk Access are still 2.7 and 6.5 times the phone's with
+  Real (6.27 and 17.30): the erase time (0.7 s a sector, assumed) has no
+  figure, and the card's clock is the user's choice.
 - [x] CPU cycle timing: no branch predictor on the phone (a taken branch
   3, bl and return 6, here 1 and 2), MUL of 3 to 6 and long multiplies of
   4 to 7 (here 2). Since 2026-12-04 (branch `accuracy`, ACCOUNT in
@@ -199,9 +215,11 @@ needs looking at again under the original NOS before it is worked on.
   a second walk. Since 2026-12-04 an install makes the registered check
   stale on both sides and no walk starts on a stale check
   (`arm925t_tlb`; `arm9_tlb_assoc_rtl` holds that code and data make the
-  same number of walks). The kernel empties both TLBs at every change of
-  process, about 5,900 times a second in SPMark04's FillRate, so every
-  code page used behind one was walked twice. Not yet on the board.
+  same number of walks). On the board since 2026-12-04 (2180a92). (The
+  rate given here at first, "both TLBs emptied 5,900 times a second in
+  FillRate", came from a plugin that counted a conditional instruction
+  when it did not run: the I-TLB is emptied by entry 17 times a second
+  there, the D-TLB 88 times.)
 - [x] A walk of the tables cost more than the phone's: 46.7 clocks for a
   small page (`make -C sim dfill`, tw3) against 28.7 on the phone, and
   45 in one of its two runs. Two causes, both in the memory, mended
@@ -219,7 +237,23 @@ needs looking at again under the original NOS before it is worked on.
   Since 2026-12-04 (TLB_64 in docs/CPU.md) a side's buffers hold 64
   entries between them with the phone's caches, the entry to go taken
   by chance: `arm9_tlb64_rtl`, 56 pages never walk and 80 walk for 36 to
-  40 % of the accesses (the phone 38 %). Not yet on the board.
+  40 % of the accesses (the phone 38 %). On the board (ca38b93, seed
+  70) QDProbe's data pages miss from 65 on at the phone's rates (3.7
+  clocks a load with 65 pages against 3.70, and 45 clocks a walk, the
+  phone's first run), the code pages from 66 on; SPMark04 was closed
+  with KERN-EXEC 3 on that build, which was the entry below.
+- [x] **The I-TLB's tables were walked for fetches the program never
+  made** (a predicted branch or return that is out of date), and the
+  entry stayed for whatever the address mapped to then. EKA1 invalidates
+  only the D-TLB when it moves data chunks at a change of process, so
+  such an entry for another process's memory survived: SPMark04's
+  FillRate, which runs code in its heap, was closed with KERN-EXEC 3 on
+  the board once the TLB dropped entries (2026-12-05). In the design
+  from the start, at either cache setting; seen only with TLB_64 because
+  the right entry was otherwise nearly always still held. Since
+  2026-12-05 (WALK_GATE in docs/CPU.md) the I-TLB walks only for a
+  fetch that is the next instruction to execute (`arm9_itlb_spec_rtl`).
+  Not yet on the board.
 - [ ] Section, large-page and tiny-page TLBs are still one way: two
   sections 64 MB apart put each other out at every access, which the
   phone's fully associative TLB does not do. Not measured in the

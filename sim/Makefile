@@ -300,6 +300,7 @@ dfill: $(BUILD)/coreboot/Vemu $(DF_DIR)/cs0.bin
 		--until '#END' --cycles 200000000 --progress 0 $(DF_ARGS) > $(DF_DIR)/run.log
 	cat $(DF_DIR)/kern.log
 	grep -q 'dfill: done' $(DF_DIR)/kern.log
+	grep -q 'dfill: mix ok' $(DF_DIR)/kern.log
 
 # Exercise the firmware bench's HPS adapter without firmware images.
 hps-read-test: $(BUILD)/coreboot/Vemu
