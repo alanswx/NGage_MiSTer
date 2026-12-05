@@ -13614,3 +13614,106 @@ b129936).
   random bit (9.0 against 8.5), and the pairs still a clock over the
   ARM9 in `arm9_pairs`.
 
+**The flash at the phone's pace** (e6d5592; item 4 of the list).
+- `upp_bus` holds a line read of the flash to the phone's time when
+  `flash_real` is set: the first word no earlier than 11 clocks after
+  the request and each further one 10 later, counted from the request,
+  so that a line the core first has to fetch from its DDR3 store ends
+  when any other does. Reads outside bursts go through the halfword
+  engine as before (6 to 7 clocks a halfword, more than the phone's line
+  gives one). The menu has "Flash" with Real and Fast.
+- In simulation (`make -C sim dfill`, three new loops of loads from the
+  flash): a line 46.0 clocks at the CPU, 16 or 256 bytes apart alike (the
+  phone 46.7 and 45.9); 11.0 and 27.0 with Fast. A line of code 42.1
+  (10.0). flashcopy 8,282,972 clocks against 8,031,652.
+- Twenty seeds: worse corner mean -2.536 ns, best -2.010 (seed 1337); the
+  trees before had -2.29 and -1.85. None of the pace's registers is on a
+  failing path (the worst are the CPU's usual ones), so this is taken
+  for the netlist's draw. Seed 110 has a hold slack of -0.073 ns at one
+  corner.
+- On the board with Real (seed 1337, from RAM;
+  `core-flash-seed1337-flashreal-20261204.txt`), the phone in brackets.
+  QDProbe: loads from the ROM 16.4 clocks a word and 50.6 a line (16.5
+  and 51.0 to 51.8; 7.8 and 16.0 before). A call of User::TickCount
+  with none of its code in the cache 785 clocks more than the sled
+  alone (804), Mem::Copy 982 (1,286). A file of 64 KB written to C: in
+  49 ticks (63 and 71; 43 and 44 with the fast reads), read in 3 (6 and
+  9).
+- SPMark04 with Real: 3D Game 8.31 fps (8.05), FillRate 1.73 (1.73),
+  PolyCount 28.13 (27.52), 2D Image 36.75 (37.33), Image Scaling 1.61
+  (1.58), JPEG 165.63 (156.78). 2D Image is under the phone's by 1.6 %.
+  With Fast the figures of the build before (8.44, 1.73, 28.35, 37.41,
+  1.68, 169.71), and with 32 KB and Fast 9.93, 1.87, 40.81, 38.36, 2.07,
+  186.80. The phone starts in the same time with either (the idle
+  screen in the capture 65 s after the core's load, as before).
+- **Tony Hawk with Real: "App. closed THPS".** Its title is up 16.6 s
+  after the start from the menu with either setting; with Real a note
+  "App. closed THPS" lies over it from between 22 and 25 s on, with Fast
+  none in 57 s. The game goes on behind the note (it takes the next key,
+  which threw the test's key script off). This has the look of the view
+  server's patience with an application that does not answer it (the
+  log of 2026-10-20 has the same from Phone.app), so with the flash at
+  the phone's pace the core is slower than the phone somewhere in a
+  game's start by enough to matter. Where: what the flash's speed had
+  been hiding. A line of code that is not in the cache costs this
+  pipeline more than the ARM9 wherever it comes from (QDProbe's cold
+  call in RAM 54,200 clocks against 42,000), the kernel empties both
+  TLBs and the I-cache at every change of process, and a walk of the
+  tables took up to 46.7 clocks here where the phone's takes 28.7 (45
+  in one of its two runs), twice over on the instruction side (both
+  below).
+
+**The instruction side's second walk** (788a44c). After a TLB miss the
+fetch address behind the walk is checked in the install's clock with the
+entry from before, and on the instruction side that check started a
+second walk (known since 2026-11-15). An install now makes the
+registered check stale on both sides and no walk starts on a stale
+check. `arm9_tlb_assoc_rtl`: three and four code pages of one set make
+48 and 64 walks in sixteen passes, as the data side's, where they made
+96 and 128. (Switching all of the data side's CHECK_WALK on for the
+instruction side was tried first and ran three tests off their code:
+its buffers then read through the cache's holds, which the instruction
+cache does not expect.) Checks: the CPU suite's four runs (402 tests
+each), units, lint, `make test`, the benches.
+
+**What a walk costs, and the SDRAM's banks** (836ff8c). The fill bench
+got a pair of loops for it: three small pages a megabyte apart that
+share a set of the TLB, read by turns, so that every load walks two
+levels, less the same loads from three sets. 46.7 clocks a walk. The
+phone's, from QDProbe's d.tlb rows beyond 64 pages: 28.7, and 45 in the
+first of its two runs.
+- The bus log has a walk's two reads, the megabyte's first-level entry
+  and the page's second-level entry, and nothing between them. The pace
+  charged each a change of row: it knew one open row in all. The
+  phone's two figures are an SDRAM's with a row open in each bank: 28.7
+  is two reads without a change of row (the two tables in two banks),
+  45 two with one each (both tables in one bank, as that run's memory
+  will have had them). QDProbe's own buffers are in one bank and cannot
+  tell the two models apart; the pace now has a row for each of four
+  banks of 4 MB.
+- That alone made the walk 38.8 clocks, not 30: the core's own SDRAM
+  module had its banks by address bits 13:12 (an interleave of 4 KB
+  from before the pace), so the two tables' entries, in different banks
+  of the phone, met in one bank of the module, and each read had a real
+  change of row there, about six clocks more than the pace asks. The
+  module's banks are bits 23:22 now. A walk: 30.9 clocks with the
+  tables in two banks, 46.7 with them in one.
+- Everything else in the bench is as it was (a line 20.2 clocks, 28.0
+  behind a change of row, the copy, the stores, the sleds); its two
+  buffers were put in one bank, as the probe's are.
+- What it means outside the bench: any two streams in different banks
+  (code and data, the tables and anything, a stack and a buffer) were
+  charged a change of row at every turn from one to the other, 8 clocks
+  for a read and 11 for a write behind a write, which the phone does
+  not pay.
+
+**Fast is the menu's default for the flash, and the phone's program
+time** (the commit behind this entry). "Flash: Fast / Real", Fast at
+status 0, because of Tony Hawk's note above. With Real a word is
+programmed in 18 us (`nor_flash`, real_pace): the 64 KB file QDProbe
+writes to C: takes the phone 63 and 71 ticks and the core 49 with the
+reads at the phone's pace and 10 us a word; 18 ticks more over the
+file's 34,000 words or so are 8 us each. Checks of this and the commit
+before: lint, `make test` (twenty benches), flashcopy 8,031,441 clocks
+with Fast and 8,289,632 with Real, dfill, the bus and SDRAM benches.
+

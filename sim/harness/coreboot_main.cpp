@@ -51,7 +51,7 @@
 //                      carry on, or stop with --save-exit
 //   --status N         the menu's settings, the low 32 bits of the framework's
 //                      status word (0x10000 "CPU caches: 32 KB", 0x20000
-//                      "Flash: Fast"; default 0: Real and Real)
+//                      "Flash: Real"; default 0: Real caches, Fast flash)
 //   --restore FILE     start from that snapshot instead of booting: the same
 //                      binary, --cs0/--cs1 not needed (the images and every
 //                      write to them are in the snapshot), --mmc the same

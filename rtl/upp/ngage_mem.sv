@@ -241,6 +241,7 @@ module ngage_mem #(
 		.ERASE_WINDOW_CLKS(FLASH_ERASE_WINDOW_CLKS)) flash_cs0 (
 		.c_blank(1'b0),
 		.nem4(nem4),
+		.real_pace(flash_real),
 		.clk(clk),
 		.reset(reset),
 		.rst_n(flash_rst_n),
@@ -277,6 +278,7 @@ module ngage_mem #(
 		.ERASE_WINDOW_CLKS(FLASH_ERASE_WINDOW_CLKS)) flash_cs1 (
 		.c_blank(c_blank),
 		.nem4(nem4),
+		.real_pace(flash_real),
 		.clk(clk),
 		.reset(reset),
 		.rst_n(flash_rst_n),
@@ -312,6 +314,7 @@ module ngage_mem #(
 		.ERASE_WINDOW_CLKS(FLASH_ERASE_WINDOW_CLKS)) flash_cs2 (
 		.c_blank(1'b0),
 		.nem4(nem4),
+		.real_pace(flash_real),
 		.clk(clk),
 		.reset(reset || !nem4),
 		.rst_n(flash_rst_n),

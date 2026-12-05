@@ -95,7 +95,7 @@ localparam CONF_STR = {
 `endif
 	"-;",
 	"O[16],CPU caches,Real,32 KB;",
-	"O[17],Flash,Real,Fast;",
+	"O[17],Flash,Fast,Real;",
 	"T[7],Save C: and PMM now;",
 	"T[0],Reset;",
 	"R[0],Reset and close OSD;",
@@ -358,7 +358,7 @@ wire [15:0] sdram_dq_o, sdram_dq_oe;
 (* maxfan = 32 *) reg mem_reset = 1'b1;
 always @(posedge clk_sys) mem_reset <= reset | ~sdram_ready;
 
-wire flash_real /* verilator public_flat_rd */ = ~status[17];
+wire flash_real /* verilator public_flat_rd */ = status[17];
 
 ngage_mem ngage_mem
 (
@@ -368,11 +368,14 @@ ngage_mem ngage_mem
 	.sdram_ready(sdram_ready),
 	.flash_rst_n(1'b1),
 	.nem4(nem4),
-	// The menu's "Flash": Real holds the flash chips' reads to the phone's
-	// pace (a line of 16 bytes 46 clocks at the CPU; upp_bus, PACE), Fast
-	// answers them as soon as the core has the words, about four times as
-	// quick, which no phone did: code and data that are not in the caches
-	// come sooner, and the phone starts sooner.
+	// The menu's "Flash". Real holds the flash chips to the phone's pace:
+	// a line of 16 bytes read in 46 clocks at the CPU (upp_bus, PACE) and
+	// a word programmed in 18 us (nor_flash). Fast, the default, answers a
+	// read as soon as the core has the words, about four times as quick,
+	// and programs a word in 10 us, which no phone did. Fast is the
+	// default until the CPU keeps up with the phone's on code that is not
+	// in its cache: with Real a game's start runs into the view server's
+	// patience (Tony Hawk's "App. closed" note, 2026-12-04).
 	.flash_real(flash_real),
 	.pmm_overlay(pm_present),
 

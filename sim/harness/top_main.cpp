@@ -553,15 +553,15 @@ int main(int argc, char **argv) {
 			CHECK(!R.emu__DOT__cpu_reset && R.emu__DOT__real_caches == !big,
 			      big ? "32 KB caches after a reset with the option set" : "the phone's sizes again after a reset with it clear");
 		}
-		// the menu's "Flash" (status 17): the phone's pace unless it is set;
+		// the menu's "Flash" (status 17): the phone's pace when it is set;
 		// taken at once
-		CHECK(R.emu__DOT__flash_real, "the flash at the phone's pace by default");
+		CHECK(!R.emu__DOT__flash_real, "the flash at the core's own pace by default");
 		R.emu__DOT__hps_io__DOT__sim_status[0] = 1u << 17;
 		b.ticks(4);
-		CHECK(!R.emu__DOT__flash_real && R.emu__DOT__real_caches, "Flash: Fast, and the caches as they were");
+		CHECK(R.emu__DOT__flash_real && R.emu__DOT__real_caches, "Flash: Real, and the caches as they were");
 		R.emu__DOT__hps_io__DOT__sim_status[0] = 0;
 		b.ticks(4);
-		CHECK(R.emu__DOT__flash_real, "Flash: Real again");
+		CHECK(!R.emu__DOT__flash_real, "Flash: Fast again");
 		// back to the plain image for the checks below
 		b.img2 = plain;
 		R.emu__DOT__hps_io__DOT__sim_size = b.img2.size();

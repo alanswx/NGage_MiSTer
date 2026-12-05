@@ -91,6 +91,7 @@ module nor_flash #(
 	parameter int          BANKS_LOG2        = 4,
 	parameter int          CLK_HZ            = 104_000_000,
 	parameter int          PROGRAM_CLKS      = CLK_HZ / 100_000,      // 10 us
+	parameter int          PROGRAM_REAL_CLKS = CLK_HZ / 1_000_000 * 18, // 18 us: with real_pace
 	parameter int          SECTOR_ERASE_CLKS = CLK_HZ / 10 * 7,       // 0.7 s
 	parameter int          ERASE_WINDOW_CLKS = CLK_HZ / 20_000,       // 50 us
 	parameter bit          PROGRAM_FAIL_DQ5  = 1'b1,
@@ -101,6 +102,12 @@ module nor_flash #(
 	input  logic          rst_n,
 	input  logic          c_blank,
 	input  logic          nem4,
+	// A word programmed in PROGRAM_REAL_CLKS: the phone's time, as its
+	// file system shows it. QDProbe writes a file of 64 KB to C: in 63 and
+	// 71 ticks of 1/64 s on a real QD; the core takes 49 with the flash's
+	// reads at the phone's pace and 10 us a word, and the 18 ticks more are
+	// 8 us for each of the file's 34,000 words or so.
+	input  logic          real_pace,
 
 	input  logic          bus_req,
 	input  logic          bus_we,
@@ -441,7 +448,7 @@ module nor_flash #(
 		p_addr  <= d_addr;
 		p_data  <= d_wdata;
 		p_step  <= 2'd0;
-		p_timer <= rq_blank ? 32'd0 : 32'(PROGRAM_CLKS);
+		p_timer <= rq_blank ? 32'd0 : real_pace ? 32'(PROGRAM_REAL_CLKS) : 32'(PROGRAM_CLKS);
 		p_fast  <= rq_blank || pmm_command;
 		p_poll  <= rq_blank && !pmm_command;
 		bus_ack <= !(rq_blank || pmm_command);

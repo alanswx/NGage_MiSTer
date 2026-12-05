@@ -107,9 +107,10 @@ Only the `.mmc` file goes on the MiSTer.
   sizes and its timing. *32 KB* gives larger caches and lets the processor
   run as fast as it can, for more speed than a real phone has. A change
   takes effect at the next **Reset**.
-- **Flash** set to *Real* reads the phone's built-in memory at the
-  phone's own speed. *Fast* reads it about four times as quickly, which
-  no phone did.
+- **Flash** set to *Fast* reads and writes the phone's built-in memory
+  quicker than a phone does. *Real* keeps it to the phone's own speed;
+  **Tony Hawk's Pro Skater then shows an "App. closed" note at its
+  title**, which a key press clears.
 - The **Firmware** page of the OSD loads the same four files by hand.
 
 ## Troubleshooting

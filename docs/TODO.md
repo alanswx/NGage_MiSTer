@@ -136,12 +136,23 @@ needs looking at again under the original NOS before it is worked on.
   clocks on the phone, 10.8 here; system calls whose code is not in the
   cache 804 and 1,286 against 358 and 841. Since 2026-12-04 (branch
   `accuracy`, PACE for the flash in `rtl/upp/upp_bus.sv`) the menu has
-  "Flash: Real / Fast": with Real, the default, a line read's words are
-  answered at the phone's pace, counted from the request, so a line the
-  core must first fetch from its own store ends when any other does: 46
-  clocks at the CPU in `make -C sim dfill` (fseq, ffar), 11 with Fast.
-  Reads outside bursts go through the halfword engine and are not
-  paced. Not yet on the board.
+  "Flash: Fast / Real": with Real a line read's words are answered at
+  the phone's pace, counted from the request, so a line the core must
+  first fetch from its own store ends when any other does: 46 clocks at
+  the CPU in `make -C sim dfill` (fseq, ffar), 11 with Fast. Reads
+  outside bursts go through the halfword engine and are not paced. On
+  the board with Real the probe's loads from the ROM take 50.6 clocks a
+  line (51.0), and a system call with none of its code in the cache 785
+  clocks more than without (804).
+- [ ] **With "Flash: Real" the core is slower than the phone where code
+  is not in the cache**, which the flash's speed had hidden: SPMark04's
+  2D Image 36.75 fps against the phone's 37.33, and Tony Hawk shows
+  "App. closed THPS" over its title 22 to 25 s after its start (the game
+  goes on behind the note; nothing of the kind with Fast). So Fast is
+  the menu's default until the CPU's side is done: a code line that is
+  not in the cache costs the pipeline more than the ARM9 (the entries
+  under "slower than the phone" below), and the walks of the tables did
+  (above).
 - [x] SDRAM bus timing. Measured on the phone: a line 20.4 to 20.9 clocks
   (28.5 after a row change) against 13.6 to 17.5 (22.9) here; a store
   6.1 a word against 3.1; a dirty line's write-back 32 against 8.5 to
@@ -159,9 +170,15 @@ needs looking at again under the original NOS before it is worked on.
   at 3.1 clocks a word here against 6.1, which is the bus timing entry
   above), Mem::Copy of 64 bytes 181 clocks (195), and the 17 and 24
   loads 1 KB apart cost what 16 and 32 do.
-- [ ] Flash program and erase times (assumed values) and the MMC clock
-  (26 MHz against 8.66 MHz, `MMC_DIV`): Contacts, Calendar and Disk Access
-  run 1.3 to 5.8 times the phone (low).
+- [ ] Flash program and erase times and the MMC clock (26 MHz against
+  8.66 MHz, `MMC_DIV`, left fast at the user's word): Contacts, Calendar
+  and Disk Access run 1.3 to 5.8 times the phone. The program time has a
+  figure from the phone since 2026-12-04: QDProbe writes a file of 64 KB
+  to C: in 63 and 71 ticks of 1/64 s there and in 49 here with the
+  flash's reads at the phone's pace and the assumed 10 us a word, which
+  makes the phone's word 18 us. That is the time with "Flash: Real"
+  (`rtl/board/nor_flash.sv`, real_pace); Fast keeps 10 us. Not yet on
+  the board. The erase time (0.7 s a sector, assumed) has no figure.
 - [x] CPU cycle timing: no branch predictor on the phone (a taken branch
   3, bl and return 6, here 1 and 2), MUL of 3 to 6 and long multiplies of
   4 to 7 (here 2). Since 2026-12-04 (branch `accuracy`, ACCOUNT in

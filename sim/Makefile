@@ -285,7 +285,7 @@ flashcopy: $(BUILD)/coreboot/Vemu $(FC_DIR)/cs0.bin
 # cache, bus and SDRAM controller. VEXTRA sets the cache sizes, e.g.
 # BUILD=$(BUILD)-d16 VEXTRA=-GDCACHE_SIZE=16384 for a 16 KB D-cache
 # (the sizes built; the menu's "CPU caches" is at Real, the phone's sizes).
-# DF_ARGS="--status 0x20000" runs it with the menu's "Flash: Fast".
+# DF_ARGS="--status 0x20000" runs it with the menu's "Flash: Real".
 DF_DIR ?= $(BUILD)/dfill
 DF_ARGS ?=
 $(DF_DIR)/cs0.bin: $(ROOT)/sim/harness/dfill.S $(ROOT)/sim/harness/flashcopy_images.py
