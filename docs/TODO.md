@@ -174,11 +174,16 @@ needs looking at again under the original NOS before it is worked on.
   8.66 MHz, `MMC_DIV`, left fast at the user's word): Contacts, Calendar
   and Disk Access run 1.3 to 5.8 times the phone. The program time has a
   figure from the phone since 2026-12-04: QDProbe writes a file of 64 KB
-  to C: in 63 and 71 ticks of 1/64 s there and in 49 here with the
-  flash's reads at the phone's pace and the assumed 10 us a word, which
-  makes the phone's word 18 us. That is the time with "Flash: Real"
-  (`rtl/board/nor_flash.sv`, real_pace); Fast keeps 10 us. Not yet on
-  the board. The erase time (0.7 s a sector, assumed) has no figure.
+  to C: in 63 and 71 ticks of 1/64 s there; on the board, with the
+  flash's reads at the phone's pace, in 49 with the assumed 10 us a word
+  and in 88 with 18 us, and SPMark04's Contacts (the phone 2.37 a
+  second) is 3.00 and 2.29. So "Flash: Real" programs a word in 14 us
+  (`rtl/board/nor_flash.sv`, real_pace), which should make the file 68
+  ticks and leave Contacts above the phone's; Fast keeps 10 us. The 14
+  is not yet on the board. Calendar and Disk Access are still 2.7 and
+  6.5 times the phone's with Real (6.27 and 17.30): the erase time (0.7 s
+  a sector, assumed) has no figure, and the card's clock is the user's
+  choice.
 - [x] CPU cycle timing: no branch predictor on the phone (a taken branch
   3, bl and return 6, here 1 and 2), MUL of 3 to 6 and long multiplies of
   4 to 7 (here 2). Since 2026-12-04 (branch `accuracy`, ACCOUNT in

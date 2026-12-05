@@ -13765,3 +13765,39 @@ with Fast and 8,289,632 with Real, dfill, the bus and SDRAM benches.
   flashcopy 8,031,441 clocks (as before: the boot code needs no 65th
   entry), dfill at both settings, the bus bench.
 
+**The memory changes on the board** (2180a92, seed 6 of twenty: -1.739 /
+-1.708 ns; the twenty's worse corner on average -2.289, as the trees
+before the flash's pace; no hold violation). From RAM, the phone in
+brackets.
+- SPMark04 with "Flash: Real": 3D Game 8.39 fps (8.05), FillRate 1.73
+  (1.73), PolyCount 28.83 (27.52), 2D Image 36.83 (37.33), Image Scaling
+  1.61 (1.58), JPEG 165.22 (156.78), Contacts 2.29 (2.37), Calendar 6.27
+  (2.33), Disk Access 17.30 (2.64). 2D Image is still 1.3 % under the
+  phone's with the flash at its pace.
+- At the menu's defaults (Flash Fast): 8.53, 1.80, 28.89, 37.41, 1.68,
+  170.96; Contacts 3.68. FillRate reads 27 million texels in its window
+  for the first time (26 before, the phone's). With 32 KB as well:
+  10.01, 1.93, 41.64, 38.36, 2.07, 186.89.
+- Tony Hawk with "Flash: Real" shows "App. closed THPS" as before (the
+  title at 16.4 s, the note between 21.7 and 24.4 s); none with Fast in
+  57 s. The walks were not it.
+- QDProbe with Real (`core-mem-seed6-flashreal-20261204.txt`): three
+  rows moved by more than 3 %. Four lines 64 KB apart by turns 29.2
+  clocks (31.1; the phone 31.3), three 68 KB apart 28.8 (31.1; 31.4),
+  and the copy of 71 KB 232,400 clocks (267,400; 265,500). These are
+  rows whose addresses lie megabytes apart in the probe's 2 MB of
+  memory, which here runs across the end of a bank: an address by
+  itself in its bank keeps its row open, and a copy from one bank into
+  another changes no row. On the phone all of it was in one bank, or
+  the figures would differ the same way; where a program's memory lies
+  is the kernel's allocation, not the core's. The system call is 60.2
+  clocks (61.7), the loads from the ROM 16.6 and 51.2 (16.5 and 51.0 to
+  51.8), a cold call 54,800 (42,000) as before.
+- The file of 64 KB written to C: took 88 ticks (the phone 63 and 71;
+  49 with 10 us a word): 18 us was too much. It rested on the file's
+  34,000 words; the 39 ticks for 8 us say the file system programs
+  about 76,000. 14 us should give 68 ticks. SPMark04's Contacts agrees
+  on the direction: 3.00 a second with 10 us, 2.29 with 18, the phone
+  2.37 (17 us by that test alone; 14 keeps the core above the phone).
+  `PROGRAM_REAL_CLKS` is 14 us from the next build on.
+
