@@ -109,8 +109,8 @@ Only the `.mmc` file goes on the MiSTer.
   takes effect at the next **Reset**.
 - **Flash** set to *Fast* reads and writes the phone's built-in memory
   quicker than a phone does. *Real* keeps it to the phone's own speed;
-  **Tony Hawk's Pro Skater then shows an "App. closed" note at its
-  title**, which a key press clears.
+  Tony Hawk's Pro Skater then shows an "App. closed" note at its title,
+  which a key press clears.
 - The **Firmware** page of the OSD loads the same four files by hand.
 
 ## Troubleshooting
