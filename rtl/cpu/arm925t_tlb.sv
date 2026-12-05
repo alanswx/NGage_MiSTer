@@ -82,6 +82,10 @@ input   logic    [31:0]  i_baddr,
 input   logic            i_mmu_en,
 input   logic            i_inv,
 
+// ARM925T: hold the phone's 64 entries and no more (TLB_64, below). Changes
+// only under reset, as the caches' i_small, which it is given.
+input   logic            i_limit,
+
 // To cache FSM.
 output  logic    [31:0]  o_phy_addr,
 output  logic    [7:0]   o_fsr,
@@ -132,6 +136,13 @@ logic                            fptlb_ren, fptlb_ren_pre, fptlb_wen;
 logic                            walk;
 logic [31:0]                     walk_va;
 logic                            fsm_busy, check_stale;
+logic                            setlb_drop, lptlb_drop, fptlb_drop;      // TLB_64
+logic                            setlb_dropped, lptlb_dropped, fptlb_dropped;
+logic [SPAGE_TLB_WAYS-1:0]       sptlb_drop, sptlb_dropped;
+logic [$clog2(SECTION_TLB_ENTRIES)-1:0] setlb_drop_row;
+logic [$clog2(LPAGE_TLB_ENTRIES)-1:0]   lptlb_drop_row;
+logic [$clog2(SPAGE_TLB_ENTRIES)-1:0]   sptlb_drop_row;
+logic [$clog2(FPAGE_TLB_ENTRIES)-1:0]   fptlb_drop_row;
 logic [7:0]                      fsr;
 logic [31:0]                     far;
 logic                            cacheable;
@@ -272,6 +283,10 @@ u_section_tlb (
 
 .i_inv          (i_inv | !i_mmu_en),
 
+.i_drop         (setlb_drop),
+.i_drop_addr    (setlb_drop_row),
+.o_dropped      (setlb_dropped),
+
 .i_raddr        (i_address_nxt[`ARM925T_VA__SECTION_INDEX]),
 .i_waddr        (tlb_address[`ARM925T_VA__SECTION_INDEX]),
 
@@ -294,6 +309,10 @@ u_lpage_tlb   (
 .i_wen          (lptlb_wen),
 
 .i_inv          (i_inv | !i_mmu_en),
+
+.i_drop         (lptlb_drop),
+.i_drop_addr    (lptlb_drop_row),
+.o_dropped      (lptlb_dropped),
 
 .i_raddr        (i_address_nxt[`ARM925T_VA__LPAGE_INDEX]),
 .i_waddr        (tlb_address[`ARM925T_VA__LPAGE_INDEX]),
@@ -396,6 +415,10 @@ u_spage_tlb   (
 
 .i_inv          (i_inv | !i_mmu_en),
 
+.i_drop         (sptlb_drop[w]),
+.i_drop_addr    (sptlb_drop_row),
+.o_dropped      (sptlb_dropped[w]),
+
 .i_raddr        (i_address_nxt[`ARM925T_VA__SPAGE_INDEX]),
 .i_waddr        (tlb_address[`ARM925T_VA__SPAGE_INDEX]),
 
@@ -420,6 +443,10 @@ u_fpage_tlb (
 .i_wen          (fptlb_wen),
 
 .i_inv          (i_inv | !i_mmu_en),
+
+.i_drop         (fptlb_drop),
+.i_drop_addr    (fptlb_drop_row),
+.o_dropped      (fptlb_dropped),
 
 .i_raddr        (i_address_nxt[`ARM925T_VA__FPAGE_INDEX]),
 .i_waddr        (tlb_address[`ARM925T_VA__FPAGE_INDEX]),
@@ -580,6 +607,183 @@ always_ff @(posedge i_clk)
         else if (!i_hold) check_stale <= CHECK_WALK && read_other && (i_rd_check || i_wr_check);
 
 assign o_busy = fsm_busy || (check_stale && walk && i_mmu_en);
+
+// ----------------------------------------------------------------------------
+// ARM925T, TLB_64: the phone's 64 entries.
+//
+// The ARM925T has one TLB a side of 64 entries, fully associative, for
+// pages of every size, and puts a new entry in the place of one taken at
+// random (QDProbe on the phone: 64 pages by turns never miss, 65 miss one
+// time in thirty, the 3.1 % of a random choice among 64, where taking them
+// in turn would miss every time; 128 pages 82 %). These buffers hold 512
+// small pages, 64 sections, 32 large and 64 tiny pages and missed nothing
+// of what the probe could ask.
+//
+// With i_limit the buffers hold at most 64 entries between them, by a
+// directory of 64 slots. A slot names the place (buffer, row, way) of the
+// entry it stands for, and beside every row of every buffer is the slot of
+// the entry last put there. In the clock behind an install:
+//   * the row's old entry was still there (its slot names this place): the
+//     install has put it out itself, and the new entry has its slot;
+//   * else a slot is free (FILL counts them up from an invalidation): the
+//     entry takes it;
+//   * else it takes the slot a shift register points at, and the entry
+//     that had it is dropped from its buffer (arm925t_tlb_buffer, i_drop).
+// The entry just installed is never the one dropped. A page dropped is
+// walked for again when it is next used, with the walk's real reads, so a
+// miss costs what the tables' place in the memory makes it cost.
+//
+// Nothing here is in the way of a lookup or of the walk: the install is as
+// it was, the directory is brought up to date in the next clock, when the
+// check is stale and no walk can start (above), and the drop is one write
+// to a generation RAM. An entry that is read in the clock of its drop
+// answers once more. What is lost in corners is an entry the directory
+// does not know of until the next invalidation (a drop still waiting for
+// a held buffer when the next one is due): the firmware invalidates both
+// TLBs at every change of process.
+//
+// Without i_limit nothing is counted and nothing dropped.
+// ----------------------------------------------------------------------------
+
+localparam [31:0] T64_IDX_W = $clog2(max(SECTION_TLB_ENTRIES, LPAGE_TLB_ENTRIES,
+                                         SPAGE_TLB_ENTRIES, FPAGE_TLB_ENTRIES));
+localparam [31:0] T64_WAY_W = (SPAGE_TLB_WAYS > 1) ? $clog2(SPAGE_TLB_WAYS) : 32'd1;
+localparam [31:0] T64_LOC_W = 2 + T64_WAY_W + T64_IDX_W;      // {buffer, way, row}
+
+localparam [1:0] T64_SE = 2'd0, T64_LP = 2'd1, T64_SP = 2'd2, T64_FP = 2'd3;
+
+wire                 t64_flush = i_reset || i_inv || !i_mmu_en || !i_limit;
+wire                 t64_inst  = setlb_wen || lptlb_wen || sptlb_wen || fptlb_wen;
+wire [1:0]           t64_inst_buf = setlb_wen ? T64_SE : lptlb_wen ? T64_LP : sptlb_wen ? T64_SP : T64_FP;
+wire [T64_IDX_W-1:0] t64_inst_row = setlb_wen ? T64_IDX_W'(tlb_address[`ARM925T_VA__SECTION_INDEX]) :
+                                    lptlb_wen ? T64_IDX_W'(tlb_address[`ARM925T_VA__LPAGE_INDEX])   :
+                                    sptlb_wen ? T64_IDX_W'(tlb_address[`ARM925T_VA__SPAGE_INDEX])   :
+                                                T64_IDX_W'(tlb_address[`ARM925T_VA__FPAGE_INDEX]);
+wire [T64_WAY_W-1:0] t64_inst_way = sptlb_wen ? sp_way[T64_WAY_W-1:0] : '0;
+
+logic                 t64_seq;          // the clock behind an install
+logic [T64_LOC_W-1:0] t64_loc;          // where it went
+logic [5:0]           t64_old;          // the slot noted beside that row
+logic [5:0]           t64_cand;         // the slot to take if none is free
+logic [6:0]           t64_fill;         // slots in use; they fill from 0
+logic [15:0]          t64_rnd;
+logic                 t64_drop;
+logic [T64_LOC_W-1:0] t64_drop_loc;
+
+// the slot beside each row, read at the walker's address (which stands from
+// the walk's start, clocks before the install)
+logic [5:0]                       t64_so_se, t64_so_lp, t64_so_fp;
+logic [SPAGE_TLB_WAYS-1:0][5:0]   t64_so_sp;
+logic [5:0]                       t64_slot;
+logic                             t64_take;
+
+wire [1:0]           t64_loc_buf = t64_loc[T64_LOC_W-1 -: 2];
+wire [T64_WAY_W-1:0] t64_loc_way = t64_loc[T64_IDX_W +: T64_WAY_W];
+wire [T64_IDX_W-1:0] t64_loc_row = t64_loc[T64_IDX_W-1:0];
+
+arm925t_ram #(.WIDTH(6), .DEPTH(SECTION_TLB_ENTRIES), .SHORT_RAW(1'b1)) u_t64_se (
+        .i_clk(i_clk), .i_clken(1'b1), .i_wr_en(t64_take && t64_loc_buf == T64_SE),
+        .i_wr_data(t64_slot), .i_wr_addr(t64_loc_row[$clog2(SECTION_TLB_ENTRIES)-1:0]),
+        .i_rd_addr(tlb_address[`ARM925T_VA__SECTION_INDEX]),
+        /* verilator lint_off PINCONNECTEMPTY */ .o_rd_data_pre(), /* verilator lint_on PINCONNECTEMPTY */
+        .o_rd_data(t64_so_se));
+arm925t_ram #(.WIDTH(6), .DEPTH(LPAGE_TLB_ENTRIES), .SHORT_RAW(1'b1)) u_t64_lp (
+        .i_clk(i_clk), .i_clken(1'b1), .i_wr_en(t64_take && t64_loc_buf == T64_LP),
+        .i_wr_data(t64_slot), .i_wr_addr(t64_loc_row[$clog2(LPAGE_TLB_ENTRIES)-1:0]),
+        .i_rd_addr(tlb_address[`ARM925T_VA__LPAGE_INDEX]),
+        /* verilator lint_off PINCONNECTEMPTY */ .o_rd_data_pre(), /* verilator lint_on PINCONNECTEMPTY */
+        .o_rd_data(t64_so_lp));
+arm925t_ram #(.WIDTH(6), .DEPTH(FPAGE_TLB_ENTRIES), .SHORT_RAW(1'b1)) u_t64_fp (
+        .i_clk(i_clk), .i_clken(1'b1), .i_wr_en(t64_take && t64_loc_buf == T64_FP),
+        .i_wr_data(t64_slot), .i_wr_addr(t64_loc_row[$clog2(FPAGE_TLB_ENTRIES)-1:0]),
+        .i_rd_addr(tlb_address[`ARM925T_VA__FPAGE_INDEX]),
+        /* verilator lint_off PINCONNECTEMPTY */ .o_rd_data_pre(), /* verilator lint_on PINCONNECTEMPTY */
+        .o_rd_data(t64_so_fp));
+for (genvar w = 0; w < SPAGE_TLB_WAYS; w++)
+begin: l_t64_sp
+        arm925t_ram #(.WIDTH(6), .DEPTH(SPAGE_TLB_ENTRIES), .SHORT_RAW(1'b1)) u_t64_sp (
+                .i_clk(i_clk), .i_clken(1'b1),
+                .i_wr_en(t64_take && t64_loc_buf == T64_SP && t64_loc_way == T64_WAY_W'(w)),
+                .i_wr_data(t64_slot), .i_wr_addr(t64_loc_row[$clog2(SPAGE_TLB_ENTRIES)-1:0]),
+                .i_rd_addr(tlb_address[`ARM925T_VA__SPAGE_INDEX]),
+                /* verilator lint_off PINCONNECTEMPTY */ .o_rd_data_pre(), /* verilator lint_on PINCONNECTEMPTY */
+                .o_rd_data(t64_so_sp[w]));
+end
+
+// the directory, twice: read for the row's old slot and for the candidate
+(* ramstyle = "MLAB, no_rw_check" *) logic [T64_LOC_W-1:0] t64_dir_old  [64];
+(* ramstyle = "MLAB, no_rw_check" *) logic [T64_LOC_W-1:0] t64_dir_cand [64];
+
+wire [T64_LOC_W-1:0] t64_old_loc  = t64_dir_old[t64_old];
+wire [T64_LOC_W-1:0] t64_cand_loc = t64_dir_cand[t64_cand];
+wire                 t64_live     = ({1'b0, t64_old} < t64_fill) && (t64_old_loc == t64_loc);
+wire                 t64_full     = t64_fill[6];
+wire                 t64_evict    = t64_take && t64_full && (t64_cand_loc != t64_loc);
+
+assign t64_take = t64_seq && !t64_live;
+assign t64_slot = t64_full ? t64_cand : t64_fill[5:0];
+
+wire t64_dropped = setlb_dropped || lptlb_dropped || fptlb_dropped || (|sptlb_dropped);
+
+always_ff @ ( posedge i_clk )
+begin
+        t64_rnd <= {t64_rnd[0], t64_rnd[15:1]} ^ (t64_rnd[0] ? 16'h3400 : 16'h0000);
+        t64_seq <= t64_inst;
+
+        if ( t64_inst )
+        begin
+                t64_loc  <= {t64_inst_buf, t64_inst_way, t64_inst_row};
+                t64_old  <= setlb_wen ? t64_so_se : lptlb_wen ? t64_so_lp :
+                            sptlb_wen ? t64_so_sp[sp_way[T64_WAY_W-1:0]] : t64_so_fp;
+                t64_cand <= t64_rnd[5:0];
+        end
+
+        if ( t64_take )
+        begin
+                t64_dir_old [t64_slot] <= t64_loc;
+                t64_dir_cand[t64_slot] <= t64_loc;
+                if ( !t64_full ) t64_fill <= t64_fill + 7'd1;
+        end
+
+        if ( t64_evict )
+        begin
+                t64_drop     <= 1'd1;
+                t64_drop_loc <= t64_cand_loc;
+        end
+        else if ( t64_dropped )
+        begin
+                t64_drop     <= 1'd0;
+        end
+
+        if ( t64_flush )
+        begin
+                t64_seq  <= 1'd0;
+                t64_fill <= '0;
+                t64_drop <= 1'd0;
+        end
+
+        if ( i_reset )
+        begin
+                t64_rnd <= 16'hACE1;
+        end
+end
+
+wire [1:0]           t64_drop_buf = t64_drop_loc[T64_LOC_W-1 -: 2];
+wire [T64_WAY_W-1:0] t64_drop_way = t64_drop_loc[T64_IDX_W +: T64_WAY_W];
+wire [T64_IDX_W-1:0] t64_drop_row = t64_drop_loc[T64_IDX_W-1:0];
+
+assign setlb_drop = t64_drop && t64_drop_buf == T64_SE;
+assign lptlb_drop = t64_drop && t64_drop_buf == T64_LP;
+assign fptlb_drop = t64_drop && t64_drop_buf == T64_FP;
+for (genvar w = 0; w < SPAGE_TLB_WAYS; w++)
+begin: l_t64_drop
+        assign sptlb_drop[w] = t64_drop && t64_drop_buf == T64_SP && t64_drop_way == T64_WAY_W'(w);
+end
+
+assign setlb_drop_row = t64_drop_row[$clog2(SECTION_TLB_ENTRIES)-1:0];
+assign lptlb_drop_row = t64_drop_row[$clog2(LPAGE_TLB_ENTRIES)-1:0];
+assign sptlb_drop_row = t64_drop_row[$clog2(SPAGE_TLB_ENTRIES)-1:0];
+assign fptlb_drop_row = t64_drop_row[$clog2(FPAGE_TLB_ENTRIES)-1:0];
 
 
 endmodule : arm925t_tlb

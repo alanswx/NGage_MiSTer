@@ -208,11 +208,17 @@ needs looking at again under the original NOS before it is worked on.
   whenever those bits agreed; its banks are the phone's now (bits
   23:22). In the bench a walk is 46.7 clocks with the tables in one bank
   and 30.9 with them in two. Not yet on the board.
-- [ ] Section, large-page and tiny-page TLBs are still one way; whether to
-  model the phone's 64-entry fully associative TLBs outright (open
-  question, see the log). Measured: the phone misses from 65 pages on
-  either side, about 30 clocks a miss (the data side 45 in one of two
-  runs); the core does not miss up to 384 data pages and 120 code pages.
+- [x] The TLBs held more than the phone's: no miss up to 384 data pages
+  and 120 code pages by turns, where the phone misses from 65 on either
+  side (about 30 clocks a miss, the data side 45 in one of two runs).
+  Since 2026-12-04 (TLB_64 in docs/CPU.md) a side's buffers hold 64
+  entries between them with the phone's caches, the entry to go taken
+  by chance: `arm9_tlb64_rtl`, 56 pages never walk and 80 walk for 36 to
+  40 % of the accesses (the phone 38 %). Not yet on the board.
+- [ ] Section, large-page and tiny-page TLBs are still one way: two
+  sections 64 MB apart put each other out at every access, which the
+  phone's fully associative TLB does not do. Not measured in the
+  firmware.
 - [x] The phone's I-cache replaces at random (three lines in a set miss
   two times in three, here every time). Since 2026-12-04 (branch
   `accuracy`, VICTIM_RANDOM in docs/CPU.md) the I-cache's way to replace

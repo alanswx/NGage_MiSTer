@@ -547,6 +547,7 @@ u_tlb (
         .i_baddr        (i_baddr),
         .i_mmu_en       (i_mmu_en),
         .i_inv          (i_tlb_inv),
+        .i_limit        (i_small),      // ARM925T: the phone's 64 entries with the phone's caches
         .o_phy_addr     (tlb_phy_addr),
         .o_fsr          (tlb_fsr),
         .o_far          (tlb_far),

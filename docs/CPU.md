@@ -118,7 +118,9 @@ high, the caches are the phone's sizes; low, the sizes built (the menu's
   [capacity analysis](consults/2026-10-23-codex-dcache-report.md) of
   2026-10-23 has what a larger D-cache would cost and need.
 - The small-page TLBs have two ways of 256 entries; the section, large-page
-  and tiny-page buffers are 64, 32 and 64 entries, one way.
+  and tiny-page buffers are 64, 32 and 64 entries, one way. With
+  `real_caches` a side holds 64 entries between them, as the phone's TLB
+  does (TLB_64, The memory system).
 
 Ports:
 
@@ -459,6 +461,24 @@ Derived from ZAP's (rtl/cpu/NOTICE):
   D TLBs, each four buffers, one per page size: 64 sections, 32 large and
   64 tiny pages, direct-mapped, and the small pages in two ways of 256
   entries (a set's ways are replaced in turn). A hardware table walker on the bus.
+- TLB_64 (`arm925t_tlb`, since 2026-12-04): with the phone's caches each
+  side keeps 64 entries in all, replaced by chance, as the ARM925T's
+  fully associative TLB of 64 does. A directory of 64 slots names the
+  place (buffer, row, way) of each entry held, and beside every row is
+  the slot of the entry last put there. In the clock behind an install
+  the new entry takes the slot of the entry its own row put out, else a
+  free slot, else the slot a shift register points at, whose entry is
+  then dropped by a write to its buffer's generation RAM
+  (`arm925t_tlb_buffer`, i_drop). A page dropped is walked for again when
+  it is next used, by the real walker. No lookup and no walk passes
+  through any of it: the directory is brought up to date while the check
+  is stale behind the install. Test `arm9_tlb64_rtl`: 56 pages by turns
+  never walk, 80 walk for 36 to 40 % of the accesses on either side and
+  with sections among them (37 % by a random choice among 64; the phone
+  38 %); with "CPU caches: 32 KB" nothing is limited. On the whole core
+  (`make -C sim dfill`, t60 and t80) 3,056 of 8,160 loads from 80 pages
+  walk, and a load costs 9.1 clocks more than from 60 pages (the phone
+  11.0 more).
 - CP15 (`arm925t_cp15.sv`): carries out MCR/MRC while the pipeline waits.
 
 ### ARM925T behaviour
@@ -640,8 +660,12 @@ Functional:
   (walloc, dstore, dcsize, dhold, dhum) run with W clear.
 - The TLBs are a buffer per page size instead of the ARM925T's 64-entry
   fully associative TLBs (measured on the phone: 64 entries on each
-  side): sections, large and tiny pages direct-mapped,
-  small pages set-associative (since 2026-11-15). With one way, two small
+  side, replaced by chance): sections, large and tiny pages direct-mapped,
+  small pages set-associative (since 2026-11-15). Since 2026-12-04 the
+  buffers of a side hold 64 entries between them with the phone's
+  caches (TLB_64 above), so a side misses when the phone's does; what is
+  left of the difference is that an entry can also be put out by its own
+  row, which the phone's TLB has no rows for. With one way, two small
   pages 1 MB apart evicted each other at every access, a two-level walk
   each time, and EKA1's chunks start on megabyte boundaries, so pages at
   the same offset in two chunks did exactly that: the phone's 2D drawing
@@ -724,7 +748,7 @@ docs/PROGRESS-LOG.md (2026-11-30):
 | Store to SDRAM, sustained | 6.1 a word | 3.1 a word |
 | Write buffer | 16 to 17 words | 4 to 6 words; since 2026-12-03 sixteen entries, a burst first waits after about 24; on branch `accuracy` after 16 |
 | Dirty line's write-back | 32 | 8.5 to 13.6 |
-| TLB entries, data and code | 64 and 64 | no miss up to 384 and 120 pages |
+| TLB entries, data and code | 64 and 64 | no miss up to 384 and 120 pages; 64 and 64 since 2026-12-04 (TLB_64) |
 | TLB miss | about 30 (the data side 45 in one of two runs) | not measured |
 | User::TickCount in a loop | 57.7 | 74.0 |
 | Mem::Copy of 64 bytes | 116.5 | 195.0; 181.1 with the sixteen-entry write buffer |
@@ -750,7 +774,10 @@ What the phone showed beyond the table:
   set the phone's rows read as a miss every time, where chance gives 86 %
   and more: not looked into.
 - The TLBs behave as 64 entries with random replacement: no miss up to
-  64 pages, a gradual rise after.
+  64 pages, a gradual rise after: 3.3 % of the accesses with 65 pages by
+  turns, 6.2 % with 66, 22 % with 72, 38 % with 80, 57 % with 96, 82 %
+  with 128. A choice by chance among 64 gives 3.0, 6.0, 21, 37, 58 and
+  80 %; entries replaced in turn would miss every time from 65.
 
 The core's own figures, traced on 2026-12-03 (docs/PROGRESS-LOG.md):
 - 17 and 24 loads 1 KB apart cost 31.7 and 56.9 clocks a load where 16
@@ -1096,9 +1123,9 @@ case measured, 2026-11-20).
 The goal is ARM9TDMI cycle counts at 104 MHz, without changing behaviour.
 Done on branch `accuracy` in December 2026, not as step 2 below has it:
 the costs are charged where an instruction finishes A and A waits (The
-pipeline, ACCOUNT), the SDRAM is paced on the memory bus, flash timing
-is still to come (with a menu option), and the TLBs' size is open. The
-plan as it was written:
+pipeline, ACCOUNT), the SDRAM is paced on the memory bus and the flash
+with the menu's "Flash: Real", and the TLBs hold the phone's 64 entries
+(TLB_64). The plan as it was written:
 
 1. Cycle-cost model: a table of ARM9TDMI cycle counts per instruction
    class from the ARM9TDMI TRM (data processing 1, +1 with a register
@@ -1130,7 +1157,8 @@ plan as it was written:
   FPGA resources and timing).
 - No cache or TLB lockdown; cache disable discards the D-cache contents;
   external aborts on line fills are lost. The section, large-page and
-  tiny-page TLBs are direct-mapped.
+  tiny-page TLBs are direct-mapped (two sections 64 MB apart put each
+  other out).
 - Stored PC is + 8 (probably + 12 on the ARM925T).
 - Cycle timing is this pipeline's, not the ARM9TDMI's (see the plan
   above).

@@ -13717,3 +13717,51 @@ file's 34,000 words or so are 8 us each. Checks of this and the commit
 before: lint, `make test` (twenty benches), flashcopy 8,031,441 clocks
 with Fast and 8,289,632 with Real, dfill, the bus and SDRAM benches.
 
+**The phone's 64 TLB entries** (TLB_64; item 9 of the list, the last).
+- What the phone has, from QDProbe's d.tlb and i.tlb rows: no miss for
+  64 pages used by turns, then 3.3 % of the accesses with 65, 6.2 % with
+  66, 22 % with 72, 38 % with 80, 57 % with 96, 82 % with 128. A TLB of
+  64 entries that replaces one by chance gives 3.0, 6.0, 21, 37, 58 and
+  80 % (a small simulation, 200 trials each); one that replaces in turn
+  would miss every time from 65. So: 64 entries a side for every page
+  size, fully associative, replaced at random.
+- The core's buffers (512 small pages, 64 sections, 32 large, 64 tiny a
+  side) are not rebuilt as a 64-entry associative memory: that is a
+  comparator an entry in the lookup, which leads the failing paths as it
+  is. They are kept to 64 entries between them instead. A directory of
+  64 slots a side names the place (buffer, row, way) of each entry held;
+  beside every row is the slot of the entry last put there. In the clock
+  behind an install the new entry takes the slot of the entry its own
+  row has just put out (if that was still held), else a free slot, else
+  the slot a 16-bit shift register points at, and the entry that had
+  that slot is dropped by a write to its buffer's generation RAM. The
+  page is walked for again when next used, by the walker and at the
+  bus's pace, so a miss costs what the phone's does by where the tables
+  lie. On with the phone's caches (`i_small`), as the cycle account;
+  "CPU caches: 32 KB" limits nothing.
+- No lookup and no walk goes through the new logic. The install is as
+  it was; the directory is brought up to date in the next clock, when
+  the registered check is stale and no walk can start; the drop takes
+  the generation RAM's write port in a clock without an install.
+- Test `arm9_tlb64_rtl`, from empty TLBs, a warm-up pass and 16 counted:
+  56 data pages no walk; 80 data pages 488 walks in 1,280 accesses (474
+  by chance; the test takes 380 to 570); 56 pages behind two sections of
+  one row used by turns 200 times, no walk (the slot of an entry its own
+  row put out is not lost and does not drop the row's next entry); 28
+  small pages and 28 sections no walk, 40 and 40 461; 56 code pages
+  none, 80 code pages 516. With the caches as built every count is 0.
+- On the whole core (`make -C sim dfill`, two new loops): 8,160 loads
+  from 60 pages by turns 6.30 clocks a load, from 80 pages 15.40; 3,056
+  of them walk (37.5 %, counted in the bus log). The phone's rows are
+  2.75 and 13.72, 11.0 clocks more for 80 pages against 9.1 here: a
+  walk's two reads are the bus's 24 clocks, and the pipeline's own
+  clocks around a walk come out of what it is ahead of the ARM9 in such
+  a loop (4.37 clocks a pass without the account, 6.30 with). Where
+  every load walks (tw3x) a walk is 30.9 clocks.
+- That bench's second table for megabytes 8 to 10 lay where its loop of
+  stores 1 KB apart writes (entry 0 was overwritten; the walk loops of
+  836ff8c used entry 5 and are as measured). It is at 0x0A700000 now.
+- Checks: the CPU suite's four runs (405 each), units, lint, `make test`,
+  flashcopy 8,031,441 clocks (as before: the boot code needs no 65th
+  entry), dfill at both settings, the bus bench.
+

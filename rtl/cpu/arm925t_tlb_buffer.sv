@@ -48,6 +48,15 @@ module arm925t_tlb_buffer #(
         // Invalidate entries in 1 cycle.
         input logic                           i_inv,
 
+        // ARM925T, TLB_64 (arm925t_tlb): invalidate the one entry at
+        // i_drop_addr. It takes the write port of the generation RAM, so it
+        // waits for a clock with the RAM enabled and no write of an entry;
+        // o_dropped is high in the clock it is carried out. A read of that
+        // entry in the same clock still returns it (read first).
+        input logic                           i_drop,
+        input logic   [$clog2(DEPTH)-1:0]     i_drop_addr,
+        output logic                          o_dropped,
+
         // Read and write address.
         input logic   [$clog2(DEPTH)-1:0]     i_raddr,
         input logic   [$clog2(DEPTH)-1:0]     i_waddr,
@@ -94,11 +103,13 @@ if (1) begin : g_short
     );
     // read-first, without the RAM's own bypass: a colliding write is
     // answered from fwd_ok, so the number read goes straight to its compare
+    // (a dropped entry is one never written: {0, gen})
     arm925t_ram #(.WIDTH(GEN_W + 1), .DEPTH(DEPTH), .SHORT_RAW(1'b1)) u_gen (
-        .i_clk(i_clk), .i_clken(en), .i_wr_en(i_wen),
-        .i_wr_data({1'b1, gen}), .i_wr_addr(i_waddr), .i_rd_addr(i_raddr),
+        .i_clk(i_clk), .i_clken(en), .i_wr_en(i_wen || i_drop),
+        .i_wr_data({i_wen, gen}), .i_wr_addr(i_wen ? i_waddr : i_drop_addr), .i_rd_addr(i_raddr),
         .o_rd_data_pre(), .o_rd_data(gen_q)
     );
+    assign o_dropped = en && i_drop && !i_wen;
     always_ff @(posedge i_clk) begin
         if (i_reset || i_inv) gen <= gen + 1'd1;
         if (en) fwd <= i_wen && i_waddr == i_raddr;

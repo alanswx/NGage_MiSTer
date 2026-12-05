@@ -5872,6 +5872,7 @@ module arm925t_dcache (
 		.i_baddr(i_baddr),
 		.i_mmu_en(i_mmu_en),
 		.i_inv(i_tlb_inv),
+		.i_limit(i_small),
 		.o_phy_addr(tlb_phy_addr),
 		.o_fsr(tlb_fsr),
 		.o_far(tlb_far),
@@ -10537,6 +10538,7 @@ module arm925t_icache (
 		.i_baddr(i_baddr),
 		.i_mmu_en(i_mmu_en),
 		.i_inv(i_tlb_inv),
+		.i_limit(i_small),
 		.o_phy_addr(tlb_phy_addr),
 		.o_fsr(tlb_fsr),
 		.o_far(tlb_far),
@@ -12027,6 +12029,9 @@ module arm925t_tlb_buffer (
 	i_wdata,
 	i_wen,
 	i_inv,
+	i_drop,
+	i_drop_addr,
+	o_dropped,
 	i_raddr,
 	i_waddr,
 	o_rdata_pre,
@@ -12043,6 +12048,9 @@ module arm925t_tlb_buffer (
 	input wire [WIDTH - 1:0] i_wdata;
 	input wire i_wen;
 	input wire i_inv;
+	input wire i_drop;
+	input wire [$clog2(DEPTH) - 1:0] i_drop_addr;
+	output wire o_dropped;
 	input wire [$clog2(DEPTH) - 1:0] i_raddr;
 	input wire [$clog2(DEPTH) - 1:0] i_waddr;
 	output wire [WIDTH - 1:0] o_rdata_pre;
@@ -12077,13 +12085,14 @@ module arm925t_tlb_buffer (
 			) u_gen(
 				.i_clk(i_clk),
 				.i_clken(en),
-				.i_wr_en(i_wen),
-				.i_wr_data({1'b1, gen}),
-				.i_wr_addr(i_waddr),
+				.i_wr_en(i_wen || i_drop),
+				.i_wr_data({i_wen, gen}),
+				.i_wr_addr((i_wen ? i_waddr : i_drop_addr)),
 				.i_rd_addr(i_raddr),
 				.o_rd_data_pre(),
 				.o_rd_data(gen_q)
 			);
+			assign o_dropped = (en && i_drop) && !i_wen;
 			always @(posedge i_clk) begin
 				if (i_reset || i_inv)
 					gen <= gen + 1'd1;
@@ -13055,6 +13064,7 @@ module arm925t_tlb (
 	i_baddr,
 	i_mmu_en,
 	i_inv,
+	i_limit,
 	o_phy_addr,
 	o_fsr,
 	o_far,
@@ -13101,6 +13111,7 @@ module arm925t_tlb (
 	input wire [31:0] i_baddr;
 	input wire i_mmu_en;
 	input wire i_inv;
+	input wire i_limit;
 	output wire [31:0] o_phy_addr;
 	output wire [7:0] o_fsr;
 	output wire [31:0] o_far;
@@ -13330,6 +13341,18 @@ module arm925t_tlb (
 	wire [31:0] walk_va;
 	wire fsm_busy;
 	reg check_stale;
+	wire setlb_drop;
+	wire lptlb_drop;
+	wire fptlb_drop;
+	wire setlb_dropped;
+	wire lptlb_dropped;
+	wire fptlb_dropped;
+	wire [SPAGE_TLB_WAYS - 1:0] sptlb_drop;
+	wire [SPAGE_TLB_WAYS - 1:0] sptlb_dropped;
+	wire [$clog2(SECTION_TLB_ENTRIES) - 1:0] setlb_drop_row;
+	wire [$clog2(LPAGE_TLB_ENTRIES) - 1:0] lptlb_drop_row;
+	wire [$clog2(SPAGE_TLB_ENTRIES) - 1:0] sptlb_drop_row;
+	wire [$clog2(FPAGE_TLB_ENTRIES) - 1:0] fptlb_drop_row;
 	wire [7:0] fsr;
 	wire [31:0] far;
 	wire cacheable;
@@ -13432,6 +13455,9 @@ module arm925t_tlb (
 		.i_wdata(setlb_wdata),
 		.i_wen(setlb_wen),
 		.i_inv(i_inv | !i_mmu_en),
+		.i_drop(setlb_drop),
+		.i_drop_addr(setlb_drop_row),
+		.o_dropped(setlb_dropped),
 		.i_raddr(i_address_nxt[(20 + $clog2(SECTION_TLB_ENTRIES)) - 1:20]),
 		.i_waddr(tlb_address[(20 + $clog2(SECTION_TLB_ENTRIES)) - 1:20]),
 		.o_rdata(setlb_rdata),
@@ -13450,6 +13476,9 @@ module arm925t_tlb (
 		.i_wdata(lptlb_wdata),
 		.i_wen(lptlb_wen),
 		.i_inv(i_inv | !i_mmu_en),
+		.i_drop(lptlb_drop),
+		.i_drop_addr(lptlb_drop_row),
+		.o_dropped(lptlb_dropped),
 		.i_raddr(i_address_nxt[(16 + $clog2(LPAGE_TLB_ENTRIES)) - 1:16]),
 		.i_waddr(tlb_address[(16 + $clog2(LPAGE_TLB_ENTRIES)) - 1:16]),
 		.o_rdata(lptlb_rdata),
@@ -13522,6 +13551,9 @@ module arm925t_tlb (
 				.i_wdata(sptlb_wdata),
 				.i_wen(sptlb_wen_way[w]),
 				.i_inv(i_inv | !i_mmu_en),
+				.i_drop(sptlb_drop[w]),
+				.i_drop_addr(sptlb_drop_row),
+				.o_dropped(sptlb_dropped[w]),
 				.i_raddr(i_address_nxt[(12 + $clog2(SPAGE_TLB_ENTRIES)) - 1:12]),
 				.i_waddr(tlb_address[(12 + $clog2(SPAGE_TLB_ENTRIES)) - 1:12]),
 				.o_rdata(sptlb_rdata[w * (56 - $clog2(SPAGE_TLB_ENTRIES))+:56 - $clog2(SPAGE_TLB_ENTRIES)]),
@@ -13542,6 +13574,9 @@ module arm925t_tlb (
 		.i_wdata(fptlb_wdata),
 		.i_wen(fptlb_wen),
 		.i_inv(i_inv | !i_mmu_en),
+		.i_drop(fptlb_drop),
+		.i_drop_addr(fptlb_drop_row),
+		.o_dropped(fptlb_dropped),
 		.i_raddr(i_address_nxt[(10 + $clog2(FPAGE_TLB_ENTRIES)) - 1:10]),
 		.i_waddr(tlb_address[(10 + $clog2(FPAGE_TLB_ENTRIES)) - 1:10]),
 		.o_rdata(fptlb_rdata),
@@ -13647,6 +13682,160 @@ module arm925t_tlb (
 		else if (!i_hold)
 			check_stale <= (CHECK_WALK && read_other) && (i_rd_check || i_wr_check);
 	assign o_busy = fsm_busy || ((check_stale && walk) && i_mmu_en);
+	localparam [31:0] T64_IDX_W = $clog2(max(SECTION_TLB_ENTRIES, LPAGE_TLB_ENTRIES, SPAGE_TLB_ENTRIES, FPAGE_TLB_ENTRIES));
+	localparam [31:0] T64_WAY_W = (SPAGE_TLB_WAYS > 1 ? $clog2(SPAGE_TLB_WAYS) : 32'd1);
+	localparam [31:0] T64_LOC_W = (2 + T64_WAY_W) + T64_IDX_W;
+	localparam [1:0] T64_SE = 2'd0;
+	localparam [1:0] T64_LP = 2'd1;
+	localparam [1:0] T64_SP = 2'd2;
+	localparam [1:0] T64_FP = 2'd3;
+	wire t64_flush = ((i_reset || i_inv) || !i_mmu_en) || !i_limit;
+	wire t64_inst = ((setlb_wen || lptlb_wen) || sptlb_wen) || fptlb_wen;
+	wire [1:0] t64_inst_buf = (setlb_wen ? T64_SE : (lptlb_wen ? T64_LP : (sptlb_wen ? T64_SP : T64_FP)));
+	function automatic [T64_IDX_W - 1:0] sv2v_cast_063D2;
+		input reg [T64_IDX_W - 1:0] inp;
+		sv2v_cast_063D2 = inp;
+	endfunction
+	wire [T64_IDX_W - 1:0] t64_inst_row = (setlb_wen ? sv2v_cast_063D2(tlb_address[(20 + $clog2(SECTION_TLB_ENTRIES)) - 1:20]) : (lptlb_wen ? sv2v_cast_063D2(tlb_address[(16 + $clog2(LPAGE_TLB_ENTRIES)) - 1:16]) : (sptlb_wen ? sv2v_cast_063D2(tlb_address[(12 + $clog2(SPAGE_TLB_ENTRIES)) - 1:12]) : sv2v_cast_063D2(tlb_address[(10 + $clog2(FPAGE_TLB_ENTRIES)) - 1:10]))));
+	wire [T64_WAY_W - 1:0] t64_inst_way = (sptlb_wen ? sp_way[T64_WAY_W - 1:0] : {T64_WAY_W * 1 {1'sb0}});
+	reg t64_seq;
+	reg [T64_LOC_W - 1:0] t64_loc;
+	reg [5:0] t64_old;
+	reg [5:0] t64_cand;
+	reg [6:0] t64_fill;
+	reg [15:0] t64_rnd;
+	reg t64_drop;
+	reg [T64_LOC_W - 1:0] t64_drop_loc;
+	wire [5:0] t64_so_se;
+	wire [5:0] t64_so_lp;
+	wire [5:0] t64_so_fp;
+	wire [(SPAGE_TLB_WAYS * 6) - 1:0] t64_so_sp;
+	wire [5:0] t64_slot;
+	wire t64_take;
+	wire [1:0] t64_loc_buf = t64_loc[T64_LOC_W - 1-:2];
+	wire [T64_WAY_W - 1:0] t64_loc_way = t64_loc[T64_IDX_W+:T64_WAY_W];
+	wire [T64_IDX_W - 1:0] t64_loc_row = t64_loc[T64_IDX_W - 1:0];
+	arm925t_ram #(
+		.WIDTH(6),
+		.DEPTH(SECTION_TLB_ENTRIES),
+		.SHORT_RAW(1'b1)
+	) u_t64_se(
+		.i_clk(i_clk),
+		.i_clken(1'b1),
+		.i_wr_en(t64_take && (t64_loc_buf == T64_SE)),
+		.i_wr_data(t64_slot),
+		.i_wr_addr(t64_loc_row[$clog2(SECTION_TLB_ENTRIES) - 1:0]),
+		.i_rd_addr(tlb_address[(20 + $clog2(SECTION_TLB_ENTRIES)) - 1:20]),
+		.o_rd_data_pre(),
+		.o_rd_data(t64_so_se)
+	);
+	arm925t_ram #(
+		.WIDTH(6),
+		.DEPTH(LPAGE_TLB_ENTRIES),
+		.SHORT_RAW(1'b1)
+	) u_t64_lp(
+		.i_clk(i_clk),
+		.i_clken(1'b1),
+		.i_wr_en(t64_take && (t64_loc_buf == T64_LP)),
+		.i_wr_data(t64_slot),
+		.i_wr_addr(t64_loc_row[$clog2(LPAGE_TLB_ENTRIES) - 1:0]),
+		.i_rd_addr(tlb_address[(16 + $clog2(LPAGE_TLB_ENTRIES)) - 1:16]),
+		.o_rd_data_pre(),
+		.o_rd_data(t64_so_lp)
+	);
+	arm925t_ram #(
+		.WIDTH(6),
+		.DEPTH(FPAGE_TLB_ENTRIES),
+		.SHORT_RAW(1'b1)
+	) u_t64_fp(
+		.i_clk(i_clk),
+		.i_clken(1'b1),
+		.i_wr_en(t64_take && (t64_loc_buf == T64_FP)),
+		.i_wr_data(t64_slot),
+		.i_wr_addr(t64_loc_row[$clog2(FPAGE_TLB_ENTRIES) - 1:0]),
+		.i_rd_addr(tlb_address[(10 + $clog2(FPAGE_TLB_ENTRIES)) - 1:10]),
+		.o_rd_data_pre(),
+		.o_rd_data(t64_so_fp)
+	);
+	genvar _gv_w_5;
+	function automatic signed [T64_WAY_W - 1:0] sv2v_cast_95F25_signed;
+		input reg signed [T64_WAY_W - 1:0] inp;
+		sv2v_cast_95F25_signed = inp;
+	endfunction
+	generate
+		for (_gv_w_5 = 0; _gv_w_5 < SPAGE_TLB_WAYS; _gv_w_5 = _gv_w_5 + 1) begin : l_t64_sp
+			localparam w = _gv_w_5;
+			arm925t_ram #(
+				.WIDTH(6),
+				.DEPTH(SPAGE_TLB_ENTRIES),
+				.SHORT_RAW(1'b1)
+			) u_t64_sp(
+				.i_clk(i_clk),
+				.i_clken(1'b1),
+				.i_wr_en((t64_take && (t64_loc_buf == T64_SP)) && (t64_loc_way == sv2v_cast_95F25_signed(w))),
+				.i_wr_data(t64_slot),
+				.i_wr_addr(t64_loc_row[$clog2(SPAGE_TLB_ENTRIES) - 1:0]),
+				.i_rd_addr(tlb_address[(12 + $clog2(SPAGE_TLB_ENTRIES)) - 1:12]),
+				.o_rd_data_pre(),
+				.o_rd_data(t64_so_sp[w * 6+:6])
+			);
+		end
+	endgenerate
+	(* ramstyle = "MLAB, no_rw_check" *) reg [T64_LOC_W - 1:0] t64_dir_old [0:63];
+	(* ramstyle = "MLAB, no_rw_check" *) reg [T64_LOC_W - 1:0] t64_dir_cand [0:63];
+	wire [T64_LOC_W - 1:0] t64_old_loc = t64_dir_old[t64_old];
+	wire [T64_LOC_W - 1:0] t64_cand_loc = t64_dir_cand[t64_cand];
+	wire t64_live = ({1'b0, t64_old} < t64_fill) && (t64_old_loc == t64_loc);
+	wire t64_full = t64_fill[6];
+	wire t64_evict = (t64_take && t64_full) && (t64_cand_loc != t64_loc);
+	assign t64_take = t64_seq && !t64_live;
+	assign t64_slot = (t64_full ? t64_cand : t64_fill[5:0]);
+	wire t64_dropped = ((setlb_dropped || lptlb_dropped) || fptlb_dropped) || |sptlb_dropped;
+	always @(posedge i_clk) begin
+		t64_rnd <= {t64_rnd[0], t64_rnd[15:1]} ^ (t64_rnd[0] ? 16'h3400 : 16'h0000);
+		t64_seq <= t64_inst;
+		if (t64_inst) begin
+			t64_loc <= {t64_inst_buf, t64_inst_way, t64_inst_row};
+			t64_old <= (setlb_wen ? t64_so_se : (lptlb_wen ? t64_so_lp : (sptlb_wen ? t64_so_sp[sp_way[T64_WAY_W - 1:0] * 6+:6] : t64_so_fp)));
+			t64_cand <= t64_rnd[5:0];
+		end
+		if (t64_take) begin
+			t64_dir_old[t64_slot] <= t64_loc;
+			t64_dir_cand[t64_slot] <= t64_loc;
+			if (!t64_full)
+				t64_fill <= t64_fill + 7'd1;
+		end
+		if (t64_evict) begin
+			t64_drop <= 1'd1;
+			t64_drop_loc <= t64_cand_loc;
+		end
+		else if (t64_dropped)
+			t64_drop <= 1'd0;
+		if (t64_flush) begin
+			t64_seq <= 1'd0;
+			t64_fill <= 1'sb0;
+			t64_drop <= 1'd0;
+		end
+		if (i_reset)
+			t64_rnd <= 16'hace1;
+	end
+	wire [1:0] t64_drop_buf = t64_drop_loc[T64_LOC_W - 1-:2];
+	wire [T64_WAY_W - 1:0] t64_drop_way = t64_drop_loc[T64_IDX_W+:T64_WAY_W];
+	wire [T64_IDX_W - 1:0] t64_drop_row = t64_drop_loc[T64_IDX_W - 1:0];
+	assign setlb_drop = t64_drop && (t64_drop_buf == T64_SE);
+	assign lptlb_drop = t64_drop && (t64_drop_buf == T64_LP);
+	assign fptlb_drop = t64_drop && (t64_drop_buf == T64_FP);
+	genvar _gv_w_6;
+	generate
+		for (_gv_w_6 = 0; _gv_w_6 < SPAGE_TLB_WAYS; _gv_w_6 = _gv_w_6 + 1) begin : l_t64_drop
+			localparam w = _gv_w_6;
+			assign sptlb_drop[w] = (t64_drop && (t64_drop_buf == T64_SP)) && (t64_drop_way == sv2v_cast_95F25_signed(w));
+		end
+	endgenerate
+	assign setlb_drop_row = t64_drop_row[$clog2(SECTION_TLB_ENTRIES) - 1:0];
+	assign lptlb_drop_row = t64_drop_row[$clog2(LPAGE_TLB_ENTRIES) - 1:0];
+	assign sptlb_drop_row = t64_drop_row[$clog2(SPAGE_TLB_ENTRIES) - 1:0];
+	assign fptlb_drop_row = t64_drop_row[$clog2(FPAGE_TLB_ENTRIES) - 1:0];
 endmodule
 module arm925t_top (
 	o_dbg_pc,

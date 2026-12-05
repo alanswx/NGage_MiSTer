@@ -64,6 +64,18 @@
 @          tw3x's three megabytes share one second-level table in another
 @          bank (no change of row). The phone's walk is 28.7 clocks
 @          (QDProbe's d.tlb beyond 64 pages), and was 45 in one run of two
+@   t60, t80  8,160 loads from 60 and from 80 small pages by turns, each
+@          from a line of its own that is in the cache (arm925t_tlb,
+@          TLB_64). 60 pages are in the TLB's 64 entries; of 80 a load
+@          finds its page gone 37 times in 100 and walks (the tables in
+@          two banks, as tw3x). The phone's d.tlb rows: 2.75 clocks a load
+@          for up to 64 pages and 13.72 for 80, 11.0 more. Here 6.30 and
+@          15.40, 9.1 more: 3,056 of the 8,160 loads walk (the bus log),
+@          24 clocks each, the walk's two reads; the pipeline's own
+@          clocks around a walk come out of what it is ahead of the ARM9
+@          in this loop (4.37 clocks a pass without the cycle account).
+@          With the caches as built (`--status 0x10000`) nothing is
+@          limited: 4.37 and 4.39
 @ Output on the STI window (kern.log): "dfill: NAME ticks", then
 @ "dfill: done" and "#END". Clocks a load = ticks * 3 / N; a fill's cost
 @ is a loop's clocks a load less hit's.
@@ -83,7 +95,8 @@
 	.equ	TWV,	0x10000000		@ three megabytes of small pages (VA)
 	.equ	TWP,	0x0AD00000		@ ... of the SDRAM
 	.equ	COARSE,	0x0A110000		@ their three coarse tables
-	.equ	COARSEX, 0x0A510000		@ one more, in another bank, for megabytes 8 to 10
+	.equ	COARSEX, 0x0A700000		@ one more, in another bank, for megabytes 8 to 10
+						@ (where no loop stores: wkb's reach 0x0A5FFFFF)
 	.equ	N,	8192
 	.equ	CR_M, 0x0001
 	.equ	CR_C, 0x0004
@@ -501,6 +514,27 @@ l_tw3x:
 	b	tw
 	.ltorg
 	.align	5
+l_t60:	mov	r7, #60
+	mov	r2, #136
+	b	t64
+	.align	5
+l_t80:	mov	r7, #80
+	mov	r2, #102
+	b	t64
+	.align	5
+t64:	ldr	r0, =(TWV + 0x800000)
+	ldr	r3, =0x1010			@ the next page, the next line of the cache
+1:	mov	r6, r0
+	mov	r4, r7
+2:	ldr	r1, [r6]
+	add	r6, r6, r3
+	subs	r4, r4, #1
+	bne	2b
+	subs	r2, r2, #1
+	bne	1b
+	mov	pc, lr
+	.ltorg
+	.align	5
 tw:	ldr	r2, =2730
 	ldr	r1, [r0]			@ the three lines into the D-cache
 	ldr	r1, [r3]
@@ -522,7 +556,8 @@ table:
 	.word	l_sa, n_sa, l_sb, n_sb
 	.word	l_ifill, n_ifill
 	.word	l_fseq, n_fseq, l_ffar, n_ffar, l_fword, n_fword
-	.word	l_tw3h, n_tw3h, l_tw3, n_tw3, l_tw3x, n_tw3x, 0
+	.word	l_tw3h, n_tw3h, l_tw3, n_tw3, l_tw3x, n_tw3x
+	.word	l_t60, n_t60, l_t80, n_t80, 0
 n_hit:	.asciz	"hit"
 n_seq:	.asciz	"seq"
 n_use:	.asciz	"use"
@@ -550,6 +585,8 @@ n_fword: .asciz	"fword"
 n_tw3h:	.asciz	"tw3h"
 n_tw3:	.asciz	"tw3"
 n_tw3x:	.asciz	"tw3x"
+n_t60:	.asciz	"t60"
+n_t80:	.asciz	"t80"
 s_hello: .asciz	"dfill: start\n"
 s_name:	.asciz	"dfill: "
 s_done:	.asciz	"dfill: done\n"
