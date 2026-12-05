@@ -47,6 +47,13 @@
 @          invalidate of the I-cache, so every line is fetched from flash
 @          again (from the flash cache: the first run put the lines there).
 @          Clocks a code line = ticks * 3 / 1024, less 4 for its instructions
+@   fseq, ffar, fword  loads from the flash (CS0, 1 MB up, read as data
+@          through the D-cache): a new line each load 16 bytes on, 256
+@          bytes on, and a word each load (a line every fourth). QDProbe's
+@          m.read_rom: the phone 51.8, 51.0 and 16.5 clocks a load with
+@          5.1 for a load that hits, so a line from the flash is 46
+@          clocks at the CPU (`--status 0x20000`, the menu's "Flash:
+@          Fast", answers as soon as the core has the words)
 @ Output on the STI window (kern.log): "dfill: NAME ticks", then
 @ "dfill: done" and "#END". Clocks a load = ticks * 3 / N; a fill's cost
 @ is a loop's clocks a load less hit's.
@@ -62,6 +69,7 @@
 	.equ	SLEDA,	0x0A900000
 	.equ	SLEDB,	0x0A940000
 	.equ	TMR1,	0x0C120A20		@ UPP timer 1
+	.equ	FLD,	0x00100000		@ flash read as data (CS0, cached)
 	.equ	N,	8192
 	.equ	CR_M, 0x0001
 	.equ	CR_C, 0x0004
@@ -398,6 +406,34 @@ puthex:
 	mov	pc, lr
 	.ltorg
 
+	.align	5
+l_fseq:
+	ldr	r0, =FLD
+1:	ldr	r1, [r0], #16
+	add	r6, r6, #16
+	subs	r2, r2, #1
+	bne	1b
+	mov	pc, lr
+	.ltorg
+	.align	5
+l_ffar:
+	ldr	r0, =FLD
+1:	ldr	r1, [r0], #256
+	add	r6, r6, #16
+	subs	r2, r2, #1
+	bne	1b
+	mov	pc, lr
+	.ltorg
+	.align	5
+l_fword:
+	ldr	r0, =FLD
+1:	ldr	r1, [r0], #4
+	add	r6, r6, #16
+	subs	r2, r2, #1
+	bne	1b
+	mov	pc, lr
+	.ltorg
+	.align	2
 table:
 	.word	l_hit, n_hit, l_seq, n_seq, l_use, n_use, l_row, n_row
 	.word	l_copy, n_copy, l_two, n_two, l_rmw, n_rmw
@@ -405,7 +441,8 @@ table:
 	.word	l_wseq, n_wseq, l_wfar, n_wfar, l_wkb, n_wkb
 	.word	l_b0, n_b0, l_b16, n_b16, l_b24, n_b24, l_b32, n_b32
 	.word	l_sa, n_sa, l_sb, n_sb
-	.word	l_ifill, n_ifill, 0
+	.word	l_ifill, n_ifill
+	.word	l_fseq, n_fseq, l_ffar, n_ffar, l_fword, n_fword, 0
 n_hit:	.asciz	"hit"
 n_seq:	.asciz	"seq"
 n_use:	.asciz	"use"
@@ -427,6 +464,9 @@ n_b32:	.asciz	"b32"
 n_sa:	.asciz	"sa"
 n_sb:	.asciz	"sb"
 n_ifill: .asciz	"ifill"
+n_fseq:	.asciz	"fseq"
+n_ffar:	.asciz	"ffar"
+n_fword: .asciz	"fword"
 s_hello: .asciz	"dfill: start\n"
 s_name:	.asciz	"dfill: "
 s_done:	.asciz	"dfill: done\n"

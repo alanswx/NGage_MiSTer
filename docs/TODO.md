@@ -131,12 +131,17 @@ needs looking at again under the original NOS before it is worked on.
   and on the released core. Table in docs/CPU.md (Differences from a real
   ARM925T), all of it in the log entry of that day; the entries below
   carry its numbers, in clocks.
-- [ ] Flash bus timing: the memory controller's registers are storage
-  and flash reads come at the core's own speed: a D line from flash 46
+- [x] Flash bus timing: the memory controller's registers are storage
+  and flash reads came at the core's own speed: a D line from flash 46
   clocks on the phone, 10.8 here; system calls whose code is not in the
-  cache 804 and 1,286 against 358 and 841. Left for the end at the
-  user's word (2026-12-04: the tests run on the fast flash), and to come
-  with a menu option.
+  cache 804 and 1,286 against 358 and 841. Since 2026-12-04 (branch
+  `accuracy`, PACE for the flash in `rtl/upp/upp_bus.sv`) the menu has
+  "Flash: Real / Fast": with Real, the default, a line read's words are
+  answered at the phone's pace, counted from the request, so a line the
+  core must first fetch from its own store ends when any other does: 46
+  clocks at the CPU in `make -C sim dfill` (fseq, ffar), 11 with Fast.
+  Reads outside bursts go through the halfword engine and are not
+  paced. Not yet on the board.
 - [x] SDRAM bus timing. Measured on the phone: a line 20.4 to 20.9 clocks
   (28.5 after a row change) against 13.6 to 17.5 (22.9) here; a store
   6.1 a word against 3.1; a dirty line's write-back 32 against 8.5 to

@@ -29,6 +29,7 @@ module ngage_mem #(
 	output logic         sdram_ready,
 	input  logic         flash_rst_n,
 	input  logic         nem4,
+	input  logic         flash_real,      // the flash at the phone's pace (upp_bus, PACE)
 	input  logic         pmm_overlay,
 
 	input  logic         wb_cyc,
@@ -211,6 +212,7 @@ module ngage_mem #(
 	upp_bus bus (
 		.clk(clk),
 		.nem4(nem4),
+		.flash_real(flash_real),
 		.reset(reset),
 		.wb_cyc(b_cyc), .wb_stb(b_stb), .wb_we(b_we), .wb_adr(b_adr), .wb_dat_i(b_dat_w),
 		.wb_sel(b_sel), .wb_cti(b_cti), .wb_bte(b_bte), .wb_ack(b_ack), .wb_err(b_err), .wb_dat_o(b_dat_r),

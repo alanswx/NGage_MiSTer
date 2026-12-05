@@ -55,6 +55,18 @@
 //     for the change of row where a read's is 7.7).
 //     The on-chip RAM's copy in the module is not paced (it is the ASIC's
 //     own RAM on the phone);
+//   * PACE for the flash, with flash_real (the menu's "Flash: Real"). The
+//     phone's flash is a 16-bit chip behind the ASIC's memory controller,
+//     and QDProbe reads a line of it (16 bytes, eight accesses) at 46
+//     clocks at the CPU where a line of the SDRAM is 20.6. A line read's
+//     words are answered no earlier than FL_RD_CLKS after the request for
+//     the first and FL_BEAT_CLKS more for each one after it, counted from
+//     the request, so a line the core has to fetch from its store first
+//     (about 20 clocks to the first word instead of 4) ends when any
+//     other does. Without flash_real a line is answered as fast as the
+//     module has the words (in 8 clocks). Reads through the halfword
+//     engine are left as they are: it takes 6 to 7 clocks a halfword,
+//     more than the phone's line gives one (46 / 8);
 //   * flash: in read-array mode (fl*_array), a read burst is one 16-byte line
 //     read (two 8-byte beats from the chip's wide port, the asked 8-byte beat
 //     first on a cache hit), answered as the words arrive (a cached line in 8
@@ -96,11 +108,15 @@ module upp_bus #(
 	parameter int          SDR_ROW_CLKS     = 8,
 	parameter int          SDR_ROW_WR_CLKS  = 11,
 	parameter int          SDR_WR_CLKS      = 6,
-	parameter int          SDR_LINE_WR_CLKS = 14
+	parameter int          SDR_LINE_WR_CLKS = 14,
+	// PACE for the flash (the phone's as QDProbe measured it), in clocks
+	parameter int          FL_RD_CLKS       = 11,
+	parameter int          FL_BEAT_CLKS     = 10
 ) (
 	input  logic              clk,
 	input  logic              reset,
 	input  logic              nem4,
+	input  logic              flash_real,    // the flash at the phone's pace (PACE)
 
 	input  logic              wb_cyc,
 	input  logic              wb_stb,
@@ -417,6 +433,10 @@ module upp_bus #(
 	// that is "the beat before the head is wb_adr": no adder on this path.
 	// (The head has a beat before it then: the first beat of a transaction
 	// is popped in a clock with ack low.)
+	logic [5:0] fl_t    = 6'd0;          // PACE: clocks since a line of the flash was asked for (stops at 63)
+	logic [1:0] fl_n    = 2'd0;          // ... and the words of it answered
+	wire  [5:0] fl_due  = 6'(FL_RD_CLKS - 1) + 6'(FL_BEAT_CLKS) * {4'd0, fl_n};
+	wire        fl_line_go = !flash_real || fl_t >= fl_due;
 	wire fl_pop  = state == S_FLASH && !fe_we_op && tb_ok && fw_v && (ack_q ? fw_prev : fw_adr) == wb_adr;
 	wire fl_push = fe_last && !fl_we;
 	// fq is in use after this edge
@@ -504,6 +524,7 @@ module upp_bus #(
 		sdr_req_d <= sdr_req;
 		if (rd_wait  != 6'd0) rd_wait  <= rd_wait  - 6'd1;
 		if (sdr_hold != 6'd0) sdr_hold <= sdr_hold - 6'd1;
+		if (fl_t     != 6'd63) fl_t    <= fl_t     + 6'd1;
 
 		// flash: wide line read in read-array mode
 		if (fl_ltaken) fl_lreq <= 1'b0;
@@ -611,6 +632,8 @@ module upp_bus #(
 									fl_in_blk <= 1'b1;
 									fl_wrap4  <= wb_bte == 2'b01;
 									state     <= S_FLASH_LINE;
+									fl_t      <= 6'd0;
+									fl_n      <= 2'd0;
 								end else begin
 									fe_we_op <= wb_we;
 									fw_v     <= 1'b0;
@@ -767,11 +790,12 @@ module upp_bus #(
 				ack_q <= 1'b0;
 				if (!tb_ok || !fl_in_blk) begin
 					state <= S_IDLE;
-				end else if (fl_have) begin
+				end else if (fl_have && fl_line_go) begin
 					dat_q   <= fl_word;
 					ack_q   <= 1'b1;
 					fl_widx <= fl_widx + 2'd1;
 					if (fl_widx == 2'd3 && !fl_wrap4) fl_in_blk <= 1'b0;
+					fl_n    <= fl_n + 2'd1;
 				end
 			end
 

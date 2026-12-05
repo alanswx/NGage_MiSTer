@@ -362,7 +362,9 @@ walk, an uncached access, a store the full write buffer cannot take), a
 line being filled, the fetch waiting for its cache, and the reload that
 brings a store to W while the write buffer is full. The reloads behind
 any other hold are the pipeline's own clocks and are counted. The memory
-bus keeps the phone's pace itself (`rtl/upp/upp_bus.sv`, PACE). With "CPU caches:
+bus keeps the phone's pace itself (`rtl/upp/upp_bus.sv`, PACE: the SDRAM
+always, the flash with the menu's "Flash: Real", a line of it 46 clocks
+at the CPU against 20.6 from the SDRAM). With "CPU caches:
 32 KB" the account is off and the pipeline runs as described above: that
 setting is the fast one.
 

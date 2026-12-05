@@ -285,7 +285,9 @@ flashcopy: $(BUILD)/coreboot/Vemu $(FC_DIR)/cs0.bin
 # cache, bus and SDRAM controller. VEXTRA sets the cache sizes, e.g.
 # BUILD=$(BUILD)-d16 VEXTRA=-GDCACHE_SIZE=16384 for a 16 KB D-cache
 # (the sizes built; the menu's "CPU caches" is at Real, the phone's sizes).
+# DF_ARGS="--status 0x20000" runs it with the menu's "Flash: Fast".
 DF_DIR ?= $(BUILD)/dfill
+DF_ARGS ?=
 $(DF_DIR)/cs0.bin: $(ROOT)/sim/harness/dfill.S $(ROOT)/sim/harness/flashcopy_images.py
 	mkdir -p $(DF_DIR)
 	arm-none-eabi-as -mcpu=arm9tdmi -mfloat-abi=soft -o $(DF_DIR)/dfill.o $<
@@ -295,7 +297,7 @@ $(DF_DIR)/cs0.bin: $(ROOT)/sim/harness/dfill.S $(ROOT)/sim/harness/flashcopy_ima
 .PHONY: dfill
 dfill: $(BUILD)/coreboot/Vemu $(DF_DIR)/cs0.bin
 	cd $(ROOT) && $< $(RUNFLAGS) --cs0 $(DF_DIR)/cs0.bin --cs1 $(DF_DIR)/cs1.bin --out $(DF_DIR) \
-		--until '#END' --cycles 100000000 --progress 0 > $(DF_DIR)/run.log
+		--until '#END' --cycles 200000000 --progress 0 $(DF_ARGS) > $(DF_DIR)/run.log
 	cat $(DF_DIR)/kern.log
 	grep -q 'dfill: done' $(DF_DIR)/kern.log
 

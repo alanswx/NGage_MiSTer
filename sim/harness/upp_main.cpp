@@ -125,6 +125,7 @@ struct Bench {
 		t->dma_cyc = 0; t->dma_stb = 0; t->dma_we = 0; t->dma_adr = 0; t->dma_dat_i = 0; t->dma_sel = 0;
 		t->mdi_req = 0; t->mdi_we = 0; t->mdi_word = 0; t->mdi_wdata = 0; t->mdi_be = 0;
 		t->nem4 = 0; t->pmm_overlay = 0;   // the QD's map, PMM read from CS0
+		t->flash_real = 0;                 // the flash at the core's own pace but in flash_pace()
 		t->save_rd = 0; t->save_pmm = 0; t->save_blk = 0;
 		t->ld_we = 0; t->ld_rd = 0; t->ld_addr = 0; t->ld_din = 0; t->ld_be = 0;
 		t->ddram_busy = 0; t->ddram_dout = 0; t->ddram_dout_ready = 0; t->sdram_dq_i = 0;
@@ -576,6 +577,61 @@ void flash_commands(Bench &b) {
 	printf("flash erase: %d status polls, %llu clocks so far\n", polls, (unsigned long long)b.cyc);
 }
 
+// The flash at the phone's pace (upp_bus, PACE with flash_real, the menu's
+// "Flash: Real"). A line read's four words are answered FL_RD_CLKS after
+// the request and FL_BEAT_CLKS apart, counted from the request: the read
+// takes the same number of clocks whether the core has the line in its
+// cache of the flash or fetches it from the DDR3 store first. Reads
+// through the halfword engine are not paced (the engine is slower than
+// the phone's line gives a halfword). Without flash_real the bus answers
+// as fast as it has the words again.
+void flash_pace(Bench &b) {
+	const uint64_t LINE = 43;   // FL_RD_CLKS 11 + 3 x FL_BEAT_CLKS 10, as the bench counts a transaction
+	const uint32_t base = 0x00280000u;
+	auto idle = [&]() { for (int i = 0; i < 40; i++) b.tick(); };
+	auto timed = [&](const Txn &t) {
+		idle();
+		b.raw = true;
+		uint64_t c0 = b.cyc;
+		b.run(t);
+		uint64_t dt = b.cyc - c0;
+		b.raw = false;
+		return dt;
+	};
+	auto evict = [&](uint32_t a) {
+		// the cache of the flash is direct-mapped over 128 KB: the same index 4 MB on
+		b.raw = true;
+		b.run(b.single(false, a ^ 0x00400000u, 0x3, 0, "evict cache line"));
+		b.raw = false;
+	};
+	evict(base);
+	uint64_t fast_cold = timed(b.burst(false, base, 4, 0, "flash line, fast, cold"));
+	uint64_t fast_warm = timed(b.burst(false, base, 4, 0, "flash line, fast, warm"));
+	b.t->flash_real = 1;
+	evict(base);
+	uint64_t real_cold = timed(b.burst(false, base, 4, 0, "flash line at the phone's pace, cold"));
+	std::vector<uint32_t> got_cold = b.raw_beats;
+	uint64_t real_warm = timed(b.burst(false, base, 4, 0, "flash line at the phone's pace, warm"));
+	std::vector<uint32_t> got_warm = b.raw_beats;
+	uint64_t real_wrap = timed(b.burst(false, base + 8, 4, 1, "flash line at the phone's pace, wrap-4"));
+	timed(b.single(false, base + 0x100, 0xF, 0, "flash word, into the core's cache of the flash"));
+	uint64_t real_word = timed(b.single(false, base + 0x100, 0xF, 0, "flash word with the phone's pace on"));
+	b.t->flash_real = 0;
+	uint64_t fast_again = timed(b.burst(false, base, 4, 0, "flash line, fast again"));
+	uint64_t fast_word = timed(b.single(false, base + 0x100, 0xF, 0, "flash word, fast"));
+	printf("flash at the phone's pace: a line %llu clocks cold, %llu warm, %llu wrap-4 (fast: %llu cold, %llu warm, "
+		"%llu after); a word through the halfword engine %llu (fast %llu)\n",
+		(unsigned long long)real_cold, (unsigned long long)real_warm, (unsigned long long)real_wrap,
+		(unsigned long long)fast_cold, (unsigned long long)fast_warm, (unsigned long long)fast_again,
+		(unsigned long long)real_word, (unsigned long long)fast_word);
+	CHECK_EQ(real_cold, LINE, "a flash line from the store at the phone's pace");
+	CHECK_EQ(real_warm, LINE, "a flash line the core has at the phone's pace");
+	CHECK_EQ(real_wrap, LINE, "a wrap-4 flash line at the phone's pace");
+	CHECK(got_cold == got_warm && got_cold.size() == 4, "the paced line's words");
+	CHECK(real_word < 20 && fast_word < 20, "a read through the halfword engine waits for no pace");
+	CHECK(fast_again == fast_warm && fast_warm < LINE && fast_cold < LINE, "the flash at the core's own pace without it");
+}
+
 // Directed checks for the wide flash line-read path and its fallback to the
 // halfword engine:
 //  * read-array line bursts (linear and wrap-4 from all 4 critical-word
@@ -931,6 +987,7 @@ int main(int argc, char **argv) {
 	restart_mid_read(b);
 	flash_commands(b);
 	flash_line_bursts(b);
+	flash_pace(b);
 	for (int i = 0; i < 2000 && sim::failures() < 20; i++) b.random_txn();
 
 	for (int i = 0; i < 100; i++) b.tick();

@@ -107,6 +107,9 @@ Only the `.mmc` file goes on the MiSTer.
   sizes and its timing. *32 KB* gives larger caches and lets the processor
   run as fast as it can, for more speed than a real phone has. A change
   takes effect at the next **Reset**.
+- **Flash** set to *Real* reads the phone's built-in memory at the
+  phone's own speed. *Fast* reads it about four times as quickly, which
+  no phone did.
 - The **Firmware** page of the OSD loads the same four files by hand.
 
 ## Troubleshooting
