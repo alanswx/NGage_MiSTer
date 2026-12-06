@@ -154,24 +154,36 @@ needs looking at again under the original NOS before it is worked on.
   clocks and not with 34, and still with 46 and the cycle account off:
   1.0 to 1.9 million clocks a second too many in that start, and not
   the instructions' cycle counts.
-- [ ] **A CP15 write costs 17 clocks here and more** (the pipeline
-  behind it is emptied and fetched again): clean and invalidate a D
-  line by index 38 (74 with the caches as built), by address 27, the
-  write buffer drained, the domain register, the D-TLB 17 each, the
-  I-TLB 23. EKA1 cleans and invalidates the whole D-cache a line an
+- [ ] **A CP15 write costs more here than on the phone** (as it was:
+  17 clocks and more, the pipeline behind it emptied and fetched
+  again; clean and invalidate a D line by index 38, 74 with the caches
+  as built). EKA1 cleans and invalidates the whole D-cache a line an
   operation behind a move of chunks: 52,600 operations a second in Tony
-  Hawk's start, 2.0 million clocks, which is the start's whole distance
-  to the view server's limit. Since 2026-12-05 (LINE_ALL) the two ways
-  of a set are one visit of the tag RAM and three clocks of waiting are
-  gone: 26 clocks by index (41 as built), 24 by address. Over the whole
-  start that is 7.3 million clocks of the 12.7 to 25.4 million it is
-  late by. To do: no instruction into A behind a CP15 write that is on
-  its way to W, and no emptying of the pipeline behind the writes that
-  change nothing a fetched instruction depends on (the D-cache's
-  operations, the drain, the D-TLB's invalidation): the other seventeen
-  clocks. What the phone takes for one is not known: a QDProbe row
-  cannot ask it (user mode), a row that times a call to another process
-  could.
+  Hawk's start, 605,000 in all. Done so far, 2026-12-05: the two ways
+  of a set in one visit of the tag RAM (LINE_ALL, 26 clocks), then no
+  fetch again behind the writes of the data side and four clocks out of
+  the operation (CP_KEEP): 14 clocks by index (26 as built), 13 by
+  address, 8 for the drain and the D-TLB; the domain register and the
+  other writes 16. Over that start it is 24 clocks less for each of
+  the 605,000, 14.5 million clocks, where the build with the flash's
+  pace adjustable says the start is late by 12.7 to 25.4 million:
+  whether that is enough is for the board to say (not run yet). The
+  cycle account does not hide the cost: it charges a CP15 write one
+  clock and lets what follows run freely until 4,096 clocks are made
+  up, and a pass over the cache (512 operations) is behind by more than
+  that at 38 clocks and at 14. Open:
+  - what the phone takes for one is not known (a QDProbe row cannot ask
+    it in user mode; a row that times a call to another process could),
+    and the account's one clock is the least it can be;
+  - the clocks of a dirty line's write-back are counted as the
+    pipeline's own, though the phone's bus takes them too: of no
+    effect while a pass is behind by more than the 4,096 clocks, a
+    run ahead of the phone of up to that once the operation is quicker;
+  - two more clocks are to be had (W finished straight from CP15's
+    answer, the tag RAM's answer a clock sooner), each with paths into
+    W's completion or the cache's handshake;
+  - the domain register is written 4,800 to 9,400 times a second in
+    the games at 16 clocks: 0.1 % of the time, left as it is.
 - [x] SDRAM bus timing. Measured on the phone: a line 20.4 to 20.9 clocks
   (28.5 after a row change) against 13.6 to 17.5 (22.9) here; a store
   6.1 a word against 3.1; a dirty line's write-back 32 against 8.5 to

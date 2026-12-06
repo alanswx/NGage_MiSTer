@@ -806,6 +806,8 @@ begin:next_state_logic
                         begin
                                 state_nxt[IDLE] = 1'd0;
                                 state_nxt[LINEOP] = 1'd1;
+                                // (asked of the tag RAM from the first clock of LINEOP)
+                                line_req_nxt      = 1'd1;
                         end
                 end
                 else if ( i_align_fault )

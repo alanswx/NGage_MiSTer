@@ -1026,10 +1026,16 @@ begin:blk1
                 if (i_line_all && !i_line_va && WAYS > 1 && rd_way != WAY_W'(WAYS - 1))
                 begin
                         // LINE_ALL: the set's next way, read with this one.
+                        // Its valid and dirty bits stand beside this way's (this
+                        // way's clear writes none of them): a line with nothing
+                        // to write back is checked here and cleared in the next
+                        // clock; one to write back goes by LINE_CHECK as before.
                         rd_flat_nxt   = flat ( rd_way + WAY_W'(1), rd_flat_ff[SET_W-1:0] );
                         line_mode_nxt = 1'd1;
                         line_done_nxt = 1'd0;
-                        state_nxt     = LINE_CHECK;
+                        line_hit_nxt  = valid_q[rd_way + WAY_W'(1)];
+                        state_nxt     = (i_line_op[0] && valid_q[rd_way + WAY_W'(1)] && dirty_q[rd_way + WAY_W'(1)])
+                                        ? LINE_CHECK : LINE_INV;
                 end
                 else if (!i_line_va && INDEX_SIZE < CACHE_SIZE && !in_small &&
                     (rd_flat_ff[SET_W-1:0] & SET_W'(LINES - INDEX_LINES)) != SET_W'(LINES - INDEX_LINES))

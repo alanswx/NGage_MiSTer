@@ -12,6 +12,7 @@ ldr_independent 3 3
 ldr_alu 4 4
 # 2026-11-09, S_AGU = 0: the load takes its base without the early-address clock.
 # 2026-12-04, LATE_SHIFT: a plain shift takes a loaded word in A (ldr_shift_value 5 -> 4).
+# 2026-12-05, CP_KEEP: a CP15 write's register is asked for a clock sooner (mcr 19 -> 18; its last visit 26 as before).
 ldr_base 4 4
 ldr_shift_amount 6 6
 ldr_shift_value 4 4
@@ -36,7 +37,7 @@ bx 2 9
 mrs 2 2
 msr_flags 2 2
 msr_control 5 5
-mcr 26 19 19 19
+mcr 26 18 18 18
 mrc 6 6
 mrc_use 11 11
 mrc_pc 11 11

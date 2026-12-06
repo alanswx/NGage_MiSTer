@@ -510,6 +510,19 @@ begin
                                         // ACTIVATE this block.
                                         state     <= ACTIVE;
                                         o_cp_done <= 1'd0;
+
+                                        // ARM925T, CP_KEEP: a write's register is
+                                        // asked for from here (the pipeline offers
+                                        // an instruction whose condition holds, and
+                                        // decode none but MCR and MRC of CP15): a
+                                        // clock less a write.
+                                        if ( !i_cp_word[20] )
+                                        begin
+                                                o_reg_en        <= 1'd1;
+                                                o_reg_rd_index  <= translate({1'd0, i_cp_word[15:12]}, i_cpsr[ARM925T_CPSR_MODE:0]);
+                                                o_reg_wr_index  <= 16;
+                                                state           <= READ_DLY;
+                                        end
                                 end
                                 else
                                 begin
@@ -864,7 +877,9 @@ begin
                                 end
                                 else
                                 begin
-                                        state                                      <= DONE;
+                                        // (done from here: DONE's clock is not waited)
+                                        o_cp_done                                  <= 1'd1;
+                                        state                                      <= TERM;
                                 end
                         end
                 end

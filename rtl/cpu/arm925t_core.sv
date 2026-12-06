@@ -409,11 +409,19 @@ output logic o_instr_walk_ok     // WALK_GATE
     endfunction
     /* verilator lint_on UNUSEDSIGNAL */
     // W_CLASS: W's static completion terms.
-    typedef struct packed {logic exc,cp,swp,blkwb,pc_load,mem_immediate;} w_cls_t;
+    typedef struct packed {logic exc,cp,keep,swp,blkwb,pc_load,mem_immediate;} w_cls_t;
     /* verilator lint_off UNUSEDSIGNAL */
     function automatic w_cls_t w_cls_of(input record_t r);
         w_cls_of.exc=r.fault||r.irq||r.fiq||(r.pass&&(r.kind==SWI||r.kind==UND));
         w_cls_of.cp=r.pass&&r.kind==CP;
+        // CP_KEEP: a CP15 write that acts on the data side alone (at
+        // w_serial): c7 with CRm 6, 10 or 14 and opcode 2 of 0 to 2 (the
+        // D-cache or a line of it invalidated, cleaned, or both), c7,c10,4
+        // (the write buffer drained), c8,c6,0 and 1 (the D-TLB).
+        w_cls_of.keep=r.kind==CP&&!r.ins[20]&&(
+            (r.ins[19:16]==4'd7&&((r.ins[7:5]<3'd3&&r.ins[1:0]==2'b10&&r.ins[3:2]!=2'b00)||
+                                  {r.ins[7:5],r.ins[3:0]}==7'b100_1010))||
+            (r.ins[19:16]==4'd8&&r.ins[7:6]==2'b00&&r.ins[3:0]==4'b0110));
         w_cls_of.swp=r.kind==SWP;
         w_cls_of.blkwb=r.kind==BLOCK&&r.ins[21];
         // Decode PC-load retirement before W's completion fanout. These
@@ -538,6 +546,7 @@ output logic o_instr_walk_ok     // WALK_GATE
     logic cp_request;
     logic a_serial_continue;
     (* dont_retime *) logic w_serial_continue;
+    (* dont_retime *) logic w_keep_continue;   // CP_KEEP: decode is let go
     wire cp_read=w.kind==CP&&w.ins[20]&&w.ins[19:16]!=7;
     logic [31:0] load_data;
     wire [31:0] vector_base=hivecs?32'hffff0000:32'd0;
@@ -821,7 +830,25 @@ output logic o_instr_walk_ok     // WALK_GATE
     assign o_instr_wb_adr=fcse(f_address);assign o_instr_wb_cyc=o_instr_wb_stb;
     assign o_instr_wb_we=0;assign o_instr_wb_sel=15;assign o_cpsr=cpsr[CPSR_MODE:0];
 
-    assign w_serial=(w.kind==CP&&!cp_read)||
+    // CP_KEEP. A CP15 write is followed by nothing until it is done: decode
+    // lets no instruction past D2 behind one (fenced), and W's completion
+    // empties the pipeline and fetches again from the next instruction,
+    // because what was fetched behind a write of the control register, the
+    // table base, the domains, the process ID or the instruction side's
+    // caches and TLB may no longer be what the program is to run. That
+    // costs 17 clocks a write. A write that acts on the data side alone
+    // changes nothing an instruction already fetched depends on (the
+    // D-cache or one of its lines invalidated or cleaned, the write buffer
+    // drained, the D-TLB invalidated): those are not followed by a fetch
+    // again, and decode is let go in the clock the write enters W. The
+    // instruction behind it comes as far as A while the operation runs and
+    // waits there (the stages behind W take nothing while W is not done),
+    // so that no data access is looked up, checked or walked for until the
+    // operation is over. EKA1 cleans and invalidates the D-cache line by
+    // line at every move of a process's data (c7,c14,2: 605,000 times in
+    // Tony Hawk's start, 52,600 a second), with the write buffer drained
+    // and the D-TLB invalidated behind it.
+    assign w_serial=(w.kind==CP&&!cp_read&&!w_cls.keep)||
         (w.kind==MSR&&(w.ins[22]||(w.pass&&w.ins[16]&&w.flags[4:0]!=5'h10&&w.psr_source[4:0]!=w.flags[4:0])))||w.kind==SWP||w.kind==SWI||w.kind==UND||w.fault||
         (w.kind==DP&&w.ins[20]&&w.dest[0]==15)||
         (w.kind==BLOCK&&w.ins[22]&&w.ins[20]&&w.ins[15]&&w.last);
@@ -980,10 +1007,11 @@ output logic o_instr_walk_ok     // WALK_GATE
             w_load_select<=1;w_waited<=0;w_hit_candidate<=0;
             wb_flush<=0;wb_target<=RESET_VECTOR;wb_thumb<=0;predictor_clear<=0;
             wb_repair_pointer<=0;wb_repair_count<=0;wb_repair_action<=0;wb_repair_link<=0;
-            cp_seen<=0;cp_finished<=0;cp_flags<=0;w_serial_continue<=0;
+            cp_seen<=0;cp_finished<=0;cp_flags<=0;w_serial_continue<=0;w_keep_continue<=0;
             w_train<=0;w_train_pc<=0;w_train_target<=0;w_train_thumb<=0;w_train_hit<=0;w_train_state<=0;w_train_kind<=0;
         end else begin
             w_serial_continue<=wb_complete&&cp_read&&w.dest[0]==15&&!wb_exception;
+            w_keep_continue<=w_next.valid&&w_cls_next.keep&&!(w.valid&&w_cls.keep);
             // PRED_KEEP: the predictor is emptied by a write of the CP15
             // control register only (the MMU or a cache switched: another
             // address space). Until 2026-12-04 by every coprocessor write
@@ -1072,7 +1100,7 @@ output logic o_instr_walk_ok     // WALK_GATE
         .i_return_next_valid(return_next_valid),.i_return_next_tag(w.dest[0]),.o_return_match(d_return_match),
         .i_reset(i_reset),
         .i_flush(wb_flush||a_redirect),
-        .i_serial_continue(a_serial_continue||w_serial_continue),
+        .i_serial_continue(a_serial_continue||w_serial_continue||w_keep_continue),
         .i_mode(cpsr[4:0]),
         .i_wen(wb_valid),
         .i_wr_tag_a(wb_tag0),.i_wr_tag_b(wb_tag1),.i_wr_pair(wb_pair),

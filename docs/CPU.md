@@ -533,9 +533,9 @@ Identity and CP15:
   I_max/I_min, as QEMU does.
 - c7 line operations of the D-cache (by address: the line that holds
   it; by index: with TI configuration C = 0 both ways of the set, in
-  one visit of the tag RAM since 2026-12-05, LINE_ALL): 24 and 26 clocks
-  on the bench with the phone's caches (27 and 38 before), 17 of them
-  any CP15 write's: the pipeline behind it is emptied and fetched again.
+  one visit of the tag RAM since 2026-12-05, LINE_ALL): 13 and 14 clocks
+  on the bench with the phone's caches (27 and 38 before LINE_ALL, 24
+  and 26 before CP_KEEP below).
 - c8: flush I, D or both TLBs; the entry forms flush the whole TLB.
 - c10 TLB lockdown: stored and read back, no effect.
 - c13 FCSE PID: bits 31:25.
@@ -545,8 +545,33 @@ Identity and CP15:
   c4, c9, c11, c12, c14 and c15 read 0 and ignore writes.
 - MCR/MRC from User mode, to a coprocessor other than CP15, CDP, LDC and STC
   are UNDEFINED. A CP15 operation starts only after every older instruction
-  has retired, and the instruction stream is fetched again after it, so
-  code after a cache, TLB or MMU change runs with the new state.
+  has retired, and nothing behind a write goes past decode until the
+  write is in W. After a write the instruction stream is fetched again,
+  so code after a cache, TLB or MMU change runs with the new state: 16
+  clocks (the domain register; 17 until 2026-12-05).
+- CP_KEEP (`arm925t_core`, since 2026-12-05): not after a write that
+  acts on the data side alone, which changes nothing an instruction
+  already fetched depends on: c7 with CRm 6, 10 or 14 and opcode 2 of 0
+  to 2 (the D-cache or a line of it invalidated, cleaned or both),
+  c7,c10,4 (the write buffer drained) and c8,c6,0 and 1 (the D-TLB).
+  Decode is let go in the clock such a write enters W; the instruction
+  behind it comes as far as A while the operation runs and waits there
+  (the stages behind W take nothing while W is not done), so no data
+  access is looked up, checked or walked for until the operation is
+  over, and the D-cache's state machine still sees no access when the
+  operation starts. 8 clocks for the drain and the D-TLB (17). EKA1
+  cleans and invalidates the D-cache a line an operation behind every
+  move of a process's data, 52,600 operations a second in Tony Hawk's
+  start. With it four clocks came out of the operation itself: a
+  write's register is asked for in the clock the write is offered (not
+  the next), the D-cache's state machine asks the tag RAM in its first
+  clock of the operation, the second way of a set is checked in the
+  first way's clock of invalidation when it has nothing to write back,
+  and a line operation's end is reported without a clock between.
+  `arm9_cp_keep_rtl`: loads, stores, branches, calls, returns, SWI, an
+  abort and interrupts directly behind these operations, the kernel's
+  loop over a cache of dirty lines, and a bound on the drain's clocks
+  that the fetch again does not meet.
 
 Exceptions and modes:
 

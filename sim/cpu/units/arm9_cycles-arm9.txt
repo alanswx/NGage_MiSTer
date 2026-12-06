@@ -42,7 +42,7 @@ bx 2
 mrs 2
 msr_flags 2
 msr_control 5
-mcr 17
+mcr 16
 mrc 6
 mrc_use 11
 mrc_pc 11

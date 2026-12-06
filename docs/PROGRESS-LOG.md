@@ -13995,3 +13995,66 @@ as fast as it goes, the phone's caches): closed.
   20), 4,465 failing endpoints on average; the tree before -2.393,
   -1.870 and 5,707. Kept in `build/la-20261205`. Not yet on the board.
 
+
+**No fetch again behind a CP15 write of the data side** (CP_KEEP).
+- What the seventeen clocks of every CP15 write were: decode lets
+  nothing past D2 behind one (`fenced`), the write takes six clocks in W
+  (CP15's states and two registers of handshake), and W's completion
+  empties the pipeline and fetches again from the next instruction. So
+  the step planned above was half there already: nothing is in A behind
+  a CP15 write. What was left to take away was the fetch again.
+- Now a write that acts on the data side alone does not redirect: c7
+  with CRm 6, 10 or 14 and opcode 2 of 0 to 2, c7,c10,4, c8,c6,0 and 1
+  (`w_cls.keep` in `arm925t_core`). Decode is let go in the clock the
+  write enters W; the instruction behind comes as far as A during the
+  operation and waits there, since the stages behind W take nothing
+  while W is not done. No data access of a younger instruction is
+  looked up, checked or walked for before the operation is over, and
+  the D-cache's state machine, which looks at maintenance only when it
+  has no access, still has none. The other writes (control register,
+  table base, domains, process ID, anything of the instruction side)
+  are followed by a fetch again as before.
+- Four clocks out of the operation: CP15 asks for a write's register in
+  the clock the write is offered (it went through a state that only
+  checked the condition the pipeline has checked); a line operation's
+  end is reported without the state between; the D-cache's state
+  machine asks the tag RAM in its first clock of the operation; and the
+  tag RAM checks a set's second way in the first way's clock of
+  invalidation when the second has nothing to write back (its valid and
+  dirty bits stand beside the first's; a line to write back goes the
+  old way).
+- On the bench, clocks more than a `mov`: clean and invalidate by
+  index 14 with the phone's caches and 26 with the caches as built
+  (26 and 41 before), clean by address 13 (24), the drain and the D-TLB
+  8 (17), the domain register 16 (17), a read of it 5 as before.
+- `arm9_cp_keep_rtl`: every combination of dirty and clean lines in a
+  set with a load through an uncached alias directly behind the
+  operation; a store into a line directly behind its invalidation; a
+  page moved and the D-TLB invalidated with a load and a store behind;
+  the operations by condition, in a row, among reads and writes of the
+  domain register, at calls, returns and branches of both kinds, ahead
+  of SWI and of a load that aborts; the kernel's loop over a cache of
+  dirty lines; the loop with an interrupt at 47 clock offsets; and the
+  drain's clocks under what the fetch again alone took. On the design
+  before it fails by that last bound only (5,388 clocks for 256 drains,
+  now 3,084). A design changed to finish the write in W without waiting
+  for the operation fails it at the eighteenth check and not before:
+  the D-cache's state machine holds an access back until its operation
+  is over, so most of the test's cases come out right there too.
+- For Tony Hawk's start: 24 clocks less for each of 605,000 operations
+  since the build that measured it, 14.5 million clocks, against the
+  12.7 to 25.4 million the start is late by.
+- Checks: the CPU suite's four runs (138 tests at three latencies, 414
+  each, with the new test): all but `arm9_cycles`, whose pinned count
+  for a write of the domain register is a clock less (16 for 17 with
+  the phone's caches, 18 for 19 as built); with the two files changed
+  it passes in the four runs, run by itself. Units and proofs (30),
+  lint, `make test`, dfill, the bus bench; flashcopy 8,023,782 clocks
+  (8,031,441: the CP15 writes in it).
+- Twenty seeds: worse corner on average -2.478 ns, best -1.969 (seed
+  13), 5,815 failing endpoints on average (the tree before -2.182,
+  -1.794 and 4,465). The worst paths are the old ones (the D-TLB's
+  check into execute); the step's own are in the tail: the D-cache's
+  request to the tag RAM -0.4 ns at worst, the mode bits into the
+  register CP15 asks for -0.25, in the seeds looked at. Kept in
+  `build/ck-20261205`.
