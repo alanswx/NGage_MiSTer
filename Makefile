@@ -7,7 +7,7 @@ LINT_TOPS := emu lcd_panel video_out keypad_matrix nor_flash mmc_card ngage_inpu
              upp_periph upp_intc upp_timers upp_dma upp_mmc upp_lcdif upp_uif upp_cbus upp_gpio upp_dsp_pcm upp_pcm \
              upp_mdi upp_mdi_peer upp_nem4_keypad upp_simif upp_test_sim wb_arb2
 
-.PHONY: help lint lint-prepare test clean cpu-gen cpu-gen-check scramble-check pmm-check
+.PHONY: help lint test clean cpu-gen cpu-gen-check scramble-check pmm-check
 
 help:
 	@echo "make lint   Lint the RTL with Verilator (-Wall)"
@@ -26,7 +26,7 @@ help:
 # tools/gen_cpu.sh converts, with the altsyncram simulation model.
 CPU_LINT_SRCS := $(wildcard rtl/cpu/arm925t.sv rtl/cpu/arm925t_*.sv)
 
-lint: lint-prepare
+lint:
 	@for t in $(LINT_TOPS); do \
 		echo "lint $$t"; \
 		$(VERILATOR) --lint-only -Wall --top-module $$t -f lint/rtl.f || exit 1; \
@@ -34,10 +34,6 @@ lint: lint-prepare
 	@echo "lint arm925t (sources)"
 	@$(VERILATOR) --lint-only -Wall --top-module arm925t -Irtl/cpu lint/exclusions.vlt \
 		sim/stubs/altsyncram.sv sim/stubs/altdpram.sv $(CPU_LINT_SRCS)
-
-lint-prepare:
-	@mkdir -p lint/gen
-	@printf '`define BUILD_DATE "lint"\n' > lint/gen/build_id.v
 
 test:
 	$(MAKE) -C sim test

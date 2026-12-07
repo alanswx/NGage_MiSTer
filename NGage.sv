@@ -67,7 +67,7 @@ wire  [3:0] vcopt    = status[13:10];
 wire  [1:0] vscale   = status[15:14];
 reg         crop_ok;
 
-`include "build_id.v"
+`include "rtl/version.vh"
 localparam CONF_STR = {
 	"NGage;;",
 	"-;",
@@ -101,7 +101,7 @@ localparam CONF_STR = {
 	"J,5,7,OK,Left soft,Right soft,Menu,Call,End,*,#,Clear,Edit,Power,0,1,2,3,4,6,8,9;",
 	"jn,A,B,X,L,R,Start,Select,,,,,,,Y;",
 	"I,C: save file must be 4 or 8 MB,C: read-only: no saves,C: saved,PMM save must be 64 KiB,PMM read-only,PMM saved,Firmware files not valid: see the README;",
-	"V,v",`BUILD_DATE
+	"V,v",`NGAGE_VERSION
 };
 
 ///////////////////////   CLOCKS   ///////////////////////////////
