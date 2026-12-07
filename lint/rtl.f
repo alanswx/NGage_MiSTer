@@ -1,10 +1,9 @@
-// Run from the repository root after make lint-prepare.
+// Run from the repository root.
 // Supply a default for modules without a timescale; preserve explicit ones.
 --timescale 1ns/1ps
 
 // Read the warning policy before sources.
 lint/exclusions.vlt
-+incdir+lint/gen
 +incdir+sys
 -y sys
 

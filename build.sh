@@ -20,8 +20,6 @@ case "$build_mode" in map|compile) ;; *) print -u2 'Usage: ./build.sh [remote|lo
 proj=NGage
 
 mkdir -p build
-# Synthesis-only runs do not invoke the framework pre-flow date generator.
-print -r -- "\`define BUILD_DATE \"$(date +%y%m%d)\"" > build_id.v
 
 if [[ "$where" == remote ]]; then
     host=${BUILD_HOST:-ubuntu}

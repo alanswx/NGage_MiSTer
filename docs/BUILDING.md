@@ -39,19 +39,21 @@ The project is an ordinary MiSTer one. Open `NGage.qpf` in Quartus Prime
 17.0.2 (the Lite edition is enough) and compile it, or run
 `quartus_sh --flow compile NGage` in the repository root. The core is
 `output_files/NGage.rbf`. Nothing else is needed: a fresh clone compiled this
-way on the release's date gives the released file bit for bit (the date is
-part of the core, see below).
+way gives the released file bit for bit, on any day (see below).
 
 - **The core does not meet its 104 MHz constraint yet.** Quartus finishes the
   compile without errors and with the critical warning "Timing requirements
   not met". The released build of 2026-12-02 has a worst setup slack of
   -1.38 ns with the fitter seed in `NGage.qsf` (`SEED`), the best of forty
   seeds, which gave -1.4 to -2.8 ns. The released core runs on the board.
-- A build is reproducible: the same source, seed and date give the same RBF.
-  The date (UTC) is the core's version string and part of the logic, so
-  another day's build is another file and can fit differently: the release
-  before, built again a day later with its own seed, went from -1.48 to
-  -1.65 ns.
+- A build is reproducible: the same source and seed give the same RBF on
+  any day. The menu's version string is the release's date in
+  `rtl/version.vh`, set by hand when a release's seeds are swept, and not
+  the day of the build. It is part of the logic: a core that took the
+  build's date fitted differently from one day to the next (a release
+  built again a day later with its own seed went from -1.48 to -1.65 ns).
+  The framework still writes `build_id.v` before each compile; nothing
+  reads it.
 - `./build.sh` is optional, for a build server: it copies the tree to a Linux
   machine over ssh, runs the same compile there in Docker (image
   `theypsilon/quartus-lite-c5:17.0.2.docker0`) and fetches the core and the
@@ -62,9 +64,16 @@ part of the core, see below).
 - Start a GitHub build from **Actions → CI Build → Run workflow**.
   Choose the branch and enter the Quartus fitter seed. Leaving the field
   blank uses the seed in the selected branch's `NGage.qsf`.
-  Negative setup, hold, recovery or removal slack at any analyzed corner
-  fails the job. The RBF and available Quartus outputs and reports are
-  uploaded even when the timing check fails.
+  A negative setup slack is a warning on the run's page, not a failed job,
+  while the core does not meet 104 MHz. Negative hold, recovery or removal
+  slack at any analyzed corner fails the job, as a build error does. The
+  RBF and available Quartus outputs and reports are uploaded either way.
+- A pull request that changes the design, the timing scripts or the
+  workflow is built by itself with four seeds (5, 13, 40 and 80). Their
+  figures come as one table (`tools/ci_summary.py`) in a comment in the
+  pull request and on the run's summary page, each seed with links to its
+  timing reports and its core. A newer push stops the builds of the push
+  before it. A pull request from a fork gets the summary page only.
 - `./deploy.sh [host]` copies `output_files/NGage.rbf` to a MiSTer (default
   `root@mister`) and loads it.
 

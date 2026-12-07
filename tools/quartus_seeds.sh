@@ -36,13 +36,11 @@ if [[ $2 == fetch ]]; then
 fi
 seeds=($2)
 edit=${3:-}
-print_build_id() { printf '`define BUILD_DATE "%s"\n' "$(date +%y%m%d)"; }
 src=dev/mister/ngage-q-$tag-src
 ssh "$host" "mkdir -p $src"
 rsync -a --delete --exclude build --exclude db --exclude incremental_db --exclude output_files \
 	--exclude research --exclude .git --exclude '*.rbf' --exclude 'sim/build' --exclude 'sim/cpu/build' \
 	--exclude 'model/.out' --exclude 'model/.build' ./ "$host:$src/"
-print_build_id | ssh "$host" "cat > $src/build_id.v"
 [[ -n $edit ]] && ssh "$host" "sed -i '$edit' $src/NGage.qsf"
 # the lanes
 lane() {

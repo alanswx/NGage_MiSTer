@@ -11,8 +11,8 @@
 # the server ($BUILD_HOST, default ubuntu) with the seed put into NGage.qsf
 # and tools/timing_detail.tcl of the working tree beside it; the folder,
 # with its database, stays for later timing queries. Keep to four builds
-# at a time there. The build date in the core (build_id.v) is the server's
-# UTC date: compare only fits made on the same date.
+# at a time there. The core's version date is rtl/version.vh, not the day
+# of the build: fits of the same sources and seed are the same on any day.
 # wait: results land in build/sweeps/t-NAME-sSEED/ (ignored by git): the
 # corners, the 30 worst paths, the fit and timing summaries and
 # timing-detail/. tools/fit_compare.py and tools/fit_endpoints.py read them.
