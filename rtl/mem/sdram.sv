@@ -33,14 +33,7 @@
 // a closed bank needs ACTIVE and tRCD; a conflict precharges only that bank,
 // waits tRP and the previous ACTIVE's tRC, then opens the new row. Per-bank
 // saturating ages enforce tRAS even across multiple accesses. The mapping
-// uses 1 KB rows with bank bits at byte address 23:22: the phone's 16 MB
-// in four banks of 4 MB, as its own chip has them, so that this chip
-// changes a row where the phone's does and upp_bus's pace (one open row a
-// bank) is never waiting for this module. (Until 2026-12-04 the bank bits
-// were 13:12, 4 KB interleaving: two accesses in different banks of the
-// phone, a megabyte's first-level and second-level table entry for one,
-// then met in one bank here whenever those bits agreed, and each read
-// came six clocks later than the phone's.) No reordering or
+// uses 1 KB rows with bank bits at byte address 13:12 (4 KB interleaving). No reordering or
 // overlapping accesses. All four rows close for each refresh.
 //
 // Mode: burst length 8 (sequential) for reads, single-location writes. A
@@ -296,10 +289,9 @@ module sdram #(
 	assign rdata = {dq_q, dq_hold};
 
 	// Physical halfword address: column 8:0, row 21:9, bank 23:22.
-	// Logical byte bits 23:22 are the bank, bit 24 (the on-chip RAM's copy)
-	// the row's top bit; every other bit is where it was.
+	// Move logical byte bits 13:12 to the bank; preserve every other bit.
 	// This is a bijective remap of all 32 MB; port addresses stay unchanged.
-	wire [23:0] h = {addr[23:22], addr[24], addr[21:10], addr[9:2], 1'b0};
+	wire [23:0] h = {addr[13:12], addr[24:14], addr[11:10], addr[9:2], 1'b0};
 	wire take = ready_q && idle && !ref_due && req;
 	wire hit = row_open[h[23:22]] && row_addr[h[23:22]] == h[21:9];
 	wire hit_start = take && hit;

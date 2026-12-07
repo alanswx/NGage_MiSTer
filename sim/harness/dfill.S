@@ -52,8 +52,8 @@
 @          bytes on, and a word each load (a line every fourth). QDProbe's
 @          m.read_rom: the phone 51.8, 51.0 and 16.5 clocks a load with
 @          5.1 for a load that hits, so a line from the flash is 46
-@          clocks at the CPU with `--status 0x20000`, the menu's "Flash:
-@          Real" (without it the core answers as soon as it has the words)
+@          clocks at the CPU there; the core answers as soon as it has
+@          the words
 @   tw3h, tw3, tw3x  three loads a pass (2730 passes) from three small
 @          pages, a megabyte apart, that are in the cache: in three sets
 @          of the small-page TLB (no walk), and at the same offset in

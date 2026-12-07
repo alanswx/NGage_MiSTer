@@ -21,10 +21,6 @@
 #include "sdram_model.h"
 #include "sdram_address.h"
 
-// The module's banks are 4 MB of the byte address each (rtl/mem/sdram.sv:
-// bits 23:22, the phone's own layout); a row is 1 KB.
-constexpr uint32_t BANK = 0x400000u;
-
 #include <cstring>
 #include <deque>
 #include <string>
@@ -393,13 +389,13 @@ struct Bench {
 		// from every word, at a row's end (the second block is the row's
 		// first) and at the ends of banks and of the module; then every
 		// kind of access straight after a pair
-		for (uint32_t a : {0u, 0x3E0u, 0x3F0u, 0xFF0u, 0x3FF0u, 0x3FFFF0u, 0x7FFFF0u, 0xFFFFF0u, 0x1FFFFF0u})
+		for (uint32_t a : {0u, 0x3E0u, 0x3F0u, 0xFF0u, 0x3FF0u, 0x7FFFF0u, 0xFFFFF0u, 0x1FFFFF0u})
 			for (int word = 0; word < 4; word++) {
 				transfer(true, true, a, 0xFFFF);
 				transfer(true, true, (a & ~0x3F0u) | ((a + 16) & 0x3F0u), 0xFFFF);
 				transfer(false, true, a + 4 * word, 0xFFFF, true);
 			}
-		for (int next = 0; next < 4; next++) for (uint32_t dest : {0x10u, BANK, 0x400u}) {
+		for (int next = 0; next < 4; next++) for (uint32_t dest : {0x10u, 0x1000u, 0x400u}) {
 			transfer(false, true, 0x4, 0xFFFF, true);
 			transfer(next & 2, next & 1, dest, 0xA55A);
 			transfer(false, true, 0xC, 0xFFFF, true);
@@ -412,11 +408,11 @@ struct Bench {
 		// in the way, so only such runs are held to them)
 		uint64_t timed = 0;
 		for (int after = 0; after < 24; after++) for (int kind = 0; kind < 3; kind++) {
-			for (uint32_t dest : {0x44u, BANK + 0x48u, 0x40Cu, 0x34u}) {
+			for (uint32_t dest : {0x44u, 0x1048u, 0x40Cu, 0x34u}) {
 				bool we = dest == 0x34u;
 				auto r0 = chip.refreshes;
-				transfer(false, true, 0x10); transfer(false, true, BANK + 0x10);
-				uint64_t at = after_pair(0x24, after, we, kind >= 1, kind == 2, kind == 2 && we ? BANK + 0x40 : dest);
+				transfer(false, true, 0x10); transfer(false, true, 0x1010);
+				uint64_t at = after_pair(0x24, after, we, kind >= 1, kind == 2, kind == 2 && we ? 0x1040 : dest);
 				if (!exact || chip.refreshes != r0) continue;
 				timed++;
 				if (we) CHECK_EQ(at, (uint64_t)std::max(after + 1, 20), "a write after a pair read waits for its end");
@@ -441,10 +437,10 @@ struct Bench {
 		pair_cases(exact);
 		fresh_refresh();
 		auto acts = chip.activates;
-		for (int bank = 0; bank < 4; bank++) transfer(false, true, uint32_t(bank) * BANK);
+		for (int bank = 0; bank < 4; bank++) transfer(false, true, uint32_t(bank) << 12);
 		CHECK_EQ(chip.activates - acts, 4, "four banks opened independently");
 		acts = chip.activates;
-		for (int bank = 3; bank >= 0; bank--) transfer(false, true, (uint32_t(bank) * BANK) | 0x3FC);
+		for (int bank = 3; bank >= 0; bank--) transfer(false, true, (uint32_t(bank) << 12) | 0x3FC);
 		CHECK_EQ(chip.activates, acts, "bank switching preserves all four rows");
 		for (int bank = 0; bank < 4; bank++) CHECK(chip.open_row(bank) == 0, "bank %d lost its row", bank);
 		fresh_refresh();
@@ -459,7 +455,7 @@ struct Bench {
 		// requested word: those must never be written by a word access.
 		for (int prev = 0; prev < 4; prev++) for (int next = 0; next < 4; next++) {
 			fresh_refresh();
-			for (uint32_t dest : {0u, BANK, 0x400u}) {
+			for (uint32_t dest : {0u, 0x1000u, 0x400u}) {
 				transfer(false, true, dest);
 				transfer(prev & 2, prev & 1, 0, 0xA55A);
 				transfer(next & 2, next & 1, dest, 0);
@@ -467,7 +463,7 @@ struct Bench {
 				transfer(false, true, dest);
 			}
 		}
-		for (uint32_t a : {0u, 0x3F0u, 0xFF0u, 0x1000u, 0x3FF0u, 0x4000u, 0x3FFFF0u, 0x400000u, 0x7FFFF0u, 0x800000u, 0xFFFFF0u, 0x1000000u, 0x1FFFFF0u}) {
+		for (uint32_t a : {0u, 0x3F0u, 0xFF0u, 0x1000u, 0x3FF0u, 0x4000u, 0x7FFFF0u, 0x800000u, 0xFFFFF0u, 0x1000000u, 0x1FFFFF0u}) {
 			for (int word = 0; word < 4; word++) {
 				transfer(true, true, a + 4 * word, 0x5AA5);
 				transfer(false, true, a + 4 * word);

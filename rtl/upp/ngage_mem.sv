@@ -29,7 +29,6 @@ module ngage_mem #(
 	output logic         sdram_ready,
 	input  logic         flash_rst_n,
 	input  logic         nem4,
-	input  logic         flash_real,      // the flash at the phone's pace (upp_bus, PACE)
 	input  logic         pmm_overlay,
 
 	input  logic         wb_cyc,
@@ -212,7 +211,6 @@ module ngage_mem #(
 	upp_bus bus (
 		.clk(clk),
 		.nem4(nem4),
-		.flash_real(flash_real),
 		.reset(reset),
 		.wb_cyc(b_cyc), .wb_stb(b_stb), .wb_we(b_we), .wb_adr(b_adr), .wb_dat_i(b_dat_w),
 		.wb_sel(b_sel), .wb_cti(b_cti), .wb_bte(b_bte), .wb_ack(b_ack), .wb_err(b_err), .wb_dat_o(b_dat_r),
@@ -241,7 +239,6 @@ module ngage_mem #(
 		.ERASE_WINDOW_CLKS(FLASH_ERASE_WINDOW_CLKS)) flash_cs0 (
 		.c_blank(1'b0),
 		.nem4(nem4),
-		.real_pace(flash_real),
 		.clk(clk),
 		.reset(reset),
 		.rst_n(flash_rst_n),
@@ -278,7 +275,6 @@ module ngage_mem #(
 		.ERASE_WINDOW_CLKS(FLASH_ERASE_WINDOW_CLKS)) flash_cs1 (
 		.c_blank(c_blank),
 		.nem4(nem4),
-		.real_pace(flash_real),
 		.clk(clk),
 		.reset(reset),
 		.rst_n(flash_rst_n),
@@ -314,7 +310,6 @@ module ngage_mem #(
 		.ERASE_WINDOW_CLKS(FLASH_ERASE_WINDOW_CLKS)) flash_cs2 (
 		.c_blank(1'b0),
 		.nem4(nem4),
-		.real_pace(flash_real),
 		.clk(clk),
 		.reset(reset || !nem4),
 		.rst_n(flash_rst_n),

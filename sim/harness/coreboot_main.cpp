@@ -49,9 +49,6 @@
 //                      --savable) into FILE and the harness's state (the SDRAM
 //                      and DDRAM models, the counters) into FILE.bench; then
 //                      carry on, or stop with --save-exit
-//   --status N         the menu's settings, the low 32 bits of the framework's
-//                      status word (0x10000 "CPU caches: 32 KB", 0x20000
-//                      "Flash: Real"; default 0: Real caches, Fast flash)
 //   --restore FILE     start from that snapshot instead of booting: the same
 //                      binary, --cs0/--cs1 not needed (the images and every
 //                      write to them are in the snapshot), --mmc the same
@@ -891,7 +888,6 @@ int main(int argc, char **argv) {
     size_t fault_history = 0;
     std::vector<uint64_t> profile_marks;size_t profile_mark_index=0;
 	std::string savep, restorep;
-	uint32_t status = 0;
 	uint64_t save_at = 0;
 	bool save_exit = false;
 	for (int i = 1; i < argc; i++) {
@@ -931,7 +927,6 @@ int main(int argc, char **argv) {
 		else if (a == "--save-at") save_at = strtoull(next(), nullptr, 0);
 		else if (a == "--save-exit") save_exit = true;
 		else if (a == "--restore") restorep = next();
-		else if (a == "--status") status = (uint32_t)strtoul(next(), nullptr, 0);
 		else if (a[0] == '+') continue;
 		else { fprintf(stderr, "unknown option %s\n", a.c_str()); return 2; }
 	}
@@ -944,7 +939,6 @@ int main(int argc, char **argv) {
 	b.stop_pc = stop_pc;
 	b.stop_pc_remaining = stop_at_pc ? stop_pc_hits : 0;
 	auto &R = *b.r;
-	R.emu__DOT__hps_io__DOT__sim_status[0] = status;
 	b.out = out;
     b.history.resize(fault_history);
 	b.kern = fopen((out + "/kern.log").c_str(), "w");

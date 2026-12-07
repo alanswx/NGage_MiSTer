@@ -118,7 +118,7 @@ module periph_tb #(
 		.sdram_init(sdram_init),
 		.sdram_ready(sdram_ready),
 		.flash_rst_n(1'b1),
-		.nem4(nem4), .flash_real(1'b0), .pmm_overlay(1'b0),
+		.nem4(nem4), .pmm_overlay(1'b0),
 		.wb_cyc(wb_cyc), .wb_stb(wb_stb), .wb_we(wb_we), .wb_adr(wb_adr), .wb_dat_i(wb_dat_i),
 		.wb_sel(wb_sel), .wb_cti(wb_cti), .wb_bte(wb_bte), .wb_ack(wb_ack), .wb_err(wb_err), .wb_dat_o(wb_dat_o),
 		.wb_no_late_error(),
