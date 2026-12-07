@@ -16,8 +16,7 @@
 //     --dcdbg           also trace the D-cache state machine every cycle
 //     --arm9-cycles    check the embedded retirement windows
 //     --arm9-cycle-model FILE  use a complete versioned expectation table
-//                       (X-cycles.txt; with the phone's caches, where the
-//                       ARM9's cycle account is on, X-arm9.txt beside it)
+//                       (X-cycles.txt: the pipeline's own counts)
 //     --measure-cycles         report warm windows without exact-count assertions
 //     --pddbg           also trace the branch prediction every cycle
 //     --buslog FILE     write one line per bus access
@@ -27,8 +26,6 @@
 //                       the PC of the data access at W
 //     --lat MIN:MAX     bus latency, cycles from request to ack (default 0:3)
 //     --icache-quarantine  force conservative I-fill class (negative test)
-//     --big-caches      the caches at the sizes built (32 KB each) instead of
-//                       the phone's 16 KB and 8 KB (the CPU's real_caches low)
 //     --read-error ADDR  inject a bus error on reads of ADDR (repeatable)
 //     --seed N          RNG seed for the latency (default 1)
 //     --max-cycles N    give up after N cycles (default 50,000,000)
@@ -175,7 +172,7 @@ int main(int argc, char **argv) {
 	uint64_t trace_after = 0, trace_count = 0;
 	bool dcdbg = false, pddbg = false, arm9_cycles = false, measure_cycles = false;
     const char *arm9_cycle_model = nullptr;
-	bool quiet = false, icache_quarantine = false, big_caches = false;
+	bool quiet = false, icache_quarantine = false;
 	bool halt_given = false;
 	std::string machine;
 	NGage::Options nopt;
@@ -202,7 +199,6 @@ int main(int argc, char **argv) {
 		else if (a == "--sig-size") sig_size = (uint32_t)strtoul(next(), nullptr, 0);
 		else if (a == "--trace") trace_path = next();
 		else if (a == "--icache-quarantine") icache_quarantine = true;
-		else if (a == "--big-caches") big_caches = true;
 		else if (a == "--read-error") read_errors.push_back((uint32_t)strtoul(next(), nullptr, 0));
 		else if (a == "--buslog") buslog_path = next();
 		else if (a == "--walklog") walklog_path = next();
@@ -295,18 +291,8 @@ int main(int argc, char **argv) {
         // immutable when a pipeline change improves timing. A model must name
         // every embedded window exactly once; missing/extra entries are errors.
         if (arm9_cycle_model) {
-            // The counts of X-cycles.txt are the pipeline's own, checked with the
-            // caches as built (--big-caches), where the ARM9's cycle account is
-            // off. With the phone's caches the account is on and the windows
-            // take the ARM9's counts: X-arm9.txt, beside it.
+            // The counts of X-cycles.txt are the pipeline's own.
             std::string model_path = arm9_cycle_model;
-            if (!big_caches) {
-                const std::string tail = "-cycles.txt";
-                if (model_path.size() < tail.size() || model_path.compare(model_path.size() - tail.size(), tail.size(), tail)) {
-                    fprintf(stderr, "cycle model %s: not a -cycles.txt file\n", arm9_cycle_model); return 2;
-                }
-                model_path.replace(model_path.size() - tail.size(), tail.size(), "-arm9.txt");
-            }
             FILE *model = fopen(model_path.c_str(), "r");
             if (!model) { perror(model_path.c_str()); return 2; }
             std::vector<bool> named(windows.size(), false);
@@ -408,7 +394,7 @@ int main(int argc, char **argv) {
 		case 0x5C: return (uint32_t)tlb_walks[3];
 		case 0x4C: return ic_first_mask;
 		case 0x60: return (uint32_t)icache_events[2];   // I-cache line fills
-		case 0x64: return big_caches ? 0 : 1;           // the phone's setting: its caches and cycle counts
+		case 0x64: return 0;                            // (the phone's setting, until 2026-12-07: never now)
 		case 0x68: return (uint32_t)redirects[0];       // redirects from execute
 		case 0x6C: return (uint32_t)redirects[1];       // ... from retirement
 		default: return 0;
@@ -437,7 +423,6 @@ int main(int argc, char **argv) {
 
 	// reset
 	t->clk = 0;
-	t->real_caches = !big_caches;
 	t->reset = 1;
 	t->irq = 0;
 	t->fiq = 0;

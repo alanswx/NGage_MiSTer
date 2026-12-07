@@ -18,7 +18,6 @@ module bench;
     integer start_reads=0,start_writes=0,start_lines=0,start_beats=0,windows=0;
     reg [31:0] begin_pc=0,end_pc=0;
     reg [4095:0] program_file;
-    reg real_caches=1;
     reg [31:0] payload_base=32'h10000000;
     reg [31:0] helper_base=32'h50300000;
 
@@ -27,7 +26,7 @@ module bench;
     wire [31:0] dpc,cpsr;
     wire burst;
     arm925t dut (
-        .clk(clk),.reset(reset),.real_caches(real_caches),.irq(1'b0),.fiq(1'b0),
+        .clk(clk),.reset(reset),.irq(1'b0),.fiq(1'b0),
         .bus_req(cyc),.bus_we(we),.bus_addr(address),.bus_be(be),
         .bus_wdata(wdata),.bus_burst(burst),.bus_bte(),
         .bus_rdata(rdata),.bus_ack(ack),.bus_err(1'b0),
@@ -162,7 +161,6 @@ module bench;
         if(!$value$plusargs("compare_trace=%d",trace_on))trace_on=0;
         if(!$value$plusargs("payload_base=%h",payload_base))payload_base=32'h10000000;
         if(!$value$plusargs("helper_base=%h",helper_base))helper_base=32'h50300000;
-        real_caches = !$test$plusargs("big_caches");
         if(!$value$plusargs("program=%s",program_file))$fatal(1,"program required");
         if(!$value$plusargs("begin_pc=%h",begin_pc) || !$value$plusargs("end_pc=%h",end_pc) ||
             begin_pc==end_pc)$fatal(1,"distinct window markers required");
