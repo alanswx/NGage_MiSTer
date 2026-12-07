@@ -8,8 +8,9 @@ on:
         description: Quartus fitter seed (1 to 2147483647, blank uses NGage.qsf)
         type: string
         required: false
-  # A pull request that changes what a build reads is built with four seeds,
-  # and the run's summary page shows their figures in one table.
+  # A pull request that changes what a build reads is built with ten seeds,
+  # and the run's summary page shows their figures in one table. Ten jobs a
+  # pull request: two pull requests fill the account's twenty at a time.
   pull_request:
     paths:
       - 'rtl/**'
@@ -35,9 +36,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # A pull request's four seeds; a dispatched build has the one seed of
+        # A pull request's ten seeds; a dispatched build has the one seed of
         # its input (the empty entry).
-        seed: ${{ fromJSON(github.event_name == 'pull_request' && '["5","13","40","80"]' || '[""]') }}
+        seed: ${{ fromJSON(github.event_name == 'pull_request' && '["5","6","7","9","13","20","30","40","50","80"]' || '[""]') }}
 
     steps:
       - uses: actions/checkout@v7

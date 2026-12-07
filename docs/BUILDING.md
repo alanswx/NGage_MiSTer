@@ -69,7 +69,8 @@ way gives the released file bit for bit, on any day (see below).
   slack at any analyzed corner fails the job, as a build error does. The
   RBF and available Quartus outputs and reports are uploaded either way.
 - A pull request that changes the design, the timing scripts or the
-  workflow is built by itself with four seeds (5, 13, 40 and 80). Their
+  workflow is built by itself with ten seeds (5, 6, 7, 9, 13, 20, 30, 40,
+  50 and 80; 80 is the release's). Their
   figures come as one table (`tools/ci_summary.py`) in a comment in the
   pull request and on the run's summary page, each seed with links to its
   timing reports and its core. A newer push stops the builds of the push
