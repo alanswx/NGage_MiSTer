@@ -75,7 +75,7 @@ module ddram_flash #(
 	parameter int          CS0_AW     = 23,
 	parameter int          CS1_AW     = 22,
 	parameter int          LINE_LOG2  = 2,               // 8-byte beats a line
-	parameter int          LINES_LOG2 = 12              // 4096 x 32 bytes = 128 KB
+	parameter int          LINES_LOG2 = 10              // 1024 x 32 bytes = 32 KB
 ) (
 	input  logic              clk,
 	input  logic              reset,

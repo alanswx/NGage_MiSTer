@@ -12692,3 +12692,29 @@ they need is the stall decided a clock early: a registered ready
 between D2 and S and between S and A (elastic stages), with decode's
 forward matches and grants, which are computed against the position of
 each instruction, made to follow. Not started.
+
+## 2026-12-07: the stall's last level, the 32 KB flash cache, and what stage cuts would buy
+
+- **READY_LAST** (`arm925t_decode`, 03042a7): the S-entry's capacity joins
+  the two hazard terms in one late select (`d2_go`); every D2-side next
+  state is "may step" or "holds", both from registers. Cycle-exact. CPU
+  alone, seed 1: -1.708 -> -1.398 ns (seed 2: -1.526), and the chain
+  cache hit -> finish -> ready -> `d2_rf_tag` leaves the worst thirty.
+  Whole chip: -2.261 (seed 5) and -1.872 (seed 80) against -1.756 and
+  -2.720 before: inside the seed noise. Lint, units, proofs, the CPU suite
+  on the generated netlist (238/238 at 0:0 and 2:9) and `make test` pass.
+- **Flash read cache 32 KB** (`LINES_LOG2` 10, this commit): with
+  READY_LAST -2.052 (seed 5) and -1.295 (seed 80), 1,463 failing endpoints
+  a fit against 3,033, 415 M10K against 514. `make test` passes at both
+  sizes. Its cost in speed is NOT measured: flashcopy is too small to show
+  one (6,455,273 against 6,450,445 clocks); SPMark04 on the board is owed
+  before a release takes it.
+- `OPTIMIZATION_TECHNIQUE AREA` as an instance assignment on the card, the
+  flash models, upp_periph, the OSDs: the same netlist to the cell. Dropped.
+- **What stage cuts would buy** (CPU alone, seed 1, registers given two
+  clocks, cumulative, measurement only): none -1.40; the fetch queue's
+  input -1.37; + D2's registers -1.06; + execute's A registers -1.72 (a
+  different family, noise); + everything into the D-cache -0.60. After
+  four cuts the worst are execute -> decode's write-through data, W's
+  checks and the redirect. The core is about 1 ns short in every stage:
+  there is no one stage whose split meets 104 MHz.
