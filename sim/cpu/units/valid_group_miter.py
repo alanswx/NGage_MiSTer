@@ -11,19 +11,24 @@ every set of the 32 KB cache, tags from a small pool (so that lookups hit),
 byte writes, accepted hits, holds, cache enable, whole-cache cleans and
 invalidates, and line operations by address and by index.
 
-Pairs: the D-cache's configuration (32 KB built, 8 KB as the phone's, dirty
-bits, the collision register, the accepted-hit LRU update, the reported 8 KB
-index) with groups of sixteen, eight and four, each as the phone's cache
-(i_small high) and at 32 KB; and the I-cache's (16 KB in 32 KB, read-only)
-with sixteen and four.
+Pairs: the D-cache's configuration (32 KB, dirty bits, the collision
+register, the accepted-hit LRU update, the reported 8 KB index) with groups
+of sixteen, eight and four; and the I-cache's (read-only) with sixteen and
+four.
+
+Since 2026-12-07 the unit is a cache of one size: the setting that made the
+32 KB cache behave as the phone's smaller one (SMALL_SIZE, i_small) is gone
+from it. The reference still has it and is built here without a smaller
+cache (SMALL_SIZE = CACHE_SIZE, i_small low), so this comparison also holds
+the unit without the setting to the one with it, at 32 KB.
 
 What the grouping could break is counted and must occur: an install into a
 dead group (which rewrites the group's other lanes), a lookup whose tag
 matches a line that is not valid (a stale lane would answer), a write beside
 a read of another set of the same group, and one of the same set.
 
-Stimulus and contracts as sim/cpu/units/small_cache_miter.py (installs come
-at most every fourth clock: the FSMs' one-entry deferred-LRU contract).
+Installs come at most every fourth clock: the FSMs' one-entry deferred-LRU
+contract.
 """
 from pathlib import Path
 import re, subprocess, sys
@@ -40,7 +45,7 @@ def port_list(src):
     return re.findall(r'\b(input|output)\s+logic\s*((?:\[[^\]]+\]\s*)*)([\w,\s]+?)(?=,?\s*\b(?:input|output)\b|$)', ports, re.S)
 
 now = (root / 'rtl/cpu/arm925t_cache_tag_ram.sv').read_text()
-assert port_list(gold) == port_list(now), 'the ports changed'
+assert [p for p in port_list(gold) if 'i_small' not in p[2]] == port_list(now), 'the ports changed'
 ins, outs, decl = [], [], ''
 for direction, width, names in port_list(now):
     for name in re.findall(r'\b[io]_\w+', names):
@@ -48,32 +53,31 @@ for direction, width, names in port_list(now):
             ins.append(name); decl += f'logic {width} {name};\n'
         else:
             outs.append(name); decl += f'wire {width} ref_{name};\nwire {width} dut_{name};\n'
-assert 'i_small' in ins and len(ins) == 28 and len(outs) >= 20, (len(ins), len(outs))
+assert 'i_small' not in ins and len(ins) == 27 and len(outs) >= 20, (len(ins), len(outs))
 con = lambda pre: ',\n'.join([f'.{n}({n})' for n in ins] + [f'.{n}({pre}_{n})' for n in outs])
 checks = '\n'.join(f'assert(dut_{n} === ref_{n}) else $fatal(1,"%m cycle %0d {n}",cycle);' for n in outs)
 checks += '\n' + '\n'.join(f'assert(dut.{n} === gold.{n}) else $fatal(1,"%m cycle %0d {n}",cycle);' for n in ['valid_q', 'dirty_q', 'lru_q', 'state_ff'])
-rand = '\n'.join(f'{n} = $random(rng);' for n in ins if n not in ['i_clk', 'i_reset', 'i_small'])
+rand = '\n'.join(f'{n} = $random(rng);' for n in ins if n not in ['i_clk', 'i_reset'])
 CYCLES = int(sys.argv[1]) if len(sys.argv) > 1 else 600000
 
 tb = '''`include "arm925t_defines.svh"
-// CFG 0: the D-cache's unit; CFG 1: the I-cache's. SMALL: as the phone's cache. VG: the valid group.
-module test #(parameter CFG=0, parameter SMALL=1, parameter VG=16)(output logic done);
+// CFG 0: the D-cache's unit; CFG 1: the I-cache's. VG: the valid group.
+module test #(parameter CFG=0, parameter VG=16)(output logic done);
 localparam WAYS=2;
 localparam CACHE_LINE=16;
 localparam CACHE_SIZE=32768;
-localparam SMALL_SIZE=CFG==0 ? 8192 : 16384;
 localparam SET_W=$clog2(CACHE_SIZE/WAYS/CACHE_LINE);
 localparam VG_W=$clog2(VG);
 ''' + decl + f'''
-gold_cache_tag_ram #(.WAYS(WAYS),.CACHE_SIZE(CACHE_SIZE),.SMALL_SIZE(SMALL_SIZE),.CACHE_LINE(CACHE_LINE),
+gold_cache_tag_ram #(.WAYS(WAYS),.CACHE_SIZE(CACHE_SIZE),.SMALL_SIZE(CACHE_SIZE),.CACHE_LINE(CACHE_LINE),
     .TRACK_DIRTY(CFG==0),.REG_COLLISION(CFG==0),.ACCEPTED_HIT_UPDATE(CFG==0),
-    .INDEX_SIZE(CFG==0 ? 32'd8192 : CACHE_SIZE)) gold (
+    .INDEX_SIZE(CFG==0 ? 32'd8192 : CACHE_SIZE)) gold (.i_small(1'b0),
 {con('ref')});
-arm925t_cache_tag_ram #(.WAYS(WAYS),.CACHE_SIZE(CACHE_SIZE),.SMALL_SIZE(SMALL_SIZE),.CACHE_LINE(CACHE_LINE),
+arm925t_cache_tag_ram #(.WAYS(WAYS),.CACHE_SIZE(CACHE_SIZE),.CACHE_LINE(CACHE_LINE),
     .TRACK_DIRTY(CFG==0),.REG_COLLISION(CFG==0),.ACCEPTED_HIT_UPDATE(CFG==0),
     .INDEX_SIZE(CFG==0 ? 32'd8192 : CACHE_SIZE),.VALID_GROUP(VG)) dut (
 {con('dut')});
-integer rng=32'h0d0e+CFG*16+SMALL*4+VG,cycle;
+integer rng=32'h0d0e+CFG*16+VG,cycle;
 integer hits=0,held=0,cleans=0,clears=0,lines=0,hum=0,collisions=0,high=0,revived=0,stale=0,beside=0,disabled=0;
 integer line_ops=0,line_va=0,line_idx=0,resets=0,fresh=0;
 logic [31:0] recent,line_at; logic [1:0] line_op_w; logic line_va_w,line_way_w;   // a line operation's window
@@ -107,10 +111,10 @@ task tick;
  if(!i_cache_en)disabled++;
  if(i_accepted_hit&&i_hold)hum++;
  if(dut_o_cache_hit&&i_lookup_address[13:12]!=0)high++;
- for(int w=0;w<WAYS;w++)if(!dut.valid_q[w]&&!(|((dut.tag_va[w]^dut.lk_tag)&dut.tag_mask)))stale++;
+ for(int w=0;w<WAYS;w++)if(!dut.valid_q[w]&&dut.tag_va[w]==dut.lk_tag)stale++;
 endtask
 initial begin
- done=0; i_clk=0; i_reset=1; i_small=1'(SMALL);
+ done=0; i_clk=0; i_reset=1;
  {rand}
  i_hold=0; tick(); i_reset=0;
  for(cycle=0;cycle<{CYCLES};cycle++) begin
@@ -176,17 +180,13 @@ initial begin
 end
 endmodule
 module group_miter;
-wire [8:0] done;
-test #(.CFG(0),.SMALL(1),.VG(16)) d_phone_16(done[0]);
-test #(.CFG(0),.SMALL(0),.VG(16)) d_32k_16(done[1]);
-test #(.CFG(0),.SMALL(1),.VG(8))  d_phone_8(done[2]);
-test #(.CFG(0),.SMALL(0),.VG(8))  d_32k_8(done[3]);
-test #(.CFG(0),.SMALL(0),.VG(4))  d_32k_4(done[4]);
-test #(.CFG(1),.SMALL(1),.VG(4))  i_phone_4(done[5]);
-test #(.CFG(1),.SMALL(0),.VG(4))  i_32k_4(done[6]);
-test #(.CFG(1),.SMALL(1),.VG(16)) i_phone_16(done[7]);
-test #(.CFG(1),.SMALL(0),.VG(16)) i_32k_16(done[8]);
-initial begin wait(&done); $display("PASS: valid flags by groups of sixteen, eight and four sets against the unit of ''' + GOLD + ''': every output and the registered metadata, as the phone's cache and at 32 KB"); $finish; end
+wire [4:0] done;
+test #(.CFG(0),.VG(16)) d_32k_16(done[0]);
+test #(.CFG(0),.VG(8))  d_32k_8(done[1]);
+test #(.CFG(0),.VG(4))  d_32k_4(done[2]);
+test #(.CFG(1),.VG(4))  i_32k_4(done[3]);
+test #(.CFG(1),.VG(16)) i_32k_16(done[4]);
+initial begin wait(&done); $display("PASS: valid flags by groups of sixteen, eight and four sets against the unit of ''' + GOLD + ''': every output and the registered metadata, at 32 KB, the unit without the smaller cache's setting against the one with it"); $finish; end
 endmodule
 '''
 (b / 'tb.sv').write_text(tb)

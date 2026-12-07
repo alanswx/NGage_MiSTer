@@ -12628,3 +12628,52 @@ off and the files in `/tmp` gone.
 `make pmm-check`, `make scramble-check`. `make test`, the units at each
 commit and the CPU suite ran on these sources earlier the same day (the
 entry before).
+
+## 2026-12-07: a build that is the same on any day; one cache size; the date converter
+
+**A build is the same on any day** (pull request 14). The menu's version
+string was the day of the build (the framework's `build_id.v`), and it is
+part of the logic: the release's sources and seed 80 gave -1.384 ns on
+2026-12-02 and -2.054 ns on 2026-12-07. `NGage.sv` now takes the string
+from `rtl/version.vh` (261202, the release's). Proof, all built on
+2026-12-07 with seed 80: master with that file, and the release's own
+commit with `build_id.v` set to 261202 in two ways, each give the
+released file bit for bit (sha256 8b40d0f5...). The same pull request
+builds every pull request on several seeds and posts their figures as a
+table in it (`tools/ci_summary.py`), and makes a negative setup slack a
+warning on a passing job (hold, recovery and removal still fail it).
+Master's seeds with the fixed date, worse corner: 5 -1.745, 13 -2.042,
+40 -1.913, 80 -1.384.
+
+**The aims** (the user, the same day): the core has to meet its timing at
+104 MHz, and it should be fast, which a player likes better than the
+phone's exact pace; accuracy to the phone is kept where it costs neither.
+A best seed better than -1.0 ns is the first mark. What gains a percent
+of speed for more logic is not wanted.
+
+**One cache size.** The caches are 32 KB each and nothing else, and the
+menu has no "CPU caches". The switch that made a 32 KB cache behave as
+the phone's smaller one is gone from `arm925t_cache_tag_ram`: the mask
+on every set index, the mask on the tag compare (both in the way of the
+lookup and the hit), the smaller cache's own clean walk; the tags are
+the 32 KB cache's width. A line operation by index still visits the sets
+the firmware does not know of.
+- The cache unit without the switch against the reviewed unit of
+  631b6a0 built without a smaller cache, every output and the registered
+  metadata in every clock of 600,000 of random requests, five
+  configurations (`valid_group_miter.py`; the comparison of the 32 KB
+  cache told to be the phone's is removed).
+
+**The date converter.** `pmm_date` made the day number of MiSTer's date
+and loaded the multiplier's register in the clock of its start: 22
+levels of logic from `rtc_wall`'s date register, the worst path of the
+release's fit at the cold corner (-1.384 ns), for a figure wanted once
+at power-on. The date is now taken into a register at the start and the
+day number made over the two clocks after; the date written is the same.
+
+**The scaler** shrinks a picture by nearest neighbour
+(`MISTER_DOWNSCALE_NN=1` in `NGage.qsf`; the framework's switch): about
+790 ALMs less, and the core's picture is only ever enlarged.
+
+**Ten seeds for a pull request** (5, 6, 7, 9, 13, 20, 30, 40, 50, 80),
+in place of four and of sweeps beside them.

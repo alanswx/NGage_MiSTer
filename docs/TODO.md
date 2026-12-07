@@ -105,14 +105,13 @@ needs looking at again under the original NOS before it is worked on.
 
 ## Speed fidelity (the core is faster than the phone here)
 
-- [ ] "CPU caches: 32 KB" is faster than any phone by design (SPMark04's 3D
-  Game 9.69 against 8.98 fps, PolyCount 37.5 against 29.7); the default,
-  Real, is the phone's sizes. Built large, the caches cost every build
-  about 0.3 ns of mean slack (their valid flags are by sixteen sets
-  since 2026-12-02, which shortens that path by a level but does not
-  take it out of the failing ones), and the storage tests are 2 to
-  7 % lower at 32 KB (the whole-cache clean's 96 more clocks and four
-  sets for an operation by index).
+- [ ] The core is faster than any phone by design since 2026-12-07: the
+  caches are 32 KB each and nothing else (SPMark04's 3D Game 9.69
+  against the phone's 8.05 fps, PolyCount 37.5 against 27.5, as the
+  menu's "CPU caches: 32 KB" measured it before the option went). The
+  aims are to meet timing at 104 MHz and to be fast; the phone's pace is
+  not pursued, and the entries of this section are a record of where
+  the two differ.
 - [x] **The phone's own figures** (2026-11-30): QDProbe ran on a real QD
   and on the released core. Table in docs/CPU.md (Differences from a real
   ARM925T), all of it in the log entry of that day; the entries below

@@ -34,25 +34,21 @@
 // ARM925T's nIRQ/nFIQ); they pass a two-flop synchroniser (arm925t_sync2).
 // reset is synchronous and active high; drive it from a flip-flop.
 module arm925t #(
-	// The caches as built, in bytes: 32 KB each. With real_caches they are
-	// the ARM925T's and the phone's, 16 KB for instructions (512 sets)
-	// and 8 KB for data (256 sets, VA[11:4]): the same two ways and
-	// 16-byte lines, with the set index cut to the smaller cache's
-	// (rtl/cpu/arm925t_cache_tag_ram.sv). The core's menu chooses
-	// (NGage.sv, "CPU caches"); the phone's sizes are its default. CP15's
-	// cache type register reports the phone's sizes in either setting.
-	// The releases up to NGage_20261114 had 32 KB each and nothing else,
-	// those from 2026-11-16 the phone's sizes and nothing else
-	// (docs/PROGRESS-LOG.md, 2026-11-16 and 2026-11-27). A size at or
-	// under the phone's builds that cache alone: real_caches then does
-	// nothing to it.
+	// The caches' sizes in bytes: 32 KB each, two ways of 1024 sets, where
+	// the phone's ARM925T has 16 KB for instructions and 8 KB for data.
+	// The core is built for speed, not for the phone's pace: more of a
+	// game's code and data stays cached. (The releases up to
+	// NGage_20261114 had these sizes too, those from 2026-11-16 to
+	// 2026-12-02 the phone's, by a menu option at the end.) CP15's cache
+	// type register reports the phone's sizes all the same, and a line
+	// operation by index visits the sets the firmware does not know of
+	// (arm925t_cache_tag_ram, INDEX_SIZE). They are parameters for tests
+	// with other sizes.
 	parameter int ICACHE_SIZE = 32768,
 	parameter int DCACHE_SIZE = 32768
 ) (
 	input  logic        clk,
 	input  logic        reset,
-	// the caches are the phone's sizes; it may change only while reset is high
-	input  logic        real_caches,
 
 	input  logic        irq,
 	input  logic        fiq,
@@ -114,9 +110,6 @@ module arm925t #(
 	localparam int ICACHE_WAYS = 2;
 	localparam int DCACHE_WAYS = 2;
 	localparam int CACHE_LINE  = 16;
-	// The phone's sizes (TI SPRU671; CP15_CTYPE below says the same).
-	localparam int ICACHE_REAL = 16384;
-	localparam int DCACHE_REAL = 8192;
 	// The small-page TLBs: two ways of 256 entries each, indexed by the
 	// page number's low bits. The ARM925T's TLBs are 64-entry and fully
 	// associative; with one way, two pages 1 MB apart (the same offset in
@@ -144,11 +137,9 @@ module arm925t #(
 		.CP15_CTYPE      (32'h05109149),
 		.RESET_VECTOR    (RESET_VECTOR),
 		.CODE_CACHE_SIZE     (32'(ICACHE_SIZE)),
-		.CODE_CACHE_SMALL    (32'(ICACHE_SIZE > ICACHE_REAL ? ICACHE_REAL : ICACHE_SIZE)),
 		.CODE_CACHE_LINE     (32'(CACHE_LINE)),
 		.CODE_CACHE_WAYS     (32'(ICACHE_WAYS)),
 		.DATA_CACHE_SIZE     (32'(DCACHE_SIZE)),
-		.DATA_CACHE_SMALL    (32'(DCACHE_SIZE > DCACHE_REAL ? DCACHE_REAL : DCACHE_SIZE)),
 		.DATA_CACHE_LINE     (32'(CACHE_LINE)),
 		.DATA_CACHE_WAYS     (32'(DCACHE_WAYS)),
 		.DATA_SPAGE_TLB_ENTRIES (32'(DTLB_SPAGE_SETS)),
@@ -164,7 +155,6 @@ module arm925t #(
 	) u_top (
 		.i_clk    (clk),
 		.i_reset  (reset),
-		.i_small_caches (real_caches),
 		.i_irq    (irq),
 		.i_fiq    (fiq),
 		.o_dbg_pc(dbg_pc),

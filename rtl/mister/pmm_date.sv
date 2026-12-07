@@ -64,7 +64,7 @@ module pmm_date #(
 	localparam logic [12:0] LAST_HEADER = 13'h2000 - 13'd12;
 	localparam logic [12:0] LAST_TIME = 13'h2000 - 13'd20;
 
-	typedef enum logic [2:0] {S_IDLE, S_MUL, S_FETCH, S_READ, S_EVAL, S_WRITE, S_WAIT} st_t;
+	typedef enum logic [3:0] {S_IDLE, S_DAY, S_DAYNO, S_MUL, S_FETCH, S_READ, S_EVAL, S_WRITE, S_WAIT} st_t;
 	st_t st = S_IDLE;
 
 	// ------------------------------------------------------------------
@@ -78,11 +78,16 @@ module pmm_date #(
 		endcase
 	endfunction
 
-	// 2000-2099: every fourth year is a leap year
-	wire [6:0]  year = 7'(date[31:16] - 16'd2000);
+	// 2000-2099: every fourth year is a leap year. The day number is made
+	// over three clocks from the date as it is at the start (date_q): its
+	// parts, their sum, then the multiplication below. In one clock the
+	// sum was 22 levels of logic from rtc_wall's register to mul_a and the
+	// core's worst path at the cold corner (the release of 2026-12-02,
+	// -1.384 ns), for a figure that is wanted once at power-on.
+	logic [31:0] date_q;
+	logic [19:0] years_days, in_year;
+	wire [6:0]  year = 7'(date_q[31:16] - 16'd2000);
 	wire [6:0]  leap_days = (year + 7'd3) >> 2;        // the leap days of the years before
-	wire [19:0] day_no = DAY_2000 + 20'(year) * 20'd365 + 20'(leap_days) + 20'(before_month(date[11:8])) +
-	                     20'(year[1:0] == 2'd0 && date[15:8] > 8'd2) + 20'(date[7:0]) - 20'd1;
 
 	logic [44:0] mul_a;
 	logic [24:0] mul_b;
@@ -122,11 +127,23 @@ module pmm_date #(
 
 		case (st)
 			S_IDLE: if (start) begin
-				mul_a   <= 45'(day_no);
-				mul_b   <= DAY_US_4K;
-				mul_p   <= '0;
+				date_q  <= date;
 				patched <= '0;
-				st      <= S_MUL;
+				st      <= S_DAY;
+			end
+
+			// the days of the years before, and the day in the year
+			S_DAY: begin
+				years_days <= 20'(year) * 20'd365 + 20'(leap_days);
+				in_year    <= 20'(before_month(date_q[11:8])) + 20'(year[1:0] == 2'd0 && date_q[15:8] > 8'd2) +
+				              20'(date_q[7:0]) - 20'd1;
+				st         <= S_DAYNO;
+			end
+			S_DAYNO: begin
+				mul_a <= {25'd0, 20'(DAY_2000 + years_days + in_year)};
+				mul_b <= DAY_US_4K;
+				mul_p <= '0;
+				st    <= S_MUL;
 			end
 
 			// the day number times a day's microseconds, a bit a clock
