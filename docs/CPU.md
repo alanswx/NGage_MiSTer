@@ -30,8 +30,8 @@ ARM925T, how it is tested, and the FPGA numbers.
 ## Files
 
 - `rtl/cpu/arm925t.sv`: the top, which the rest of the core instantiates.
-  It holds the core's configuration: constants, the two cache sizes as
-  its only parameters, and `real_caches`, its one setting.
+  It holds the core's configuration: constants and the two cache sizes,
+  its only parameters.
 - `rtl/cpu/arm925t_top.sv`: the pipeline, the two caches with their MMUs,
   the interrupt synchroniser and the bus merger.
 - `arm925t_core.sv` with `arm925t_fetch`, `arm925t_front_decode`,
@@ -78,49 +78,32 @@ ARM925T, how it is tested, and the FPGA numbers.
 `arm925t` has one clock, a synchronous active-high reset, two interrupt
 inputs and one memory bus master.
 
-Configuration. `arm925t` has two parameters, the cache sizes in bytes as
-they are built (`ICACHE_SIZE`, `DCACHE_SIZE`, 32 KB each; `emu` in
-`NGage.sv` and the CPU bench pass them on), kept for speed tests with other
-sizes: a bench takes `VEXTRA=-GDCACHE_SIZE=16384`, a Quartus build a
-changed default in `NGage.sv`. It has one setting, the input `real_caches`:
-high, the caches are the phone's sizes; low, the sizes built (the menu's
-"CPU caches", below). Everything else is one configuration, constants in
-`arm925t.sv`, so that no build and no test runs with another:
+Configuration. `arm925t` has two parameters, the cache sizes in bytes
+(`ICACHE_SIZE`, `DCACHE_SIZE`, 32 KB each; `emu` in `NGage.sv` and the CPU
+bench pass them on), kept for tests with other sizes: a bench takes
+`VEXTRA=-GDCACHE_SIZE=16384`, a Quartus build a changed default in
+`NGage.sv`. It has no settings. Everything else is one configuration,
+constants in `arm925t.sv`, so that no build and no test runs with another:
 
 - The reset value of control bit V, the ARM925T's HIVECS pin, is 0
   (vectors and reset address at 0; the N-Gage boots from CS0 at 0).
-- The caches are 2-way with 16-byte lines. With `real_caches` their sizes
-  are the phone's own, 16 KB for instructions (512 sets) and 8 KB for data
-  (256 sets, VA[11:4]). They were 32 KB each from 2026-11-09 to
-  NGage_20261114, which put SPMark04's 3D tests 18 to 38 % above a real
-  phone, and 16 KB each in the first release of 2026-11-16, because the
-  8 KB D-cache was then 4 % short of the phone in the fill-rate test; the
-  shorter end of a line fill (below) closed that, and with the phone's
-  sizes nothing is below it (docs/PROGRESS-LOG.md, 2026-11-16).
-- "CPU caches" in the core's menu (2026-11-27) chooses between the phone's
-  sizes (Real, the default) and 32 KB each. The RAMs are built for 32 KB,
-  1024 sets a way. For the phone's sizes the set index is cut to the
-  smaller cache's (`set_mask` in `arm925t_cache_tag_ram.sv`, and the
-  D-cache's own same-set compare), the sets above it are never read or
-  written, the whole-cache clean counts the smaller cache's lines, and an
-  operation by index visits one set. The tag is the smaller cache's in
-  either setting: at 32 KB its lowest bits repeat index bits and are left
-  out of the lookup's compare. So Real does in every clock what a cache
-  built small does, and 32 KB what one built at 32 KB does (Verification).
-  A cache cannot change its size with lines in it: `emu` takes the menu's
-  choice only while the CPU is in reset. Built large, the caches cost the
-  core about 1,100 ALMs, 46 M10Ks and 0.3 ns of mean setup slack in either
-  setting (FPGA resources and timing).
-- The cache type register reports 16 KB and 8 KB in either setting; at
-  32 KB an operation by index then visits the four sets of the D-cache
+- The caches are 2-way with 16-byte lines and 32 KB each, 1024 sets a
+  way, where the phone's are 16 KB for instructions and 8 KB for data.
+  Since 2026-12-07 that is the one geometry: the core is built to meet
+  its timing and to be fast, not to keep the phone's pace
+  (docs/PROGRESS-LOG.md of that day). They were 32 KB each from
+  2026-11-09 to NGage_20261114 too, the phone's sizes from 2026-11-16,
+  and from 2026-11-27 to 2026-12-07 either by a menu option ("CPU
+  caches") that made the 32 KB cache behave as the smaller one: a mask
+  on every set index and on the tag compare, which is gone with it.
+- The cache type register reports the phone's 16 KB and 8 KB all the
+  same; an operation by index then visits the four sets of the D-cache
   that share the reported index. The caches are VIVT and rely on the firmware's
   alias and DMA maintenance, as the phone's do; the
   [capacity analysis](consults/2026-10-23-codex-dcache-report.md) of
   2026-10-23 has what a larger D-cache would cost and need.
 - The small-page TLBs have two ways of 256 entries; the section, large-page
-  and tiny-page buffers are 64, 32 and 64 entries, one way. With
-  `real_caches` a side holds 64 entries between them, as the phone's TLB
-  does (TLB_64, The memory system).
+  and tiny-page buffers are 64, 32 and 64 entries, one way.
 
 Ports:
 
@@ -332,73 +315,25 @@ and its shift 3, the pair of shifts that keeps a halfword 2: the ARM9's;
 found in: the inner loop of SPMark04's FillRate test as the benchmark
 generates it on the phone, 60 instructions a pixel with 15 loads, 6
 multiplies and 7 shifts. The ARM9 takes 88 cycles a pixel. The pipeline
-took 92.1 clocks and takes 86.1; with the cycle account on, the window
-is the ARM9's 88. `late_shift` checks every kind of shift by a set of
+took 92.1 clocks and takes 86.1. `late_shift` checks every kind of shift by a set of
 amounts against the same shift by a register, with S the flags as well,
 and Thumb's shifts with their N, Z and C.
 
-**The ARM9's cycle counts** (ACCOUNT in `arm925t_execute`, since
-2026-12-04 on branch `accuracy`). The pipeline above is quicker than the
-ARM9 at most things and slower at a few, and the phone's timing is the
-ARM9's. With the phone's caches chosen (the menu's "CPU caches: Real",
-`real_caches`), every instruction that finishes A is charged what it
-costs on the ARM9, and the next may not finish while clocks are still
-owed: a count goes up by an instruction's cost and down by one a clock,
-and A waits while it is above zero. The costs are the ones QDProbe read
-on the phone: 1; a data operation with a register-specified shift 2; any
-taken branch 3; a load into the PC 5; a multiply 2 + m and a long one
-3 + m, with m the multiplier's significant bytes (sign bytes do not
-count, but for the unsigned long ones); a block transfer a clock a
-word, one more for a load, three more with the PC; SWI and an undefined
-instruction 3; an instruction whose condition fails 1; and an
-instruction that reads the register the one ahead of it loaded 1 more,
-2 behind a byte or halfword load (decode says so; not behind a load
-whose condition failed, which the phone's time for the firmware's copy
-routine shows). Where the pipeline is
-the slower one (a redirect costs it 7 clocks more than a right
-prediction, the ARM9's taken branch 2 more than an untaken one) the
-count goes below zero and what follows runs freely until it is made up,
-to 4,096 clocks. Clocks in which the phone's CPU would be waiting for
-memory as this one is are not counted: W's request unanswered (a miss, a
-walk, an uncached access, a store the full write buffer cannot take), a
-line being filled, the fetch waiting for its cache, and the reload that
-brings a store to W while the write buffer is full. The reloads behind
-any other hold are the pipeline's own clocks and are counted. The memory
-bus keeps the phone's pace itself (`rtl/upp/upp_bus.sv`, PACE: the SDRAM
-always, with a row of 1 KB open in each of its four banks of 4 MB as
-the phone's chip has them, and the flash with the menu's "Flash: Real",
-a line of it 46 clocks at the CPU against 20.6 from the SDRAM). A walk
-of the tables for a small page, two reads, takes 30.9 clocks when the
-two tables lie in different banks and 46.7 when they share one; the
-phone's took 28.7 in one run of QDProbe and 45 in the other. With "CPU caches:
-32 KB" the account is off and the pipeline runs as described above: that
-setting is the fast one.
-
-**The line behind a jump** (FILL_GATE in `arm925t_core`, with the cycle
-counts). The fetch runs up to a dozen instructions ahead of execute (the
-queue's eight, decode's two, D2 and S), the ARM9's two. A fetch that
-missed used to start its line fill at once, so a jump the predictor had
-not seen cost a fill of the line behind it before its target could be
-fetched: 16 clocks at the phone's pace, and a line of the cache. The
-phone fills that line only when the jump is one of the last two words of
-its own line. So with the cycle counts on, the I-cache leaves a missing
-lookup unanswered until no more than two instructions stand between the
-fetch and the end of A (what the ARM9 would be fetching), and a redirect
-before that takes the lookup away. The wait is the pipeline's own time,
-not a memory wait: the instructions ahead are executing. QDProbe's two
-sleds on the system bench (`make -C sim dfill`, sa and sb): 43.5 clocks a
-stub where the jump is the stub's third word (the phone 40.6) and 23.3
-where it is the second (20.6); both were 42.5 on the board before. The
-flash sector-copy bench makes 25 % fewer line fills in the same number
-of clocks (there the fills behind jumps ran under its data reads). What
-it costs: after the fill the missing word has the whole
-pipeline to cross and only two instructions were left to cover that, so
-straight code that misses every line takes 3 clocks a line more (ifill
-10.1 against 7.1) where nothing around it leaves the count a clock to
-give back. Test `arm9_fill_gate_rtl` counts the lines filled.
+**No hold to the ARM9's pace.** From 2026-12-04 to 2026-12-07 branch
+`accuracy` had three things that held this pipeline to the phone's timing
+where it is the quicker one: a count of the ARM9's cycles in execute that
+made A wait until each instruction's cycles had passed (ACCOUNT), a gate
+that kept an I-cache line fill back until the ARM9 would have fetched the
+missing word (FILL_GATE), and the memory bus answering at the phone's pace
+(PACE in `rtl/upp/upp_bus.sv`). They were taken out on 2026-12-07: the
+core's aims are to meet its timing at 104 MHz and to be fast, and the
+phone's exact pace is not one of them (docs/PROGRESS-LOG.md of that day;
+git history has the three, the last tree with them is ed37f72). What the
+phone measures is still in "Differences from a real ARM925T" below, as
+the record of where the two differ.
 
 **No walk for a fetch that is not executed** (WALK_GATE in
-`arm925t_core`, at either cache setting: it is not a matter of timing).
+`arm925t_core`: it is not a matter of timing).
 The fetch also runs through predicted branches and returns, and a
 prediction that is out of date sends it to an address the program does
 not go to. The I-TLB's tables used to be walked for such a fetch like
@@ -410,10 +345,11 @@ addresses at every change of process and invalidates the D-TLB alone.
 SPMark04's FillRate runs code it has written into its heap; a predicted
 return into that code while another process was in left an I-TLB entry
 for the other process's memory at the heap's address, and the test was
-closed with KERN-EXEC 3 when it came back (on the board with TLB_64,
-2026-12-05: until then the page's own entry was nearly always still in
-the TLB, so no walk was made; the fault was in the design from the
-start). The I-TLB now walks only for a fetch that is the next
+closed with KERN-EXEC 3 when it came back (seen on the board on
+2026-12-05 with the TLBs held to the phone's 64 entries, a limit since
+removed: with these larger TLBs the page's own entry is nearly always
+still there and no walk is made, but the fault was in the design from
+the start). The I-TLB now walks only for a fetch that is the next
 instruction to execute: the request itself, with nothing in the fetch
 queue, decode, A, M, the skid record or W in the two clocks before and
 no fetch answered since (the TLB takes this from registers of its own;
@@ -423,24 +359,15 @@ and a redirect takes it away. Test
 `arm9_itlb_spec_rtl`: a call taught to go to a page, the page given
 other memory with the D-TLB alone invalidated, the call misled there and
 taken back, the page given its memory again: the page's routine runs
-(the other one's ran before, at either setting).
-
-`arm9_phone` runs QDProbe's 28 CPU kernels, 16 passes each: with the
-account on every window is the phone's measured figure (the loop of
-subs and bne 4 clocks a pass, four taken branches 16, four multiplies
-16 to 28 by the multiplier, four loads with an add that reads them 16,
-byte loads 20, a call and its return 10, the branch by pattern 7, 8 and
-7.5), but for the block transfers' window, a clock over in sixteen
-passes.
+(the other one's ran before).
 
 The cycle shapes are pinned by tests with exact counts (`arm9_cycles`,
 `arm9_slots`, `arm9_branch_slots`, `arm9_predict`, `arm9_brpattern`,
-`arm9_condblock`, `arm9_pairs`, `arm9_pcjump`, `arm9_phone`,
-`arm9_reload`, `arm9_stream_timing`, `arm9_tail`, `arm9_texel`). Each has two sets of counts in
-`sim/cpu/units`: `X-cycles.txt`, the pipeline's own, checked in the runs
-with the caches as built (`--big-caches`: the account is off), and
-`X-arm9.txt`, checked with the phone's caches (the account is on). The
-stages have unit benches there (`make -C sim/cpu units`).
+`arm9_condblock`, `arm9_pairs`, `arm9_pcjump`, `arm9_phone` (QDProbe's 28
+CPU kernels), `arm9_reload`, `arm9_stream_timing`, `arm9_tail`,
+`arm9_texel`). Each has its counts in `sim/cpu/units/X-cycles.txt`: the
+pipeline's own, so that a change of them is seen. The stages have unit
+benches there (`make -C sim/cpu units`).
 
 Three sets of registers in the front of the pipeline used to load under a
 decision that comes late in its clock; since 2026-12-02 they load without
@@ -489,26 +416,12 @@ Derived from ZAP's (rtl/cpu/NOTICE):
   D TLBs, each four buffers, one per page size: 64 sections, 32 large and
   64 tiny pages, direct-mapped, and the small pages in two ways of 256
   entries (a set's ways are replaced in turn). A hardware table walker on the bus.
-- TLB_64 (`arm925t_tlb`, since 2026-12-04): with the phone's caches each
-  side keeps 64 entries in all, replaced by chance, as the ARM925T's
-  fully associative TLB of 64 does. A directory of 64 slots names the
-  place (buffer, row, way) of each entry held, and beside every row is
-  the slot of the entry last put there. In the clock behind an install
-  the new entry takes the slot of the entry its own row put out, else a
-  free slot, else the slot a shift register points at, whose entry is
-  then dropped by a write to its buffer's generation RAM
-  (`arm925t_tlb_buffer`, i_drop). A page dropped is walked for again when
-  it is next used, by the real walker. No lookup and no walk passes
-  through any of it: the directory is brought up to date while the check
-  is stale behind the install. Test `arm9_tlb64_rtl`: 56 pages by turns
-  never walk, 80 walk for 36 to 40 % of the accesses on either side and
-  with sections among them (37 % by a random choice among 64; the phone
-  38 %); with "CPU caches: 32 KB" nothing is limited.
-  `arm9_tlb64_mix_rtl` holds what the pages hold while entries go:
-  stores, loads, calls and block transfers over 192 pages. On the whole core
-  (`make -C sim dfill`, t60 and t80) 3,056 of 8,160 loads from 80 pages
-  walk, and a load costs 9.1 clocks more than from 60 pages (the phone
-  11.0 more).
+- From 2026-12-04 to 2026-12-07 a side's buffers could be held to 64
+  entries between them, replaced by chance, as the ARM925T's one TLB of
+  64 (TLB_64: a directory of 64 slots and a drop port on the buffers).
+  It is gone with the phone's pace: the buffers hold what they hold.
+  The test written for it, `arm9_tlb64_mix_rtl`, stays as a test of what
+  pages hold: stores, loads, calls and block transfers over 192 pages.
 - CP15 (`arm925t_cp15.sv`): carries out MCR/MRC while the pipeline waits.
 
 ### ARM925T behaviour
@@ -533,9 +446,9 @@ Identity and CP15:
   I_max/I_min, as QEMU does.
 - c7 line operations of the D-cache (by address: the line that holds
   it; by index: with TI configuration C = 0 both ways of the set, in
-  one visit of the tag RAM since 2026-12-05, LINE_ALL): 13 and 14 clocks
-  on the bench with the phone's caches (27 and 38 before LINE_ALL, 24
-  and 26 before CP_KEEP below).
+  one visit of the tag RAM since 2026-12-05, LINE_ALL): 26 clocks by
+  index on the bench (41 before CP_KEEP below), where an operation
+  visits the four sets that share the reported index.
 - c8: flush I, D or both TLBs; the entry forms flush the whole TLB.
 - c10 TLB lockdown: stored and read back, no effect.
 - c13 FCSE PID: bits 31:25.
@@ -671,11 +584,10 @@ cycles):
   ahead (`rtl/upp/upp_bus.sv`): a fill of the 16 bytes behind the last one
   read comes from its read-ahead line, the first word after 2 clocks and
   one a clock, and the walk costs 17.8 clocks a line, the load whose word
-  is used at once 16.8. On branch `accuracy` (2026-12-04) the bus reads
-  nothing ahead and holds the SDRAM's answers to the phone's measured
-  figures (PACE in `rtl/upp/upp_bus.sv`): with the ARM9's cycle counts
-  on, the walk costs 26.2 clocks a line there, 20.2 of them the fill, the
-  phone's 20.4 to 20.9.
+  is used at once 16.8. (For three days of December 2026 branch
+  `accuracy` held the SDRAM's answers to the phone's measured figures
+  instead, 20.2 clocks a fill for the phone's 20.4 to 20.9; taken out on
+  2026-12-07.)
 
 ## Differences from a real ARM925T
 
@@ -721,11 +633,9 @@ Functional:
 - The TLBs are a buffer per page size instead of the ARM925T's 64-entry
   fully associative TLBs (measured on the phone: 64 entries on each
   side, replaced by chance): sections, large and tiny pages direct-mapped,
-  small pages set-associative (since 2026-11-15). Since 2026-12-04 the
-  buffers of a side hold 64 entries between them with the phone's
-  caches (TLB_64 above), so a side misses when the phone's does; what is
-  left of the difference is that an entry can also be put out by its own
-  row, which the phone's TLB has no rows for. With one way, two small
+  small pages set-associative (since 2026-11-15). They hold more than
+  the phone's: no miss up to 384 data pages and 120 code pages by turns,
+  where the phone misses from 65 on either side. With one way, two small
   pages 1 MB apart evicted each other at every access, a two-level walk
   each time, and EKA1's chunks start on megabyte boundaries, so pages at
   the same offset in two chunks did exactly that: the phone's 2D drawing
@@ -741,9 +651,8 @@ Functional:
   exactly one clock for the write buffer: the check after the hold used
   entries read for the next instruction's address, and a miss was
   registered after the store had gone into the buffer on the check
-  before. With the SDRAM at the phone's pace that was about every 46th
-  store of a stream the bus bounds (7.4 clocks a store on the board for
-  the phone's 6.1). Such a check starts no walk now (`arm925t_tlb`,
+  before. In a stream of stores that the bus bounds that was about
+  every 46th. Such a check starts no walk now (`arm925t_tlb`,
   READ_SAME; test `arm9_store_hold_rtl`).
 - An external abort on a cacheable line fill or write-back is ignored (the
   line is filled with the data returned). External aborts on uncached
@@ -806,9 +715,9 @@ docs/PROGRESS-LOG.md (2026-11-30):
 | D line fill from SDRAM after a row change | 28.5 | 22.9 |
 | D line fill from flash | 46 | 10.8 |
 | Store to SDRAM, sustained | 6.1 a word | 3.1 a word |
-| Write buffer | 16 to 17 words | 4 to 6 words; since 2026-12-03 sixteen entries, a burst first waits after about 24; on branch `accuracy` after 16 |
+| Write buffer | 16 to 17 words | 4 to 6 words; since 2026-12-03 sixteen entries, a burst first waits after about 24 |
 | Dirty line's write-back | 32 | 8.5 to 13.6 |
-| TLB entries, data and code | 64 and 64 | no miss up to 384 and 120 pages; 64 and 64 since 2026-12-04 (TLB_64) |
+| TLB entries, data and code | 64 and 64 | no miss up to 384 and 120 pages |
 | TLB miss | about 30 (the data side 45 in one of two runs) | not measured |
 | User::TickCount in a loop | 57.7 | 74.0 |
 | Mem::Copy of 64 bytes | 116.5 | 195.0; 181.1 with the sixteen-entry write buffer |
@@ -820,9 +729,9 @@ What the phone showed beyond the table:
 - A store allocates no line, and a load after it still misses, as here
   with W set.
 - The phone completes the fill of a line it fetched behind a taken
-  branch. With the cycle counts this CPU fills that line when the phone
-  does (FILL_GATE above); with "CPU caches: 32 KB" it fills the line
-  behind every jump the predictor had not seen.
+  branch, and fetches only two words behind what it executes. This CPU
+  fetches up to a dozen instructions ahead and fills the line behind
+  every jump the predictor had not seen.
 - Three lines in one D set miss every time on the phone, as with this
   CPU's LRU. Three lines in one I set miss two times in three on the
   phone (QDProbe's second sled, three stubs 8 KB apart: 23.7 clocks a
@@ -903,21 +812,18 @@ for `upp_mdi`'s running flag, and the peripheral bench asserts the flag
 against the control word in every clock.
 
 Every test and bench runs the CPU in the core's configuration: the
-modules' own defaults, with nothing overridden, and the caches at the
-phone's sizes (`real_caches` high). `BENCH=--big-caches` with a `RESULTS`
-folder of its own runs the tests at 32 KB. The two cache-size parameters
-are for speed trials on a build or a bench run of their own (`VEXTRA`),
-not for tests.
+modules' own defaults, with nothing overridden. The two cache-size
+parameters are for trials on a build or a bench run of their own
+(`VEXTRA`), not for tests.
 
-The cache setting was checked against the CPU without it (2026-11-27;
-119 tests at three bus latencies, every log with its clock and
-instruction counts, every signature and trace): at the phone's sizes
-equal to the sources before the setting, at 32 KB equal to those sources
-built with 32 KB caches. `sim/cpu/units/small_cache_miter.py` holds the
-first half in the unit targets: the cache unit built at 32 KB with
-`i_small` against the unit built small, every output and the registered
-metadata, 400,000 clocks of random requests, for the D-cache's and the
-I-cache's configurations.
+The removal of the cache setting (2026-12-07) was checked two ways. The
+CPU suite passes with every pinned clock count as it was in the runs at
+32 KB with the setting (136 tests at three bus latencies, on the
+generated netlist and on the sources). And
+`sim/cpu/units/valid_group_miter.py` holds the cache unit without the
+setting to the reviewed unit with it, built without a smaller cache:
+every output and the registered metadata in every clock of 600,000 of
+random requests, for the D-cache's and the I-cache's configurations.
 
 ### Bench
 
@@ -1180,12 +1086,12 @@ case measured, 2026-11-20).
 
 ## Plan for the timing-fidelity pass
 
-The goal is ARM9TDMI cycle counts at 104 MHz, without changing behaviour.
-Done on branch `accuracy` in December 2026, not as step 2 below has it:
-the costs are charged where an instruction finishes A and A waits (The
-pipeline, ACCOUNT), the SDRAM is paced on the memory bus and the flash
-with the menu's "Flash: Real", and the TLBs hold the phone's 64 entries
-(TLB_64). The plan as it was written:
+The goal was ARM9TDMI cycle counts at 104 MHz, without changing behaviour.
+It was done on branch `accuracy` in December 2026 (the costs charged where
+an instruction finishes A, the SDRAM and the flash paced on the memory
+bus, the TLBs held to the phone's 64 entries) and taken out again on
+2026-12-07, when meeting the timing at 104 MHz and speed came before the
+phone's pace. The plan as it was written, for the record:
 
 1. Cycle-cost model: a table of ARM9TDMI cycle counts per instruction
    class from the ARM9TDMI TRM (data processing 1, +1 with a register

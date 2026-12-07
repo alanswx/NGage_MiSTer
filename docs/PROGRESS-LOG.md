@@ -14071,3 +14071,80 @@ same. The six commits it held only locally are the first six of
 plan (c95832d). No history was rewritten. Where the entries of
 2026-12-03 and after say "master" for the baseline, that tree is
 c95832d, the branch's start.
+
+**A build is the same on any day** (master, pull request 14, merged by
+the user as 4ffe056). The menu's version string was the day of the build
+(the framework's `build_id.v`), and it is part of the logic: the
+release's sources and seed 80 gave -1.384 ns on 2026-12-02 and -2.054 ns
+on 2026-12-07. `NGage.sv` now takes the string from `rtl/version.vh`
+(261202, the release's). Proof, all built on 2026-12-07 with seed 80:
+master with that file, and the release's own commit dff937a with
+`build_id.v` set to 261202 in two ways, each give the released file bit
+for bit (sha256 8b40d0f5...). So a new include file, macro name and
+comment block change nothing in a fit, and neither do files Quartus does
+not read. The same pull request builds every pull request on four seeds
+(5, 13, 40, 80) and posts their figures as a table in it
+(`tools/ci_summary.py`), makes a negative setup slack a warning on a
+passing job (hold, recovery and removal still fail it), and carries the
+timing-insight reports. Master's four seeds with the fixed date, worse
+corner: -1.745, -2.042, -1.913, -1.384.
+
+**The aims changed** (the user, the same day): the core has to meet its
+timing at 104 MHz to stand up to scrutiny, and it should be fast, which
+a player likes better than the phone's exact pace; accuracy to the phone
+is kept where it costs neither and its small items wait. A best seed
+better than -1.0 ns is the first mark. With master merged in (ed37f72),
+the branch's four seeds read -2.110, -2.168, -2.587 and -2.515, each
+worse than master's.
+
+**What held the core to the phone's pace is out** (e828ab5, 7b7ba98,
+d981aef; the last tree with it is ed37f72).
+- The memory side is master's again: `upp_bus`, `ngage_mem`,
+  `nor_flash`, `sdram` and `NGage.sv`, with their benches. No pace for
+  the SDRAM or the flash, the read-ahead for line fills back, a word of
+  flash programmed in 10 us, no "Flash" in the menu.
+- The CPU: the caches are 32 KB each and nothing else. The switch that
+  made a cache behave as the phone's smaller one is gone from
+  `arm925t_cache_tag_ram` (the mask on every set index, the mask on the
+  tag compare, the small cache's own clean walk), the tags are the
+  32 KB cache's width, and the menu has no "CPU caches". Gone with it,
+  since it switched them: the ARM9's cycle account with decode's
+  load-use bookkeeping, the gate on I-cache line fills, and the limit of
+  64 TLB entries with its directory and slot memories (19 M10Ks). The
+  write buffer is full at sixteen again. The count of instructions
+  ahead of execute stays: the walk gate uses it.
+- Kept: every fix and speed-up (the jump, shift and block-transfer
+  changes, the predictor's, the single and the gated walks, the CP15
+  line operations).
+- Checks: the cache unit without the switch against the reviewed unit
+  of 631b6a0 built without a smaller cache, every output and the
+  registered metadata in every clock of 600,000 of random requests,
+  five configurations (`valid_group_miter.py`, adapted; the comparison
+  of the 32 KB cache told to be the phone's is removed). CPU suite 408
+  of 408 on the generated netlist and on the sources (136 tests at
+  three latencies), every pinned window unchanged: the tests of the
+  fill gate and of the TLB limit and the ARM9's count tables are
+  removed, `X-cycles.txt` are the counts. Units and proofs (29), lint,
+  `make test` (20 benches), the fill and bus benches; flashcopy
+  6,458,333 clocks (8,023,782 with the pace).
+- Twenty seeds (`fit/fast`, the date fixed): worse corner -2.093 ns on
+  average (sd 0.18), best -1.590 at seed 9 (-1.590 / -1.545, 3,816
+  failing endpoints), then -1.838 (1337) and -1.937 (120); 4,374
+  failing endpoints a fit, 36,813 ALMs, 495 M10Ks. Seed 140 has a hold
+  slack of -0.006 ns and fails its job, as it should. Master's twenty
+  of 2026-12-02 (the same date string): -1.940 on average, best
+  -1.384. On the four seeds both have, the removal took the branch
+  from -2.345 to -2.145 on average.
+- Where the fits fail, on those four seeds (failing endpoints a fit at
+  slow 100C, master then the branch): 2,740 and 4,477; inside the CPU
+  1,116 and 2,060; inside the memory bus and the peripherals 1,168 and
+  1,862, whose sources are master's to the letter, so that part is the
+  placement's. Wire is 68 % of a failing path's delay in both. The
+  worst path is another one in nearly every fit (execute into M, the
+  flush into the bus address, decode's D1 into D2, the TLB's check,
+  the date converter). Start points with the most new failing paths in
+  the CPU: the predictor's history and counter memories (none on
+  master, about 200 a fit), the D-cache's read word (190 to 814 over
+  the four fits), the flush (116 to 745), and the I-TLB check's
+  outputs; they end in the I-cache's memories, execute's A and M and
+  decode's values.

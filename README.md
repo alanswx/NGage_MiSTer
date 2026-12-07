@@ -103,10 +103,6 @@ Only the `.mmc` file goes on the MiSTer.
   core's Bluetooth module has no radio, so games cannot be played over it.
 - **Aspect ratio** set to *Original* keeps the screen's own 176:208 shape,
   and **Rotate** turns the picture for a rotated display.
-- **CPU caches** set to *Real* is the phone's own processor: its cache
-  sizes and its timing. *32 KB* gives larger caches and lets the processor
-  run as fast as it can, for more speed than a real phone has. A change
-  takes effect at the next **Reset**.
 - The **Firmware** page of the OSD loads the same four files by hand.
 
 ## Troubleshooting

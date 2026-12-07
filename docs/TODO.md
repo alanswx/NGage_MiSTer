@@ -1,12 +1,13 @@
 # To do
 
 The open work on the core, in the order it is meant to be taken. The
-target for speed (2026-11-15): the phone should play close to a real
-N-Gage QD's speed, never below it; what the core has above it may be
-given up, also to help timing. The phone's figures are in
-the progress log entry of 2026-11-15 (SPMark04: 3D Game 8.05 fps, 3D
-PolyCount 27.52 Ktriangles/s, 2D Image 37.33 fps, Disk Access 2.64 files/s
-and the rest).
+aims since 2026-12-07 (the user): first that the core meets its timing
+at 104 MHz, then that it is fast, which is the better thing for a
+player; never below a real N-Gage QD's speed. Accuracy to the phone is
+kept where it costs neither, and its small items wait for later
+releases. The phone's figures are in the progress log entry of
+2026-11-15 (SPMark04: 3D Game 8.05 fps, 3D PolyCount 27.52 Ktriangles/s,
+2D Image 37.33 fps, Disk Access 2.64 files/s and the rest).
 
 Difficulty: **low** a parameter or a small block; **medium** new RTL or
 stand-in code with some reverse engineering; **high** a large design;
@@ -18,19 +19,22 @@ needs looking at again under the original NOS before it is worked on.
 
 ## In progress
 
-- [ ] **Every difference QDProbe found, then timing** (the user's plan,
-  2026-12-03): the entries of the two "Speed fidelity" sections are
-  worked through first; the 104 MHz closure is worked back from the
-  result afterwards if it has to be. The MMC clock stays at 26 MHz for
-  now (games load fast; the user's choice). Order: the places where the
-  core is slower than the phone (so that nothing falls under it), then
-  the flash and SDRAM bus timing, then the TLBs, then the cycle counts.
-  Baseline every step is measured against: the branch's start (c95832d:
-  the release with the scaler's switch and the sixteen-entry write
-  buffer; local master until 2026-12-07), seed 40 built 261203
-  (-1.764 / -1.543 ns, md5 2894af02, kept in `build/write-buffer-20261203`,
-  not released), its SPMark04 figures in the log of 2026-12-03 and its
-  QDProbe run `tools/phoneprobe/results/core-wb16-eda25ee-real-20261203.txt`.
+- [ ] **Timing at 104 MHz, on a core built for speed** (the user's plan
+  since 2026-12-07; before it, from 2026-12-03: every difference QDProbe
+  found first, then timing). No negative slack is the goal, and a best
+  seed better than -1.0 ns the first mark (master's is -1.384, seed 80,
+  with the version date fixed). Done that day on branch `accuracy`: what
+  held the core to the phone's pace is out (the cycle account, the fill
+  gate, the SDRAM's and the flash's pace, the limit of 64 TLB entries),
+  with the menu's "Flash" and "CPU caches"; the caches are 32 KB each
+  and the flash is fast. The fixes and speed-ups of the branch stay.
+  Next, in order: the sweep of that tree; the date converter's path
+  (`pmm_date`, the worst path of master's best fit at the cold corner,
+  22 levels that need not be one clock); then the structural step, one
+  more stage on the data side, so that the TLB's check and the cache's
+  answer need not reach execute within one clock. Path-by-path cuts and
+  seeds alone have held the best seed between -1.15 and -1.7 ns since
+  early November.
 - [x] **Small-page TLB with two ways** and **caches of 16 KB and 16 KB**:
   released as NGage_20261116.rbf (2D Image 38.0 fps against the phone's
   37.33, 3D score 522 against 485, nothing under the phone).
@@ -119,6 +123,18 @@ needs looking at again under the original NOS before it is worked on.
   each candidate core (no second run of the 3D set, no file checks).
 
 ## Speed fidelity (the core is faster than the phone here)
+
+**Since 2026-12-07 this section is a record, not a list of work.** The
+core is meant to be faster than the phone. Taken out again that day, on
+branch `accuracy` (the last tree with them is ed37f72): the ARM9's cycle
+account, the gate on line fills, the SDRAM's and the flash's pace with
+the "Flash" option and its program times, the limit of 64 TLB entries,
+the write buffer's full mark at thirteen, and the "CPU caches" option.
+Entries below that give those as done describe the branch until then.
+What stays of this section's work: the write buffer of sixteen, the
+single walk for an instruction TLB miss, no walk for a fetch that is not
+executed or for a check read of another address, the I-cache's
+replacement, and the CP15 line operations.
 
 - [ ] "CPU caches: 32 KB" is faster than any phone by design (SPMark04's 3D
   Game 9.69 against 8.98 fps, PolyCount 37.5 against 29.7); the default,
