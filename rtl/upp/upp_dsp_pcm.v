@@ -51,24 +51,18 @@ module upp_dsp_pcm (
     wire [31:0] address0 = {header[14], header[15], header[16], header[17]};
     wire [31:0] address1 = {header[18], header[19], header[20], header[21]};
     // Reject out-of-range high bits before calculating within the mapped pages.
+    // header[0..21] are already latched before received reaches 22, so the two
+    // 18-bit range adders and compares are pipelined across received == 22..23
+    // before CHECK runs (cycle-identical to combinational start_valid).
     wire [16:0] low0 = address0[16:0];
     wire [16:0] low1 = address1[16:0];
-    wire [17:0] end0 = {1'b0, low0} + {1'b0, buffer_bytes};
-    wire [17:0] end1 = {1'b0, low1} + {1'b0, buffer_bytes};
-    wire start_valid = received == 24 && header[10] == 8'h82 && header[11] == 2 &&
-                       header[22] == 0 && (header[23] == 8'h32 || header[23] == 8'h46) &&
-                       address0[31:17] == 15'h0503 && address1[31:17] == 15'h0503 &&
-                       low0 >= 17'h01000 && low1 >= 17'h01000 && !low0[0] && !low1[0] &&
-                       frames != 0 && end0 <= 18'h10000 && end1 <= 18'h10000 &&
-                       (end0 <= {1'b0, low1} || end1 <= {1'b0, low0});
-    wire owner = opened && device == header[2] && object_id == header[7] &&
-                           dsp_device == header[1] && dsp_object == header[6];
+    reg [17:0] end0_q, end1_q;
+    reg        hdr_ok22_q, start_valid_q, owner_q, submit_hdr_ok_q;
+    wire start_valid = start_valid_q;
+    wire owner = owner_q;
     wire half = opcode == 8'h23 ? header[10][0] : requested_half;
     wire [1:0] half_mask = half ? 2'b10 : 2'b01;
-    wire submit_valid = received == 14 && owner && !final_valid &&
-                        ((opcode == 8'h23 && header[10] < 2) ||
-                         (opcode == 8'h27 && requested)) &&
-                        !full[half] && (header[11] == 1 || header[11] == 2);
+    wire submit_valid = submit_hdr_ok_q && !full[half];
     wire final_done = final_valid && (done[final_half] || (final_frames == 0 && full == 0));
     wire request_due = free_halves != 0 && !requested && !final_valid;
     wire idle = state == RX && received == 0 && idle_slot && opened;
@@ -177,15 +171,42 @@ module upp_dsp_pcm (
             reply_opcode      <= 0;
             reply_value       <= 0;
             transmitted       <= 0;
+            end0_q            <= 0;
+            end1_q            <= 0;
+            hdr_ok22_q        <= 0;
+            start_valid_q     <= 0;
+            owner_q           <= 0;
+            submit_hdr_ok_q   <= 0;
         end else begin
             case (state)
                 RX: begin
                     if (rx_valid) begin
                         if (received < 24) header[received] <= rx_data;
+                        if (received == 22) begin
+                            end0_q     <= {1'b0, low0} + {1'b0, buffer_bytes};
+                            end1_q     <= {1'b0, low1} + {1'b0, buffer_bytes};
+                            hdr_ok22_q <= header[10] == 8'h82 && header[11] == 2 && rx_data == 0 &&
+                                          address0[31:17] == 15'h0503 && address1[31:17] == 15'h0503 &&
+                                          low0 >= 17'h01000 && low1 >= 17'h01000 && !low0[0] && !low1[0] &&
+                                          frames != 0;
+                        end
                         if (rx_last) begin
                             if (received >= 9 && received < 24 && header[3] == 8'he8 &&
                                 header[1][7:2] == 6'h1f) begin
                                 received <= received + 1'b1;
+                                owner_q  <= opened && device == header[2] && object_id == header[7] &&
+                                            dsp_device == header[1] && dsp_object == header[6];
+                                start_valid_q <= (received == 23) && hdr_ok22_q &&
+                                                 (rx_data == 8'h32 || rx_data == 8'h46) &&
+                                                 end0_q <= 18'h10000 && end1_q <= 18'h10000 &&
+                                                 (end0_q <= {1'b0, low1} || end1_q <= {1'b0, low0});
+                                submit_hdr_ok_q <= (received == 13) && opened &&
+                                                   device == header[2] && object_id == header[7] &&
+                                                   dsp_device == header[1] && dsp_object == header[6] &&
+                                                   !final_valid &&
+                                                   ((opcode == 8'h23 && header[10] < 2) ||
+                                                    (opcode == 8'h27 && requested)) &&
+                                                   (header[11] == 1 || header[11] == 2);
                                 state    <= CHECK;
                             end else received <= 0;
                         end else if (received < 24) received <= received + 1'b1;

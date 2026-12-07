@@ -268,6 +268,16 @@ wire reset = reset_slow;
 wire        ld_busy, ld_we, ld_rd, ld_valid, dl_we, fs_we, tr_we, kt_we, pm_we, pd_we, pd_rd;
 wire  [1:0] dl_loaded;
 wire        nem4 /* verilator public_flat_rd */;
+(* preserve, dont_retime *) reg nem4_mem    = 1'b0;
+(* preserve, dont_retime *) reg nem4_periph = 1'b0;
+(* preserve, dont_retime *) reg nem4_lcd    = 1'b0;
+(* preserve, dont_retime *) reg nem4_ctrl   = 1'b0;
+always @(posedge clk_sys) begin
+	nem4_mem    <= nem4;
+	nem4_periph <= nem4;
+	nem4_lcd    <= nem4;
+	nem4_ctrl   <= nem4;
+end
 wire        profile_match;
 wire  [7:0] ld_be, dl_be, fs_be, tr_be, kt_be, pm_be, pd_be;
 wire [28:0] ld_addr, dl_addr, fs_addr, tr_addr, kt_addr, pm_addr, pd_addr;
@@ -354,17 +364,31 @@ wire [15:0] sdram_dq_o, sdram_dq_oe;
 // flip-flops to the whole memory system in one clock (to -1.0 ns). The
 // memory system and the CPU after it go into and out of reset one clock
 // later than before, in the same order.
-(* maxfan = 32 *) reg mem_reset = 1'b1;
-always @(posedge clk_sys) mem_reset <= reset | ~sdram_ready;
+reg mem_reset_raw = 1'b1;
+(* dont_retime, maxfan = 16 *) reg mem_reset_mid = 1'b1;
+(* dont_retime, maxfan = 16 *) reg mem_reset = 1'b1;
+(* dont_retime, maxfan = 16 *) reg mem_reset_ngmem = 1'b1;
+(* dont_retime, maxfan = 16 *) reg mem_reset_upp = 1'b1;
+(* preserve, dont_retime *) reg audio_boot_reset = 1'b1;
+(* preserve, dont_retime *) reg lcd_reset = 1'b1;
+always @(posedge clk_sys) begin
+	mem_reset_raw    <= reset | ~sdram_ready;
+	mem_reset_mid    <= mem_reset_raw;
+	mem_reset        <= mem_reset_mid;
+	mem_reset_ngmem  <= mem_reset_mid;
+	mem_reset_upp    <= mem_reset_mid;
+	audio_boot_reset <= mem_reset_mid | ~nem4_ctrl;
+	lcd_reset        <= sys_reset | (nem4_ctrl & mem_reset_mid);
+end
 
 ngage_mem ngage_mem
 (
 	.clk(clk_sys),
-	.reset(mem_reset),
+	.reset(mem_reset_ngmem),
 	.sdram_init(sys_reset),
 	.sdram_ready(sdram_ready),
 	.flash_rst_n(1'b1),
-	.nem4(nem4),
+	.nem4(nem4_mem),
 	.pmm_overlay(pm_present),
 
 	.wb_cyc(wb_cyc),
@@ -540,7 +564,7 @@ wire [7:0] adsp_tx_data, adsp_rx_data;
 
 ngage_d550_boot audio_boot (
 	.clk(clk_sys),
-	.reset(mem_reset || !nem4),
+	.reset(audio_boot_reset),
 	.clock_ready(adsp_clock_ready),
 	.receive_enabled(adsp_receive_enabled),
 	.tx_valid(adsp_tx_valid),
@@ -554,8 +578,8 @@ ngage_d550_boot audio_boot (
 upp_periph upp_periph
 (
 	.clk(clk_sys),
-	.reset(mem_reset),
-	.nem4(nem4),
+	.reset(mem_reset_upp),
+	.nem4(nem4_periph),
 	.adsp_clock_ready(adsp_clock_ready),
 	.adsp_receive_enabled(adsp_receive_enabled),
 	.adsp_tx_valid(adsp_tx_valid),
@@ -692,17 +716,20 @@ end
 // that started without it (no time within RTC_WAIT_CLKS) is not held later.
 // maxfan: Quartus copies this register near its loads (its one copy
 // crossed the device to the whole CPU, 3.2 ns of routing at 104 MHz).
-(* maxfan = 32 *) reg cpu_reset /* verilator public_flat_rd */ = 1'b1;
+reg cpu_reset_raw = 1'b1;
+(* dont_retime, maxfan = 16 *) reg cpu_reset_mid = 1'b1;
+(* preserve, dont_retime *) reg cpu_reset /* verilator public_flat_rd */ = 1'b1;
+(* dont_retime, maxfan = 16 *) reg cpu_reset_arm = 1'b1;
 wire        pd_busy;
 wire  [3:0] pd_patched /* verilator public_flat_rd */;
 reg         pd_start = 1'b0, pd_busy_q = 1'b0;
 reg         pd_done /* verilator public_flat_rd */ = 1'b0;
-wire        pd_wanted = pm_present && !nem4 && rtc_valid;
+wire        pd_wanted = pm_present && !nem4_ctrl && rtc_valid;
 always @(posedge clk_sys) begin
 	pd_start  <= 1'b0;
 	pd_busy_q <= pd_busy;
 	if (pd_busy_q && !pd_busy) pd_done <= 1'b1;
-	if (cpu_reset && !mem_reset && images_in && pd_wanted && !pd_done && !pd_busy && !pd_start) pd_start <= 1'b1;
+	if (cpu_reset_raw && !mem_reset_raw && images_in && pd_wanted && !pd_done && !pd_busy && !pd_start) pd_start <= 1'b1;
 	if (reset) pd_done <= 1'b0;
 end
 
@@ -713,8 +740,13 @@ pmm_date pmm_date (
 	.ld_busy(ld_busy || ld_own != LD_DATE), .ld_valid(ld_valid), .ld_data(ld_data)
 );
 
-always @(posedge clk_sys) cpu_reset <= mem_reset | ~images_in | rtc_wait |
-	(cpu_reset && pd_wanted && !pd_done) | pd_start | pd_busy;
+always @(posedge clk_sys) begin
+	cpu_reset_raw <= mem_reset_raw | ~images_in | rtc_wait |
+		(cpu_reset_raw && pd_wanted && !pd_done) | pd_start | pd_busy;
+	cpu_reset_mid <= cpu_reset_raw;
+	cpu_reset     <= cpu_reset_mid;
+	cpu_reset_arm <= cpu_reset_mid;
+end
 wire unused_pd = &{1'b0, pd_patched};
 
 wire        cpu_req, cpu_we, cpu_burst;
@@ -748,7 +780,7 @@ always @(posedge clk_sys) if (cpu_reset) real_caches <= ~status[16];
 arm925t #(.ICACHE_SIZE(ICACHE_SIZE), .DCACHE_SIZE(DCACHE_SIZE)) arm925t
 (
 	.clk(clk_sys),
-	.reset(cpu_reset),
+	.reset(cpu_reset_arm),
 	.real_caches(real_caches),
 	.irq(cpu_irq),
 	.fiq(cpu_fiq),
@@ -1002,8 +1034,8 @@ wire [7:0] lcd_pix_y;
 lcd_panel lcd_panel
 (
 	.clk(clk_sys),
-	.reset(sys_reset || (nem4 && mem_reset)),
-	.nem4(nem4),
+	.reset(lcd_reset),
+	.nem4(nem4_lcd),
 	.nem4_word_valid(nem4_lcd_valid),
 	.nem4_word_header(nem4_lcd_header),
 	.nem4_word_data(nem4_lcd_data),

@@ -37,7 +37,14 @@ assert len(queries) == 2, queries
 locked = re.findall(r'wire (owner_\w+_locked) = ([^;]+);', source)
 assert len(locked) == 2, locked
 queries += [(n, ' '.join(e.split())) for n, e in locked]
-model = model.replace('QUERIES', '\n'.join(f'wire {n} = {e};' for n,e in queries))
+q_lines = [f'wire {n} = {e};' for n,e in queries]
+if 'lk_g2' in source:
+    q_lines += [
+        'wire [63:0] lk_rem = lock_ff & ~o_reg_idx;',
+        'wire [21:0] lk_g1 = {lk_rem[63], |lk_rem[62:60], |lk_rem[59:57], |lk_rem[56:54], |lk_rem[53:51], |lk_rem[50:48], |lk_rem[47:45], |lk_rem[44:42], |lk_rem[41:39], |lk_rem[38:36], |lk_rem[35:33], |lk_rem[32:30], |lk_rem[29:27], |lk_rem[26:24], |lk_rem[23:21], |lk_rem[20:18], |lk_rem[17:15], |lk_rem[14:12], |lk_rem[11:9], |lk_rem[8:6], |lk_rem[5:3], |lk_rem[2:0]};',
+        'wire [3:0] lk_g2 = {|lk_g1[21:18], |lk_g1[17:12], |lk_g1[11:6], |lk_g1[5:0]};',
+    ]
+model = model.replace('QUERIES', '\n'.join(q_lines))
 for name, (reset, update) in updates:
     model += f'    {name} <= reset ? ({reset}) : ({update});\n'
 model += '''end

@@ -64,7 +64,7 @@ module pmm_date #(
 	localparam logic [12:0] LAST_HEADER = 13'h2000 - 13'd12;
 	localparam logic [12:0] LAST_TIME = 13'h2000 - 13'd20;
 
-	typedef enum logic [2:0] {S_IDLE, S_MUL, S_FETCH, S_READ, S_EVAL, S_WRITE, S_WAIT} st_t;
+	typedef enum logic [2:0] {S_IDLE, S_PREP, S_MUL, S_FETCH, S_READ, S_EVAL, S_WRITE, S_WAIT} st_t;
 	st_t st = S_IDLE;
 
 	// ------------------------------------------------------------------
@@ -81,8 +81,7 @@ module pmm_date #(
 	// 2000-2099: every fourth year is a leap year
 	wire [6:0]  year = 7'(date[31:16] - 16'd2000);
 	wire [6:0]  leap_days = (year + 7'd3) >> 2;        // the leap days of the years before
-	wire [19:0] day_no = DAY_2000 + 20'(year) * 20'd365 + 20'(leap_days) + 20'(before_month(date[11:8])) +
-	                     20'(year[1:0] == 2'd0 && date[15:8] > 8'd2) + 20'(date[7:0]) - 20'd1;
+	logic [19:0] day_yr_q, day_rem_q;
 
 	logic [44:0] mul_a;
 	logic [24:0] mul_b;
@@ -122,11 +121,18 @@ module pmm_date #(
 
 		case (st)
 			S_IDLE: if (start) begin
-				mul_a   <= 45'(day_no);
-				mul_b   <= DAY_US_4K;
-				mul_p   <= '0;
-				patched <= '0;
-				st      <= S_MUL;
+				day_yr_q  <= DAY_2000 + 20'(year) * 20'd365;
+				day_rem_q <= 20'(leap_days) + 20'(before_month(date[11:8])) +
+				             20'(year[1:0] == 2'd0 && date[15:8] > 8'd2) + 20'(date[7:0]) - 20'd1;
+				mul_b     <= DAY_US_4K;
+				mul_p     <= '0;
+				patched   <= '0;
+				st        <= S_PREP;
+			end
+
+			S_PREP: begin
+				mul_a <= 45'(day_yr_q + day_rem_q);
+				st    <= S_MUL;
 			end
 
 			// the day number times a day's microseconds, a bit a clock

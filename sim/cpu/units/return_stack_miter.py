@@ -31,17 +31,15 @@ tb = '''module miter(output logic done);
     logic [2:0] repair_pointer; logic [3:0] repair_count; logic [1:0] repair_action,u_state,u_kind;
     logic u_thumb,u_taken,u_hit;
     wire hit[2],taken[2]; wire [31:0] target[2]; wire [1:0] state[2],kind[2]; wire [2:0] pointer[2]; wire [3:0] count[2];
-`define PORTS(g) (.i_clk(clk),.i_reset(reset),.i_clear(clear),.i_lookup(lookup),.i_pc(pc), \\
+`define PORTS_COMMON .i_clk(clk),.i_reset(reset),.i_clear(clear),.i_lookup(lookup),.i_pc(pc), \\
             .i_pc_redirect(pc_redirect),.i_pc_sequential(pc_sequential),.i_sel_redirect(sel_redirect), \\
             .i_sel_predicted(sel_predicted),.i_thumb(thumb),.i_accept(accept),.i_update(update), \\
             .i_update_pc(u_pc),.i_update_target(u_target),.i_update_thumb(u_thumb), \\
             .i_update_taken(u_taken),.i_update_hit(u_hit),.i_update_state(u_state),.i_update_kind(u_kind), \\
             .i_repair(repair),.i_repair_pointer(repair_pointer),.i_repair_count(repair_count), \\
-            .i_repair_action(repair_action),.i_repair_link(link), \\
-            .o_hit(hit[g]),.o_taken(taken[g]),.o_target(target[g]),.o_state(state[g]),.o_kind(kind[g]), \\
-            .o_pointer(pointer[g]),.o_count(count[g]))
-    gold_predict gold `PORTS(0);
-    arm925t_predict dut `PORTS(1);
+            .i_repair_action(repair_action),.i_repair_link(link)
+    gold_predict gold (`PORTS_COMMON, .o_hit(hit[0]),.o_taken(taken[0]),.o_target(target[0]),.o_state(state[0]),.o_kind(kind[0]),.o_pointer(pointer[0]),.o_count(count[0]));
+    arm925t_predict dut (`PORTS_COMMON, .i_split_repair(1'b0),.i_redir(1'b0),.i_retry_rep(1'b0),.i_retry_ptr(3'd0),.i_retry_cnt(4'd0), .o_hit(hit[1]),.o_taken(taken[1]),.o_target(target[1]),.o_state(state[1]),.o_kind(kind[1]),.o_pointer(pointer[1]),.o_count(count[1]));
     integer rng=32'h0a57,cycle,pushes=0,pops=0,rep_call=0,rep_ret=0,rep_restore=0,rep_clear=0,after=0,ret_hits=0,deep=0,clear_call=0;
     // xorshift32: $random's low bits repeat from call to call, and the conditions here are made of them
     logic [31:0] xs=32'h2545f491;

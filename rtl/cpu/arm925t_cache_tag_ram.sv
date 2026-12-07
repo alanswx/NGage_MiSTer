@@ -71,6 +71,7 @@ parameter logic ACCEPTED_HIT_UPDATE = 1'b0,
 // the RAM address registers' own edge, not compared after them.
 parameter logic REG_COLLISION = 1'b0,
 parameter logic TRACK_DIRTY = 1'b1, // The instruction cache is read-only.
+parameter logic USE_TAG_WR_FOR_DATA = 1'b0, // Use scalar tag_ram_wr_en for data RAM wren_a.
 parameter logic [31:0] CACHE_SIZE = 32'd1024, // Bytes, all ways together.
 parameter logic [31:0] CACHE_LINE = 32'd16,
 parameter logic [31:0] WAYS       = 32'd2,    // ARM925T: 1 or 2.
@@ -97,9 +98,9 @@ parameter logic [31:0] VALID_GROUP = 32'd4,
 // banks instead of one each (always).
 // ARM925T: a way's data byte lanes in one byte-enabled RAM (arm925t_ram_bytes)
 // instead of one RAM per byte; the lanes share the clock enable and the
-// read and write addresses. The D-cache only (its stores write bytes;
-// Quartus already merges the I-cache's lanes).
-localparam logic       DATA_PACK  = TRACK_DIRTY
+// read and write addresses. Enabled for both I-cache and D-cache so I-cache
+// packs 4 bytes per M10K instead of stretching 32 byte M10Ks vertically.
+localparam logic       DATA_PACK  = 1'b1
 
 )(
 
@@ -120,6 +121,9 @@ output  logic                             o_cache_word_sel,  // ARM925T: the hit
 // registers both ways and chooses afterwards (the D-cache's victim line).
 output  logic    [WAYS-1:0][CACHE_LINE*8-1:0]       o_cache_way_line,
 output  logic    [WAYS-1:0][`ARM925T_CACHE_TAG_WDT-1:0] o_cache_way_tag,
+output  logic    [WAYS-1:0]                         o_cache_way_valid,
+output  logic    [WAYS-1:0]                         o_cache_way_dirty,
+output  logic    [WAYS-1:0]                         o_cache_way_hit,
 output  logic    [(WAYS > 1 ? $clog2(WAYS) : 1)-1:0] o_cache_victim,
 input   logic                            i_cache_tag_wr_en,
 input   logic    [`ARM925T_CACHE_TAG_WDT-1:0]i_cache_tag,
@@ -240,7 +244,9 @@ localparam [31:0] ZERO_WDT    = $clog2(CACHE_LINE/4) + 1;
 // Metadata arrays are synchronous block RAMs. Only group-initialized flags
 // remain flops, so reset does not require a sweep of the dirty RAM.
 logic [15:0] dirty_scan;
-logic [WAYS-1:0][15:0] dirty_group_q;
+logic        dirty_scan_zero;
+logic [WAYS-1:0][15:0] dirty_group_q, dirty_raw_group_q;
+logic [WAYS-1:0]       way_dirty_live;
 logic valid_write_en;
 logic [SET_W-1:0] valid_write_set;
 logic [WAYS-1:0] valid_write_way;
@@ -267,6 +273,7 @@ logic [31:0]                               wb_adr_cur, wb_adr_inc, wb_word_cur, 
 logic                                      tag_ram_clear;
 logic                                      tag_ram_clean;
 t_state                                    state_ff, state_nxt;
+(* preserve, dont_retime *) logic          state_is_idle_ff, state_is_idle_w_ff;
 logic [$clog2(NUMBER_OF_DIRTY_BLOCKS):0]   blk_ctr_ff, blk_ctr_nxt;
 logic [$clog2(CACHE_LINE/4):0]             adr_ctr_ff, adr_ctr_nxt;
 logic [WAYS-1:0]                           dirty_q;   // ARM925T: per way, aligned with the RAMs' reads.
@@ -332,7 +339,7 @@ assign cache_unused0 = |{i_address[31: $clog2(CACHE_LINE)+SET_W], i_address[$clo
                          i_lookup_address[$clog2(CACHE_LINE)-1:0]};
 assign cache_unused1 = |{i_address_nxt[31: $clog2(CACHE_LINE)+SET_W], i_address_nxt[$clog2(CACHE_LINE)-1:0]};
 assign        unused = |{dummy, line_dummy, i_wb_dat, cache_unused0, cache_unused1, w_dummy, w_dummy_1,
-                          pend_dirty};   // (read by the dirty RAMs only, which the I-cache has not)
+                          pend_dirty, dirty_write_set[3:0], meta_d_write, dirty_read_group};   // (read by the dirty RAMs only, which the I-cache has not)
 
 // ARM925T: a line of any way as an index into valid and dirty.
 function automatic [FLAT_W-1:0] flat ( input [WAY_W-1:0] w, input [SET_W-1:0] s );
@@ -352,57 +359,97 @@ if (1) begin : g_short_ram
         logic [`ARM925T_CACHE_TAG_WDT-1:0] tag_data_q;
         logic [CACHE_LINE*8-1:0] line_data_q;
         // REG_COLLISION: collision_q is rd_addr_q == wr_addr_q, compared
-        // before the edge that loads them both; it then drives every byte's
-        // and tag's bypass select (fanout ~280) straight from a register.
-        (* dont_retime *) logic collision_q;
+        // before the edge via a dedicated local rd_set_coll copy and balanced
+        // 2-LUT equality tree so it never detours through lru_mem at X66.
+        (* dont_retime, maxfan = 48 *) logic collision_q;
+        (* keep *) wire [SET_W-1:0] rd_set_coll = state_is_idle_ff ?
+                (i_address_nxt [`ARM925T_VA__CACHE_INDEX] & set_mask) : rd_flat_ff [SET_W-1:0];
+        wire [11:0] coll_xnor = {{(12-SET_W){1'b1}}, ~(rd_set_coll ^ tag_ram_wr_addr)};
+        (* keep *) logic [3:0] coll_eq_g;
+        always_comb for (int g = 0; g < 4; g++) coll_eq_g[g] = &coll_xnor[3*g +: 3];
         wire collision = REG_COLLISION ? collision_q : rd_addr_q == wr_addr_q;
         always_ff @(posedge i_clk) if (!i_hold) begin
-                rd_addr_q <= rd_set;
+                rd_addr_q <= rd_set_coll;
                 wr_addr_q <= tag_ram_wr_addr;
-                collision_q <= rd_set == tag_ram_wr_addr;
+                collision_q <= &coll_eq_g;
                 tag_data_q <= tag_ram_wr_data;
                 line_data_q <= i_cache_line;
                 for (int w=0; w<WAYS; w++) begin
                         tag_en_q[w] <= tag_ram_wr_en && wr_sel[w];
-                        byte_en_q[w] <= i_cache_line_ben & {CACHE_LINE{wr_sel[w]}};
+                        byte_en_q[w] <= i_cache_line_ben & {CACHE_LINE{USE_TAG_WR_FOR_DATA ? (tag_ram_wr_en && wr_sel[w]) : wr_sel[w]}};
                 end
         end
+        logic [WAYS-1:0][CACHE_LINE*8-1:0] way_raw_read;
         for (genvar w=0; w<WAYS; w++) begin : g_way
+                (* keep *) wire [SET_W-1:0] rd_set_tag = state_is_idle_ff ?
+                        i_address_nxt [`ARM925T_VA__CACHE_INDEX] & set_mask : rd_flat_ff [SET_W-1:0];
+                /* verilator lint_off UNUSEDSIGNAL */
+                (* keep *) wire [SET_W-1:0] rd_set_data = state_is_idle_ff ?
+                        i_address_nxt [`ARM925T_VA__CACHE_INDEX] & set_mask : rd_flat_ff [SET_W-1:0];
+                (* keep *) wire [SET_W-1:0] rd_set_word = state_is_idle_w_ff ?
+                        i_address_nxt [`ARM925T_VA__CACHE_INDEX] & set_mask : rd_flat_ff [SET_W-1:0];
+                (* keep *) logic [(CACHE_LINE/8)-1:0][SET_W-1:0] rd_set_bgrp;
+                /* verilator lint_on UNUSEDSIGNAL */
+                always_comb for (int g=0; g<(CACHE_LINE/8); g++)
+                        rd_set_bgrp[g] = state_is_idle_ff ?
+                                (i_address_nxt [`ARM925T_VA__CACHE_INDEX] & set_mask) : rd_flat_ff [SET_W-1:0];
                 logic [`ARM925T_CACHE_TAG_WDT-1:0] tag_read;
                 // Use the port's module-level RAM template: Quartus 17
                 // maps inline arrays in this enclosing cache to registers.
                 arm925t_ram #(.WIDTH(`ARM925T_CACHE_TAG_WDT), .DEPTH(LINES), .SHORT_RAW(1'b1)) u_tag (
                     .i_clk(i_clk), .i_clken(!i_hold),
                     .i_wr_en(tag_ram_wr_en && wr_sel[w]), .i_wr_data(tag_ram_wr_data),
-                    .i_wr_addr(tag_ram_wr_addr), .i_rd_addr(rd_set),
+                    .i_wr_addr(tag_ram_wr_addr), .i_rd_addr(rd_set_tag),
                     .o_rd_data(tag_read), .o_rd_data_pre());
                 assign tag_q[w] = collision && tag_en_q[w] ? tag_data_q : tag_read;
-                logic [CACHE_LINE*8-1:0] packed_read;
+                logic [CACHE_LINE*8-1:0] packed_read, packed_word_read;
                 if (DATA_PACK) begin : g_packed_data
-                        arm925t_ram_bytes #(.BYTES(CACHE_LINE), .DEPTH(LINES)) u_data (
+                        arm925t_ram_bytes_wren #(.BYTES(CACHE_LINE), .DEPTH(LINES)) u_data (
                             .i_clk(i_clk), .i_clken(!i_hold),
-                            .i_wr_en(i_cache_line_ben & {CACHE_LINE{wr_sel[w]}}),
+                            .i_wren(USE_TAG_WR_FOR_DATA ? (tag_ram_wr_en && wr_sel[w]) : (|(i_cache_line_ben & {CACHE_LINE{wr_sel[w]}}))),
+                            .i_wr_en(USE_TAG_WR_FOR_DATA ? i_cache_line_ben : (i_cache_line_ben & {CACHE_LINE{wr_sel[w]}})),
                             .i_wr_data(i_cache_line),
-                            .i_wr_addr(tag_ram_wr_addr), .i_rd_addr(rd_set),
+                            .i_wr_addr(tag_ram_wr_addr), .i_rd_addr(rd_set_data),
                             .o_rd_data(packed_read));
+                        // Dedicated local M10K shadow for short-hit word extraction avoids
+                        // a 2.04 ns cross-chip wire from victim/walk line_q M10Ks.
+                        arm925t_ram_bytes_wren #(.BYTES(CACHE_LINE), .DEPTH(LINES)) u_data_word (
+                            .i_clk(i_clk), .i_clken(!i_hold),
+                            .i_wren(USE_TAG_WR_FOR_DATA ? (tag_ram_wr_en && wr_sel[w]) : (|(i_cache_line_ben & {CACHE_LINE{wr_sel[w]}}))),
+                            .i_wr_en(USE_TAG_WR_FOR_DATA ? i_cache_line_ben : (i_cache_line_ben & {CACHE_LINE{wr_sel[w]}})),
+                            .i_wr_data(i_cache_line),
+                            .i_wr_addr(tag_ram_wr_addr), .i_rd_addr(rd_set_word),
+                            .o_rd_data(packed_word_read));
                 end else begin : g_byte_data
-                        assign packed_read = '0;
+                        assign packed_read      = '0;
+                        assign packed_word_read = '0;
                 end
                 for (genvar b=0; b<CACHE_LINE; b++) begin : g_byte
-                        logic [7:0] data_read;
+                        logic [7:0] data_read, word_data_read;
                         if (DATA_PACK) begin : g_packed
-                                assign data_read = packed_read[8*b +: 8];
+                                assign data_read      = packed_read[8*b +: 8];
+                                assign word_data_read = packed_word_read[8*b +: 8];
                         end else begin : g_ram
                         arm925t_ram #(.WIDTH(32'd8), .DEPTH(LINES), .SHORT_RAW(1'b1)) u_data (
                             .i_clk(i_clk), .i_clken(!i_hold),
-                            .i_wr_en(i_cache_line_ben[b] && wr_sel[w]),
+                            .i_wr_en((USE_TAG_WR_FOR_DATA ? (tag_ram_wr_en && wr_sel[w]) : wr_sel[w]) && i_cache_line_ben[b]),
                             .i_wr_data(i_cache_line[8*b +: 8]),
-                            .i_wr_addr(tag_ram_wr_addr), .i_rd_addr(rd_set),
+                            .i_wr_addr(tag_ram_wr_addr), .i_rd_addr(rd_set_bgrp[b/8]),
                             .o_rd_data(data_read), .o_rd_data_pre());
+                        assign word_data_read = data_read;
                         end
+                        assign way_raw_read[w][8*b +: 8] = word_data_read;
                         assign line_q[w][8*b +: 8] = collision && byte_en_q[w][b] ?
                                 line_data_q[8*b +: 8] : data_read;
                 end
+                // Commute the 4:1 lk_word mux ahead of collision bypass so M10K portbdataout
+                // sees one 4:1 mux instead of collision-mux -> 4:1 word-mux in series.
+                (* keep *) wire [31:0] raw_word_ram = way_raw_read[w][32 * lk_word +: 32];
+                (* keep *) wire [3:0]  coll_word_en = byte_en_q[w][4 * lk_word +: 4];
+                (* keep *) wire [31:0] coll_word_dat = line_data_q[32 * lk_word +: 32];
+                always_comb for (int wb=0; wb<4; wb++)
+                        o_cache_words[w][8*wb +: 8] = (collision && coll_word_en[wb]) ?
+                                coll_word_dat[8*wb +: 8] : raw_word_ram[8*wb +: 8];
                 assign w_dummy[w] = line_q[w];
                 assign w_dummy_1[w] = tag_q[w];
         end
@@ -410,31 +457,25 @@ end : g_short_ram
 
 // ----------------------------------------------------------------------------
 
-//
-// ARM925T: the hit and the way of interest for the access at
-// i_lookup_address, whose set the RAMs' outputs hold. The outputs the FSM
-// sees are that way's: on a hit the line it reads or writes, on a miss the
-// line a fill replaces (its tag and dirty bit decide a write-back).
-//
 assign lk_set  = i_lookup_address[`ARM925T_VA__CACHE_INDEX] & set_mask;
 assign lk_word = i_lookup_address[$clog2(CACHE_LINE)-1:2];
 
-// Each way's word at the lookup address, from registers: the way is
-// chosen after, by the hit.
-always_comb
-begin
-        for ( int w = 0; w < WAYS; w++ )
-        begin
-                o_cache_words[w] = line_q[w][32 * lk_word +: 32];
-        end
+localparam int TAG_EQ_GRP = (TAG_W + 2) / 3;
+(* keep *) logic [WAYS-1:0] tag_eq_w;
+for (genvar wt = 0; wt < WAYS; wt++) begin : g_tag_eq
+        wire [3*TAG_EQ_GRP-1:0] tx = {{(3*TAG_EQ_GRP-TAG_W){1'b1}}, ~((tag_q[wt][TAG_W-1:0] ^ lk_tag) & tag_mask)};
+        (* keep *) logic [TAG_EQ_GRP-1:0] tg;
+        always_comb for (int g = 0; g < TAG_EQ_GRP; g++) tg[g] = &tx[3*g +: 3];
+        (* keep *) wire t_lo = &tg[(TAG_EQ_GRP/2)-1:0];
+        (* keep *) wire t_hi = &tg[TAG_EQ_GRP-1:(TAG_EQ_GRP/2)];
+        assign tag_eq_w[wt] = t_lo && t_hi;
 end
-
 always_comb
 begin
         for ( int w = 0; w < WAYS; w++ )
         begin
                 tag_va[w] = tag_q[w][TAG_W-1:0];
-                hit[w] = valid_q[w] && !( |((tag_va[w] ^ lk_tag) & tag_mask) );
+                hit[w] = valid_q[w] && tag_eq_w[w];
         end
 end
 
@@ -449,9 +490,12 @@ always_ff @(posedge i_clk)
         else if (!i_hold)
                 o_cache_hit_early <= |hit;
 
-assign o_cache_way_line = line_q;
-assign o_cache_way_tag  = tag_q;
-assign o_cache_victim   = victim;
+assign o_cache_way_line  = line_q;
+assign o_cache_way_tag   = tag_q;
+assign o_cache_way_valid = valid_q;
+assign o_cache_way_dirty = dirty_q;
+assign o_cache_way_hit   = hit;
+assign o_cache_victim    = victim;
 
 if ( WAYS == 1 )
 begin : g_direct
@@ -494,9 +538,10 @@ begin : g_lru
         // dirty bits and the line are the victim's (registers only); the
         // hit chooses only between the two words, and only way 1's hit
         // matters for that (on a miss the word is not used).
+        (* keep, maxfan = 12 *) wire word_sel_w = valid_q[1] && tag_eq_w[1];
         assign o_cache_tag       = victim ? tag_q[1]   : tag_q[0];
         assign o_cache_line      = victim ? line_q[1]  : line_q[0];
-        assign o_cache_word_sel  = hit[1];
+        assign o_cache_word_sel  = word_sel_w;
         assign o_cache_tag_valid = victim ? valid_q[1] : valid_q[0];
         assign o_cache_tag_dirty = victim ? dirty_q[1] : dirty_q[0];
         assign o_cache_hit_dirty = hit[1] ? dirty_q[1] : dirty_q[0];
@@ -642,65 +687,146 @@ always_comb begin
                 dirty_read_group = blk_ctr_nxt[SET_W-5:0] & set_mask[SET_W-1:4];
 end
 // The block counter is {way, block of the way}, of the cache in use.
-assign dirty_scan = dirty_group_q[in_small ? WAY_W'(blk_ctr_ff >> (SMALL_SET_W-4)) : WAY_W'(blk_ctr_ff >> (SET_W-4))];
+wire [WAY_W-1:0] clean_way = in_small ? WAY_W'(blk_ctr_ff >> (SMALL_SET_W-4)) : WAY_W'(blk_ctr_ff >> (SET_W-4));
+assign dirty_scan = dirty_group_q[clean_way];
+(* keep *) wire [WAYS-1:0] dirty_raw_zero;
+for (genvar wz=0; wz<WAYS; wz++) begin : g_dirty_raw_zero
+    assign dirty_raw_zero[wz] = (dirty_raw_group_q[wz] == 16'd0);
+end
+// Parallelize the 16-bit NOR with the 32:1 dirty_init_snap_q mux, and precompute
+// both blk_ctr_ff and (blk_ctr_ff + 1) read-group indices from registers.
+assign dirty_scan_zero = !way_dirty_live[clean_way] || dirty_raw_zero[clean_way];
+(* keep *) wire [SET_W-5:0] blk_cur_dgrp = blk_ctr_ff[SET_W-5:0] & set_mask[SET_W-1:4];
+(* keep *) wire [SET_W-5:0] blk_inc_dgrp = (SET_W-4)'(blk_ctr_ff[SET_W-5:0] + 1'd1) & set_mask[SET_W-1:4];
+wire clean_scan_step = (state_ff == CACHE_CLEAN_GET_ADDRESS) && dirty_scan_zero;
 assign small_flat = {blk_ctr_ff[$clog2(SMALL_BLOCKS)-1:0], 4'b0} + SMALL_FLAT_W'(pri_enc(dirty_scan));
 always_ff @(posedge i_clk) if (!i_hold || tag_ram_clean || line_clear) dirty_read_bit_ff <= rd_set[3:0];
 
 // ARM925T: metadata uses RAM banks; the short port compares captured
 // descriptors after their RAM-read edge, as the tag/byte data port does.
 // Valid and dirty maintenance enables are deliberately independent.
-logic [SET_W-1:0] meta_v_read, meta_v_write, meta_v_pending;
-logic [SET_W-1:0] meta_d_write;
+(* preserve, dont_retime *) logic [SET_W-1:VG_W] meta_v_read, meta_v_write, meta_v_pending;
+(* preserve, dont_retime *) logic [SET_W-1:0] meta_now_v_read, meta_now_v_write;
+(* preserve, dont_retime *) logic [WAYS-1:0] meta_now_v_en, meta_pending_en;
+logic [SET_W-1:4] meta_d_write;
 logic [SET_W-5:0] meta_d_read;
-logic [SET_W-1:0] meta_now_v_read, meta_now_v_write, meta_now_d_read, meta_now_d_write;
-logic [WAYS-1:0] meta_now_v_en,meta_now_d_en,meta_pending_en;
+logic [SET_W-1:0] meta_now_d_read, meta_now_d_write;
+logic [WAYS-1:0] meta_now_d_en;
 logic meta_now_dirty;
 if (1) begin : g_short_descriptors
+    // Dedicated 1-fanout 5-input half-ALM D-wires prevent sharing one rd_set_desc LUT
+    // across meta_v_read, meta_now_v_read, and mnd_read_q (eliminating |asdata).
+    wire [SET_W-1:0] nxt_set_masked = i_address_nxt[`ARM925T_VA__CACHE_INDEX] & set_mask;
+    (* keep, maxfan = 12 *) wire en_v_desc = !i_hold || tag_ram_clear || line_clear;
+    (* keep *) wire [SET_W-1:VG_W] meta_v_read_d     = en_v_desc ? (state_is_idle_ff ? nxt_set_masked[SET_W-1:VG_W] : rd_flat_ff[SET_W-1:VG_W]) : meta_v_read;
+    (* keep *) wire [SET_W-1:0]    meta_now_v_read_d = en_v_desc ? (state_is_idle_ff ? nxt_set_masked               : rd_flat_ff[SET_W-1:0])    : meta_now_v_read;
     always_ff @(posedge i_clk) begin
-        if (!i_hold || tag_ram_clear || line_clear) begin
-            meta_v_read<=rd_set;meta_v_write<=valid_write_set;meta_v_pending<=pend_addr;
-            meta_pending_en<=pend_sel&{WAYS{pend_en}};
-            meta_now_v_read<=rd_set;meta_now_v_write<=tag_ram_wr_addr;
-            meta_now_v_en<=wr_sel&{WAYS{tag_ram_wr_en}};
+        meta_v_read     <= meta_v_read_d;
+        meta_v_write    <= en_v_desc ? valid_write_set[SET_W-1:VG_W]   : meta_v_write;
+        meta_v_pending  <= en_v_desc ? pend_addr[SET_W-1:VG_W]         : meta_v_pending;
+        meta_now_v_read <= meta_now_v_read_d;
+        meta_now_v_write<= en_v_desc ? tag_ram_wr_addr                 : meta_now_v_write;
+        if (i_reset) begin
+            meta_now_v_en<=0;meta_pending_en<=0;
+        end else begin
+            meta_pending_en<=en_v_desc ? (pend_sel&{WAYS{pend_en}})       : meta_pending_en;
+            meta_now_v_en  <=en_v_desc ? (wr_sel&{WAYS{tag_ram_wr_en}})   : meta_now_v_en;
         end
-        if (!i_hold || tag_ram_clean || line_clear) begin
-            meta_d_read<=dirty_read_group;meta_d_write<=dirty_write_set;
-            meta_now_d_read<=rd_set;meta_now_d_write<=tag_ram_wr_addr;
-            meta_now_d_en<=wr_sel&{WAYS{tag_ram_wr_en}};
-            meta_now_dirty<=i_cache_tag_dirty;
+    end
+    (* dont_retime *) logic [SET_W-1:0] mnd_read_q, mnd_write_q;
+    (* dont_retime *) logic [WAYS-1:0]  mnd_en_q;
+    (* dont_retime *) logic             mnd_dirty_q;
+    (* keep, maxfan = 12 *) wire en_d_desc = !i_hold || tag_ram_clean || line_clear;
+    (* keep *) wire [SET_W-1:0] mnd_read_d = en_d_desc ? (state_is_idle_ff ? nxt_set_masked : rd_flat_ff[SET_W-1:0]) : mnd_read_q;
+    always_ff @(posedge i_clk) begin
+        mnd_read_q  <= mnd_read_d;
+        mnd_write_q <= en_d_desc ? tag_ram_wr_addr   : mnd_write_q;
+        mnd_dirty_q <= en_d_desc ? i_cache_tag_dirty : mnd_dirty_q;
+        if (i_reset) mnd_en_q <= '0;
+        else         mnd_en_q <= en_d_desc ? (wr_sel & {WAYS{tag_ram_wr_en}}) : mnd_en_q;
+    end
+    assign meta_now_d_read  = mnd_read_q;
+    assign meta_now_d_write = mnd_write_q;
+    assign meta_now_d_en    = mnd_en_q;
+    assign meta_now_dirty   = mnd_dirty_q;
+    if (TRACK_DIRTY) begin : g_dirty_desc
+        (* preserve, dont_retime *) logic [SET_W-1:4] md_write_q;
+        (* preserve, dont_retime *) logic [SET_W-5:0] md_read_q;
+        (* keep *) wire use_idle_dgrp_desc = state_is_idle_ff && !i_cache_clean_req;
+        (* keep *) logic [SET_W-5:0] non_idle_cur_desc;
+        always_comb non_idle_cur_desc = state_is_idle_ff ? '0 :
+            (!line_mode_ff && !state_ff[6]) ? blk_cur_dgrp : rd_flat_ff[SET_W-1:4];
+        (* keep *) wire [SET_W-5:0] non_idle_dgrp_desc = clean_scan_step ? blk_inc_dgrp : non_idle_cur_desc;
+        (* keep *) wire [SET_W-5:0] dirty_grp_desc = use_idle_dgrp_desc ?
+            (i_address_nxt[$clog2(CACHE_LINE)+SET_W-1 : $clog2(CACHE_LINE)+4] & set_mask[SET_W-1:4]) :
+            non_idle_dgrp_desc;
+        always_ff @(posedge i_clk) begin
+            md_read_q   <= en_d_desc ? dirty_grp_desc             : md_read_q;
+            md_write_q  <= en_d_desc ? dirty_write_set[SET_W-1:4] : md_write_q;
         end
-        if (i_reset) begin meta_now_v_en<=0;meta_now_d_en<=0;meta_pending_en<=0;end
+        assign meta_d_read  = md_read_q;
+        assign meta_d_write = md_write_q;
+    end else begin : g_nodirty_desc
+        wire unused_nd = |{dirty_write_set[SET_W-1:4], clean_scan_step, blk_cur_dgrp, blk_inc_dgrp, meta_d_read, meta_d_write};
+        assign meta_d_read  = '0;
+        assign meta_d_write = '0;
     end
 end : g_short_descriptors
 
 for (genvar w=0; w<WAYS; w++) begin : g_metadata
+        (* keep *) wire [VG_W-1:0] rd_vbit_ff = state_is_idle_ff ?
+                (i_address_nxt[$clog2(CACHE_LINE)+VG_W-1 : $clog2(CACHE_LINE)] & set_mask[VG_W-1:0]) :
+                rd_flat_ff[VG_W-1:0];
+        (* keep *) wire [SET_W-VG_W-1:0] rd_vgrp_ff = state_is_idle_ff ?
+                (i_address_nxt[$clog2(CACHE_LINE)+SET_W-1 : $clog2(CACHE_LINE)+VG_W] & set_mask[SET_W-1:VG_W]) :
+                rd_flat_ff[SET_W-1:VG_W];
+        (* keep *) wire [SET_W-VG_W-1:0] rd_vgrp_ram = state_is_idle_ff ?
+                (i_address_nxt[$clog2(CACHE_LINE)+SET_W-1 : $clog2(CACHE_LINE)+VG_W] & set_mask[SET_W-1:VG_W]) :
+                rd_flat_ff[SET_W-1:VG_W];
         logic [LINES/VALID_GROUP-1:0] valid_live;
+        // Snapshot the bitmap straight from FFs to FFs (zero mux before the clock edge!),
+        // and perform the group-select mux AFTER the clock edge beside the M10K read.
+        (* preserve, dont_retime *) logic [LINES/VALID_GROUP-1:0] valid_live_snap_q;
+        (* preserve, dont_retime *) logic [SET_W-VG_W-1:0]        valid_grp_idx_q;
+        (* preserve, dont_retime *) logic                         pend_valid_live_q;
         logic valid_live_q;
         logic [VALID_GROUP-1:0] valid_group_q;
         logic [VG_W-1:0] valid_read_bit;
         always_ff @(posedge i_clk) begin
-                if (i_reset || tag_ram_clear || !i_cache_en) valid_live <= '0;
-                else if (pend_en && pend_sel[w]) valid_live[pend_addr[SET_W-1:VG_W]] <= 1'b1;
-                if (!i_hold || tag_ram_clear || line_clear) begin
-                        valid_read_bit <= rd_set[VG_W-1:0];
-                        valid_live_q <= valid_live[rd_set[SET_W-1:VG_W]];
+                if (i_reset || tag_ram_clear || !i_cache_en) begin
+                        valid_live        <= '0;
+                        pend_valid_live_q <= 1'b0;
+                end else begin
+                        if (pend_en && pend_sel[w]) valid_live[pend_addr[SET_W-1:VG_W]] <= 1'b1;
+                        pend_valid_live_q <= valid_live[tag_ram_wr_addr[SET_W-1:VG_W]] ||
+                            (pend_en && pend_sel[w] && pend_addr[SET_W-1:VG_W] == tag_ram_wr_addr[SET_W-1:VG_W]);
                 end
-                if (i_reset) valid_live_q <= 1'b0;
+                if (!i_hold || tag_ram_clear || line_clear) begin
+                        valid_read_bit    <= rd_vbit_ff;
+                        valid_grp_idx_q   <= rd_vgrp_ff;
+                        valid_live_snap_q <= valid_live;
+                end
+                if (i_reset) begin
+                        valid_live_snap_q <= '0;
+                        valid_grp_idx_q   <= '0;
+                end
         end
+        assign valid_live_q = valid_live_snap_q[valid_grp_idx_q];
         logic [VALID_GROUP-1:0] valid_lane_we, valid_lane_wd, valid_lane_q;
         if (1) begin : g_valid_lanes
                 arm925t_cache_metadata_lanes #(.DEPTH(LINES/VALID_GROUP), .LANES(VALID_GROUP)) valid_rams (
                         .i_clk(i_clk), .i_read_en(!i_hold || tag_ram_clear || line_clear),
                         .i_write(valid_write_en && valid_write_way[w]),
                         .i_write_en(valid_lane_we), .i_write_data(valid_lane_wd),
-                        .i_read_address(rd_set[SET_W-1:VG_W]),
+                        .i_read_address(rd_vgrp_ram),
                         .i_write_address(valid_write_set[SET_W-1:VG_W]), .o_data(valid_lane_q)
                 );
         end : g_valid_lanes
+        logic [VALID_GROUP-1:0] v_coll_vec, v_fwd_vec;
         for (genvar b=0; b<VALID_GROUP; b++) begin : g_valid_bank
                 logic read_bit, collision, forward_bit;
                 wire write_bank = valid_write_en && valid_write_way[w] &&
-                    ((!valid_live[valid_write_set[SET_W-1:VG_W]] && valid_write_data) ||
+                    ((!pend_valid_live_q && valid_write_data) ||
                      valid_write_set[VG_W-1:0] == b[VG_W-1:0]);
                 wire write_bit = valid_write_set[VG_W-1:0] == b[VG_W-1:0] && valid_write_data;
                 if (1) begin : g_packed
@@ -713,54 +839,92 @@ for (genvar w=0; w<WAYS; w++) begin : g_metadata
                                 forward_bit <= write_bit;
                         end
                 end
-                assign valid_group_q[b] = collision && meta_v_write[SET_W-1:VG_W]==meta_v_read[SET_W-1:VG_W] ? forward_bit : read_bit;
+                assign v_coll_vec[b]    = collision;
+                assign v_fwd_vec[b]     = forward_bit;
+                assign valid_group_q[b] = collision && meta_v_write==meta_v_read ? forward_bit : read_bit;
         end
-        assign valid_s1_raw[w] = (valid_live_q || (meta_pending_en[w] && meta_v_pending[SET_W-1:VG_W]==meta_v_read[SET_W-1:VG_W])) && valid_group_q[valid_read_bit];
+        // Commute 16:1 valid_read_bit mux ahead of collision bypass and pre-reduce
+        // registered valid_live/pending/now-forward controls so M10K v_ram_sel sees
+        // only 1 LUT to valid_q / hit_way1_ff instead of 4 serial LUTs.
+        (* keep *) wire v_ram_sel  = valid_lane_q[valid_read_bit];
+        (* keep *) wire v_coll_sel = v_coll_vec[valid_read_bit] && (meta_v_write == meta_v_read);
+        (* keep *) wire v_fwd_sel  = v_fwd_vec[valid_read_bit];
+        wire v_live_pend = valid_live_q || (meta_pending_en[w] && meta_v_pending == meta_v_read);
+        wire v_now_hit   = meta_now_v_en[w] && (meta_now_v_write == meta_now_v_read);
+        (* keep *) wire v_force_1  = v_now_hit || (v_live_pend && v_coll_sel && v_fwd_sel);
+        (* keep *) wire v_pass_ram = v_live_pend && !v_coll_sel;
+        wire v_bit_q = v_coll_sel ? v_fwd_sel : v_ram_sel;
+        wire unused_vg = |valid_group_q;
+        assign valid_s1_raw[w] = v_live_pend && v_bit_q;
 
         // Sixteen banks preserve the old 16-line-per-clock clean scanner.
         // No serial walk is introduced for clean/test-and-clean. Each bank
         // has a synchronous read and one update port; no array read mux.
         if (TRACK_DIRTY) begin : g_dirty
+        (* keep *) wire use_idle_dgrp = state_is_idle_ff && !i_cache_clean_req;
+        (* keep *) wire [SET_W-5:0] non_idle_cur_dgrp = state_is_idle_ff ? '0 :
+                (!line_mode_ff && !state_ff[6]) ? blk_cur_dgrp : rd_flat_ff[SET_W-1:4];
+        (* keep *) wire [SET_W-5:0] non_idle_dgrp = clean_scan_step ? blk_inc_dgrp : non_idle_cur_dgrp;
+        (* keep *) wire [SET_W-5:0] rd_dgrp_ff  = use_idle_dgrp ?
+                (i_address_nxt[$clog2(CACHE_LINE)+SET_W-1 : $clog2(CACHE_LINE)+4] & set_mask[SET_W-1:4]) :
+                non_idle_dgrp;
+        (* keep *) wire [SET_W-5:0] rd_dgrp_ram = use_idle_dgrp ?
+                (i_address_nxt[$clog2(CACHE_LINE)+SET_W-1 : $clog2(CACHE_LINE)+4] & set_mask[SET_W-1:4]) :
+                non_idle_dgrp;
         logic [LINES/16-1:0] dirty_initialized;
-        logic dirty_initialized_q, dirty_update_q;
-        // ARM925T: a dirty write has two sources, the pending tag write
-        // (pend_*) and the walk's or line operation's line (rd_flat_ff),
-        // registers both; which it is (dirty_walk) is known last, a clean
-        // waiting for the bus's acknowledge of the write-back's last beat.
-        // Whether this way is written, its group's initialized flag and the
-        // lanes are formed for each source, and dirty_walk chooses between
-        // the results: one level in front of the RAM's enables, where it
-        // was the select in front of the flag's read multiplexer. The RAM's
-        // write enable is the same choice (dirty_write_here), not the
-        // sixteen chosen lanes ORed again.
-        wire dirty_walk = tag_ram_clean || line_clear;   // a clear by the walk or a line operation
+        // Snapshot dirty_initialized FF-to-FF (zero mux after AGU_PAR!) and index after the edge.
+        (* preserve, dont_retime *) logic [LINES/16-1:0] dirty_init_snap_q;
+        (* preserve, dont_retime *) logic [SET_W-5:0]    dirty_grp_idx_q;
+        (* preserve, dont_retime *) logic dirty_update_q;
+        (* preserve, dont_retime *) logic pend_dirty_init_q, walk_dirty_init_q;
+        logic dirty_initialized_q;
+        (* keep, maxfan = 16 *) wire dirty_walk = tag_ram_clean || line_clear;   // a clear by the walk or a line operation
         wire pend_here = pend_en && pend_sel[w];
         wire walk_here = rd_way == WAY_W'(w);
-        wire pend_initialized = dirty_initialized[pend_addr[SET_W-1:4]];
-        wire walk_initialized = dirty_initialized[rd_flat_ff[SET_W-1:4]];
+        wire pend_initialized = pend_dirty_init_q;
+        wire walk_initialized = walk_dirty_init_q;
         wire dirty_write_here = dirty_walk ? walk_here : pend_here;   // dirty_write_en && dirty_write_way[w]
         always_ff @(posedge i_clk) begin
-                if (i_reset) dirty_initialized <= '0;
-                else if (dirty_walk) begin
-                        if (walk_here) dirty_initialized[rd_flat_ff[SET_W-1:4]] <= 1'b1;
+                if (i_reset) begin
+                        dirty_initialized <= '0;
+                        pend_dirty_init_q <= 1'b0;
+                        walk_dirty_init_q <= 1'b0;
+                end else begin
+                        if (dirty_walk) begin
+                                if (walk_here) dirty_initialized[rd_flat_ff[SET_W-1:4]] <= 1'b1;
+                        end else if (pend_here) begin
+                                dirty_initialized[pend_addr[SET_W-1:4]] <= 1'b1;
+                        end
+                        pend_dirty_init_q <= dirty_initialized[tag_ram_wr_addr[SET_W-1:4]] ||
+                            (dirty_walk && walk_here && rd_flat_ff[SET_W-1:4] == tag_ram_wr_addr[SET_W-1:4]) ||
+                            (!dirty_walk && pend_here && pend_addr[SET_W-1:4] == tag_ram_wr_addr[SET_W-1:4]);
+                        walk_dirty_init_q <= dirty_initialized[rd_flat_ff[SET_W-1:4]] ||
+                            (dirty_walk && walk_here) ||
+                            (!dirty_walk && pend_here && pend_addr[SET_W-1:4] == rd_flat_ff[SET_W-1:4]);
                 end
-                else if (pend_here) dirty_initialized[pend_addr[SET_W-1:4]] <= 1'b1;
-                if (!i_hold || tag_ram_clean || line_clear)
-                        dirty_initialized_q <= dirty_initialized[dirty_read_group];
+                if (!i_hold || tag_ram_clean || line_clear) begin
+                        dirty_init_snap_q <= dirty_initialized;
+                        dirty_grp_idx_q   <= rd_dgrp_ff;
+                end
                 if (!i_hold || tag_ram_clean || line_clear) dirty_update_q<=dirty_write_here;
-                if (i_reset) dirty_update_q<=0;
-                if (i_reset) dirty_initialized_q <= 1'b0;
+                if (i_reset) begin
+                        dirty_update_q    <= 0;
+                        dirty_init_snap_q <= '0;
+                        dirty_grp_idx_q   <= '0;
+                end
         end
+        assign dirty_initialized_q = dirty_init_snap_q[dirty_grp_idx_q];
         logic [15:0] dirty_lane_we, dirty_lane_wd, dirty_lane_q;
         if (1) begin : g_dirty_lanes
                 arm925t_cache_metadata_lanes #(.DEPTH(LINES/16), .LANES(16)) dirty_rams (
                         .i_clk(i_clk), .i_read_en(!i_hold || tag_ram_clean || line_clear),
                         .i_write(dirty_write_here),
                         .i_write_en(dirty_lane_we), .i_write_data(dirty_lane_wd),
-                        .i_read_address(dirty_read_group),
+                        .i_read_address(rd_dgrp_ram),
                         .i_write_address(dirty_write_set[SET_W-1:4]), .o_data(dirty_lane_q)
                 );
         end : g_dirty_lanes
+        assign way_dirty_live[w] = dirty_initialized_q || (dirty_update_q && meta_d_write==meta_d_read);
         for (genvar b=0; b<16; b++) begin : g_bank
                 logic read_bit, collision, forward_bit;
                 wire pend_bank = pend_here && (!pend_initialized || pend_addr[3:0] == b[3:0]);
@@ -777,15 +941,18 @@ for (genvar w=0; w<WAYS; w++) begin : g_metadata
                                 forward_bit <= write_bit;
                         end
                 end
-                assign dirty_group_q[w][b] = (dirty_initialized_q || (dirty_update_q && meta_d_write[SET_W-1:4]==meta_d_read)) &&
-                    (collision && meta_d_write[SET_W-1:4]==meta_d_read ? forward_bit : read_bit);
+                assign dirty_raw_group_q[w][b] = collision && meta_d_write==meta_d_read ? forward_bit : read_bit;
+                assign dirty_group_q[w][b]     = way_dirty_live[w] && dirty_raw_group_q[w][b];
         end
         end else begin : g_read_only
-                assign dirty_group_q[w] = 16'b0;
+                assign way_dirty_live[w]    = 1'b0;
+                assign dirty_raw_group_q[w] = 16'b0;
+                assign dirty_group_q[w]     = 16'b0;
         end
         assign dirty_s1_raw[w] = dirty_group_q[w][dirty_read_bit_ff];
+        wire unused_vs1 = valid_s1_raw[w];
         if (1) begin : g_short
-                assign valid_q[w] = (meta_now_v_en[w] && meta_now_v_write==meta_now_v_read) || valid_s1_raw[w];
+                assign valid_q[w] = v_force_1 || (v_pass_ram && v_ram_sel);
                 assign dirty_q[w] = meta_now_d_en[w] && meta_now_d_write==meta_now_d_read ? meta_now_dirty : dirty_s1_raw[w];
         end : g_short
 end
@@ -813,6 +980,8 @@ begin
 
                 // STATE
                 state_ff                <= IDLE;
+                state_is_idle_ff        <= 1'b1;
+                state_is_idle_w_ff      <= 1'b1;
         end
         else
         begin
@@ -830,6 +999,8 @@ begin
                 line_mode_ff            <= line_mode_nxt;
                 line_hit_ff             <= line_hit_nxt;
                 line_done_ff            <= line_done_nxt;
+                state_is_idle_ff        <= (state_nxt == IDLE);
+                state_is_idle_w_ff      <= (state_nxt == IDLE);
 
                 // STATE
                 state_ff                <= state_nxt;
@@ -858,6 +1029,11 @@ assign wb_adr_cur  = {walk_tag[`ARM925T_CACHE_TAG__PA], {$clog2(CACHE_LINE){1'd0
 assign wb_adr_inc  = {walk_tag[`ARM925T_CACHE_TAG__PA], {$clog2(CACHE_LINE){1'd0}}} + ({{(ADR_CTR_PAD-2){1'd0}}, adr_ctr_inc, 2'd0});
 assign wb_word_cur = walk_line[32 * adr_ctr_ff[$clog2(CACHE_LINE/4)-1:0]  +: 32];
 assign wb_word_inc = walk_line[32 * adr_ctr_inc[$clog2(CACHE_LINE/4)-1:0] +: 32];
+(* keep *) wire [31:0] tr_wb_dat_notake = (state_ff == IDLE) ? 32'd0 :
+        (state_ff == CACHE_CLEAN_WRITE) ? (beat_cur_ok ? wb_word_cur : 32'd0) : o_wb_dat_ff;
+(* keep *) wire [31:0] tr_wb_dat_take   = (state_ff == IDLE) ? 32'd0 :
+        (state_ff == CACHE_CLEAN_WRITE) ? ((o_wb_stb_ff ? beat_inc_ok : beat_cur_ok) ?
+                (o_wb_stb_ff ? wb_word_inc : wb_word_cur) : 32'd0) : o_wb_dat_ff;
 
 always_comb
 begin:blk1
@@ -893,8 +1069,8 @@ begin:blk1
         line_hit_nxt            = line_hit_ff;
         line_done_nxt           = line_done_ff & i_line_req;
         line_clear              = 0;
-        o_wb_cyc_nxt            = o_wb_cyc_ff;
-        o_wb_stb_nxt            = o_wb_stb_ff;
+        o_wb_cyc_nxt            = 1'd0;
+        o_wb_stb_nxt            = 1'd0;
         o_wb_adr_nxt            = o_wb_adr_ff;
         o_wb_dat_nxt            = o_wb_dat_ff;
         o_wb_sel_nxt            = o_wb_sel_ff;
@@ -1008,7 +1184,7 @@ begin:blk1
 
         CACHE_CLEAN_GET_ADDRESS:
         begin
-                if ( &pri_enc(dirty_scan) )
+                if ( dirty_scan_zero )
                 begin
                         // Move to next block.
                         {dummy, blk_ctr_nxt} = {dummy, blk_ctr_ff} + 32'd1;
@@ -1109,8 +1285,8 @@ begin:blk1
                 blk_ctr_nxt             = 'x;
                 cache_clean_done_nxt    = 'x;
                 o_cache_inv_done        = 'x;
-                o_wb_cyc_nxt            = 'x;
-                o_wb_stb_nxt            = 'x;
+                o_wb_cyc_nxt            = 1'd0;
+                o_wb_stb_nxt            = 1'd0;
                 o_wb_adr_nxt            = 'x;
                 o_wb_dat_nxt            = 'x;
                 o_wb_sel_nxt            = 'x;
@@ -1120,6 +1296,11 @@ begin:blk1
                 o_cache_clean_done      = 'x;
         end
         endcase
+        // Direct one-hot state bit decode avoids 13-bit enum equality + default-'x expansion.
+        tag_ram_clean = state_ff[5] && !(take ? beat_inc_ok : beat_cur_ok);
+        tag_ram_clear = state_ff[6];
+        line_clear    = state_ff[12] && i_line_op[1] && line_hit_ff;
+        o_wb_dat_nxt = i_wb_ack ? tr_wb_dat_take : tr_wb_dat_notake;
 end:blk1
 
 // -----------------------------------------------------------------------------

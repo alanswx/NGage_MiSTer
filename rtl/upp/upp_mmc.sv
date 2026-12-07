@@ -145,6 +145,7 @@ module upp_mmc #(
 	logic [3:0]   ty;
 	logic         nocrc;
 	logic [12:0]  blen;               // bytes in the block of the data phase
+	logic [2:0]   rem_cap_q;
 	logic [12:0]  nfifo;              // bytes the bus has taken from / given to the FIFO
 	logic [12:0]  nrx;                // bytes received from the card into the FIFO
 	logic [12:0]  ntx;                // bytes taken from the FIFO for the card
@@ -512,6 +513,7 @@ module upp_mmc #(
 			default: ;
 		endcase
 
+		rem_cap_q <= (rem >= 13'd4) ? 3'd4 : rem[2:0];
 		// ---- the FIFO ----
 		npush = 3'd0;
 		npop  = 3'd0;
@@ -522,7 +524,7 @@ module upp_mmc #(
 		if (wr && fifo_wr && tx_phase) begin
 			k = 3'd0;
 			for (int i = 0; i < 4; i++) begin
-				if (be[i] && 13'(k) < rem) begin
+				if (be[i] && k < rem_cap_q) begin
 					fmem[FAW'(fwp + FAW'(k))] <= wdata[8 * i +: 8];
 					k = k + 3'd1;
 				end

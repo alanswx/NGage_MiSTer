@@ -100,6 +100,8 @@ output  logic           o_fill_keep_nxt, // ARM925T: arm925t_dcache_fsm
 output  logic           o_fill_kept,     // ARM925T: arm925t_dcache_fsm
 output  logic [31:0]     o_reg_dat,
 output  logic [63:0]     o_reg_idx,
+output  logic            o_reg_idx_valid,
+output  logic [5:0]      o_reg_idx_bin,
 
 // MMU controls from/to processor.
 input   logic            i_mmu_en,
@@ -173,21 +175,20 @@ logic [`ARM925T_CACHE_TAG_WDT-1:0]   tr_cache_tag, cf_cache_tag;
 logic                            tr_cache_tag_valid;
 logic                            tr_cache_hit_early;
 logic                            tr_cache_hit, tr_cache_hit_dirty; // ARM925T
-logic [(WAYS > 1 ? $clog2(WAYS) : 1)-1:0] tr_cache_way, cf_cache_way; // ARM925T
+logic [(WAYS > 1 ? $clog2(WAYS) : 1)-1:0] tr_cache_way, cf_cache_way, hit_way1_ff; // ARM925T
 logic                            tr_cache_tag_dirty, cf_cache_tag_dirty;
 logic [WAYS-1:0][CACHE_LINE*8-1:0] raw_way_line, way_line_ff;
 logic [WAYS-1:0] fwd_way, fwd_way_ff;
 logic [CACHE_LINE-1:0] fwd_ben_ff;
 logic [31:0] fwd_dat_ff;
 logic [CACHE_LINE*8-1:0] victim_line;
-logic [WAYS-1:0][`ARM925T_CACHE_TAG_WDT-1:0] raw_way_tag;
+logic [WAYS-1:0][`ARM925T_CACHE_TAG_WDT-1:0] raw_way_tag, way_tag_ff;
+logic [WAYS-1:0] raw_way_valid, way_valid_ff, raw_way_dirty, way_dirty_ff, raw_way_hit;
 logic [(WAYS > 1 ? $clog2(WAYS) : 1)-1:0] raw_victim, victim_ff;
 logic [WAYS-1:0][31:0] raw_cache_words;
-logic raw_cache_word_sel, raw_cache_tag_valid, raw_cache_hit, raw_cache_tag_dirty, raw_cache_hit_dirty;
-logic [`ARM925T_CACHE_TAG_WDT-1:0] raw_cache_tag;
-logic [(WAYS > 1 ? $clog2(WAYS) : 1)-1:0] raw_cache_way;
+logic raw_cache_word_sel, raw_cache_hit, raw_cache_hit_dirty;
 logic [(WAYS > 1 ? $clog2(WAYS) : 1)-1:0] cache_write_way;
-logic ram_write, forward_store, forward_victim;
+logic ram_write, forward_store;
 logic [31:0] compare_address;
 logic                            cf_cache_clean_req, cf_cache_inv_req;
 logic                            cf_line_req, tr_line_done;   // ARM925T
@@ -202,7 +203,8 @@ logic [3:0]                      cf_dbg_dcache;
 logic                            clean_line_event;
 assign o_fill_busy = fill_busy;
 assign o_short_data = tr_cache_word;
-assign o_short_hit = tr_cache_hit && tlb_hit_ok_short;
+(* keep, maxfan = 12 *) wire short_hit_w = tr_cache_hit && tlb_hit_ok_short;
+assign o_short_hit = short_hit_w;
 // ARM925T: during a fill, the line it evicts keeps its tag until UNLOCK_REG
 // and still gives a short hit, but its lookups are unsafe: the FSM withholds
 // the ACK, and after installation the access misses. live_lookup is
@@ -321,6 +323,8 @@ arm925t_dcache_fsm #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE_LI
         .o_fill_kept            (o_fill_kept),
         .o_reg_dat              (o_reg_dat),
         .o_reg_idx              (o_reg_idx),
+        .o_reg_idx_valid        (o_reg_idx_valid),
+        .o_reg_idx_bin          (o_reg_idx_bin),
 
         /* verilator lint_off PINCONNECTEMPTY */
         .o_wb_cyc_ff            (),
@@ -347,9 +351,18 @@ arm925t_dcache_fsm #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE_LI
 // Buffered write misses have their own bus source. While entries remain,
 // no later fill, page-table read or maintenance write may pass them. An
 // already launched bus beat is held to completion by the existing arbiter.
+// Note: whenever post_push == 1, u_cache_fsm is in IDLE with post_eligible == 1
+// and !tlb_busy, so wb_cyc[2:0] == 3'b000 identically; omitting !post_push here
+// keeps victim_ff/tr_cache_hit/tlb_fault out of Wishbone arbitration.
 logic post_push, post_full, post_busy, victim_writeback_busy;
 assign o_writeback_busy = victim_writeback_busy || post_busy;
-assign eligible_cyc = {wb_cyc[3], wb_cyc[2:0] & {3{!post_busy && !post_push}}};
+assign eligible_cyc = {wb_cyc[3], wb_cyc[2:0] & {3{!post_busy}}};
+`ifndef SYNTHESIS
+always_ff @(posedge i_clk)
+        if (!i_reset)
+                assert (!(post_push && (|wb_cyc[2:0])))
+                        else $fatal(1, "arm925t_dcache: post_push concurrent with wb_cyc[2:0]");
+`endif
 assign wb_stb[3] = wb_cyc[3];
 assign wb_wen[3] = 1'b1;
 assign wb_cti[3] = CTI_EOB;
@@ -370,6 +383,7 @@ arm925t_store_queue u_post (
 // and a flag's read multiplexer stands between it and the RAMs' read edge.
 arm925t_cache_tag_ram #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE_LINE(CACHE_LINE), .WAYS(WAYS),
                    .REG_COLLISION(1'b1),
+                   .USE_TAG_WR_FOR_DATA(1'b1),
                    .ACCEPTED_HIT_UPDATE(1'b1),
                    .VALID_GROUP(32'd16),
                    .INDEX_SIZE((WAYS == 2 && CACHE_SIZE > 8192) ? 32'd8192 : CACHE_SIZE)) u_cache_tag_ram (
@@ -386,28 +400,37 @@ arm925t_cache_tag_ram #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE
         // way is registered; a younger check probe may be held or replayed.
         .i_accepted_hit         ((i_rd || i_wr) && o_ack && !o_err && !o_err2 && live_lookup && tr_cache_hit),
         .i_accepted_address     (i_address),
-        .i_accepted_way         (tr_cache_way),
+        .i_accepted_way         (hit_way1_ff),
         .i_idle                 (1'b0),
         .o_cache_hit            (raw_cache_hit),
         .o_cache_hit_dirty      (raw_cache_hit_dirty),
-        .o_cache_way            (raw_cache_way),
+        /* verilator lint_off PINCONNECTEMPTY */
+        .o_cache_way            (),
+        /* verilator lint_on PINCONNECTEMPTY */
         .i_cache_way            (cache_write_way),
         .i_hold                 (hold || i_stall),
         .i_cache_en             (i_cache_en),
         .i_cache_line           (cf_cache_line),
+        /* verilator lint_off PINCONNECTEMPTY */
         .o_cache_line           (),
+        /* verilator lint_on PINCONNECTEMPTY */
         .o_cache_way_line       (raw_way_line),
         .o_cache_way_tag        (raw_way_tag),
+        .o_cache_way_valid      (raw_way_valid),
+        .o_cache_way_dirty      (raw_way_dirty),
+        .o_cache_way_hit        (raw_way_hit),
         .o_cache_victim         (raw_victim),
         .o_cache_words          (raw_cache_words),
         .o_cache_word_sel       (raw_cache_word_sel),
-        .i_cache_line_ben       (cf_cache_line_ben & {CACHE_LINE{ram_write}}),
+        .i_cache_line_ben       (cf_cache_line_ben),
         .i_cache_tag_wr_en      (cf_cache_tag_wr_en && ram_write),
         .i_cache_tag            (cf_cache_tag),
         .i_cache_tag_dirty      (cf_cache_tag_dirty),
-        .o_cache_tag            (raw_cache_tag),
-        .o_cache_tag_valid      (raw_cache_tag_valid),
-        .o_cache_tag_dirty      (raw_cache_tag_dirty),
+        /* verilator lint_off PINCONNECTEMPTY */
+        .o_cache_tag            (),
+        .o_cache_tag_valid      (),
+        .o_cache_tag_dirty      (),
+        /* verilator lint_on PINCONNECTEMPTY */
         .i_cache_inv_req        (cf_cache_inv_req),
         .o_cache_inv_done       (tr_cache_inv_done),
         .i_cache_clean_req      (cf_cache_clean_req),
@@ -447,27 +470,16 @@ arm925t_cache_tag_ram #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE
 assign compare_address = i_address_check;
 // The FSM exposes its saved victim way. Stores while the lookup is live
 // use the registered live hit way.
-assign cache_write_way = live_lookup ? tr_cache_way : cf_cache_way;
+assign cache_write_way = live_lookup ? hit_way1_ff : cf_cache_way;
 assign ram_write = !live_lookup || tr_cache_hit;
-assign forward_store = live_lookup && cf_cache_tag_wr_en && tr_cache_hit &&
-                       !( |((compare_address[LINE_W +: SET_W] ^ cache_address[LINE_W +: SET_W]) & set_mask) );
-assign forward_victim = forward_store &&
-                       raw_cache_tag[`ARM925T_CACHE_TAG__TAG] == cf_cache_tag[`ARM925T_CACHE_TAG__TAG];
-// The RAM's collision register covers the E lookup sampled on this write
-// edge. This merge covers the older M1 lookup already outside the RAM.
-// The victim's line is registered for a write-back (tr_cache_line). Which
-// way is the victim hangs on the access accepted in this very clock (the
-// LRU bit it turns), so that choice sat in front of the line's 128
-// registers behind the cache's answer (132 failing endpoints at seed 5, to
-// -1.4 ns). Both ways' lines are registered instead, as the RAMs give
-// them, and the registered choice picks one behind them, where only the
-// FSM's write-back buffer reads the line. The store that W may be writing
-// into the victim's line is merged behind the registers too (its word, its
-// byte enables and a flag a way are registered: a store's line is its word
-// four times), so W's store data no longer spreads over both ways' lines.
+// Under live_lookup==1, cache_address == i_address and cf_cache_tag[TAG] == i_address[CACHE_TAG]
+// identically; using i_address directly avoids routing o_live_lookup (fanout 192) through the
+// 82-load o_address/o_cache_tag muxes before the set/tag compare.
+(* keep *) wire fwd_same_set = !( |((compare_address[LINE_W +: SET_W] ^ i_address[LINE_W +: SET_W]) & set_mask) );
+assign forward_store = live_lookup && cf_cache_tag_wr_en && tr_cache_hit && fwd_same_set;
 always_comb for (int w=0; w<WAYS; w++)
     fwd_way[w] = forward_store &&
-        raw_way_tag[w][`ARM925T_CACHE_TAG__TAG] == cf_cache_tag[`ARM925T_CACHE_TAG__TAG];
+        raw_way_tag[w][`ARM925T_CACHE_TAG__TAG] == i_address[`ARM925T_VA__CACHE_TAG];
 always_comb begin
     victim_line = (WAYS > 1 && victim_ff[0]) ? way_line_ff[WAYS-1] : way_line_ff[0];
     tr_cache_line = victim_line;
@@ -475,6 +487,12 @@ always_comb begin
         if (((WAYS > 1 && victim_ff[0]) ? fwd_way_ff[WAYS-1] : fwd_way_ff[0]) && fwd_ben_ff[b])
             tr_cache_line[8*b +: 8] = fwd_dat_ff[8*(b%4) +: 8];
 end
+assign tr_cache_tag       = (WAYS > 1 && victim_ff[0]) ? way_tag_ff[WAYS-1]   : way_tag_ff[0];
+assign tr_cache_tag_valid = (WAYS > 1 && victim_ff[0]) ? way_valid_ff[WAYS-1] : way_valid_ff[0];
+assign tr_cache_tag_dirty = (WAYS > 1 && victim_ff[0]) ?
+    (way_dirty_ff[WAYS-1] || fwd_way_ff[WAYS-1]) :
+    (way_dirty_ff[0]      || fwd_way_ff[0]);
+assign tr_cache_way       = (WAYS == 1) ? 1'd0 : (tr_cache_hit ? hit_way1_ff : victim_ff);
 `include "arm925t_load_format.svh"
 generate if (1) begin : g_short_response
     logic [31:0] formatted;
@@ -485,34 +503,84 @@ generate if (1) begin : g_short_response
     // WAY_FORMAT: each way's candidate is finished (merge and format)
     // before the hit chooses; the hit, the last-arriving term, drives only
     // the final 2:1 select. Equal to the serial form for every way.
-    logic [WAYS-1:0][31:0] way_formatted;
-    always_comb for (int w=0; w<WAYS; w++) begin
-        logic [31:0] way_store;
-        way_store = raw_cache_words[w];
-        for (int b=0; b<4; b++)
-            if (i_ben[b]) way_store[8*b +: 8] = i_dat[8*b +: 8];
-        way_formatted[w] = forward_store &&
-            compare_address[LINE_W-1:2] == i_address[LINE_W-1:2] &&
-            cache_write_way == ((WAYS > 1) ? w[0] : 1'b0) ?
-            ld_transform(way_store, i_ldfmt_check) : ld_transform(raw_cache_words[w], i_ldfmt_check);
+    logic [WAYS-1:0][31:0] raw_fmt_w, st_fmt_w;
+    logic       fmt_lo_half;
+    logic [1:0] fmt_sel_mid, fmt_sel_hi;
+    wire fwd_same_word = (compare_address[LINE_W-1:2] == i_address[LINE_W-1:2]);
+    always_comb begin
+        fmt_lo_half = !i_ldfmt_check[3] && !i_ldfmt_check[2] && (i_ldfmt_check[1] || i_ldfmt_check[0]);
+        fmt_sel_mid = i_ldfmt_check[2] ? 2'd0 : (i_ldfmt_check[3] ? 2'd1 : ((i_ldfmt_check[1] || i_ldfmt_check[0]) ? 2'd2 : 2'd3));
+        fmt_sel_hi  = (i_ldfmt_check[2] || (!i_ldfmt_check[3] && !i_ldfmt_check[1] && i_ldfmt_check[0])) ? 2'd0 :
+                      (i_ldfmt_check[3] ? 2'd1 : (i_ldfmt_check[1] ? 2'd2 : 2'd3));
     end
-    assign formatted = way_formatted[(WAYS > 1 && raw_cache_word_sel) ? 1 : 0];
+    for (genvar w=0; w<WAYS; w++) begin : g_way_fmt
+        logic [31:0] way_store;
+        always_comb begin
+            way_store = raw_cache_words[w];
+            for (int b=0; b<4; b++)
+                if (i_ben[b]) way_store[8*b +: 8] = i_dat[8*b +: 8];
+        end
+        for (genvar s=0; s<2; s++) begin : g_src_fmt
+            wire [31:0] src_d = (s == 0) ? raw_cache_words[w] : way_store;
+            (* keep *) logic [31:0] rot_d;
+            (* keep, maxfan = 8 *) logic [2:0] b_sign_rep;
+            (* keep, maxfan = 8 *) logic [1:0] h_sign_rep;
+            wire [15:0] h_val = i_ldfmt_check[5] ? src_d[31:16] : src_d[15:0];
+            (* keep *) logic [31:0] fmt_out;
+            always_comb begin
+                case (i_ldfmt_check[5:4])
+                    2'd0:    rot_d = src_d;
+                    2'd1:    rot_d = {src_d[7:0],  src_d[31:8]};
+                    2'd2:    rot_d = {src_d[15:0], src_d[31:16]};
+                    default: rot_d = {src_d[23:0], src_d[31:24]};
+                endcase
+                for (int r=0; r<3; r++) b_sign_rep[r] = src_d[{i_ldfmt_check[5:4], 3'd7}];
+                for (int r=0; r<2; r++) h_sign_rep[r] = i_ldfmt_check[5] ? src_d[31] : src_d[15];
+                fmt_out = {
+                    (fmt_sel_hi  == 2'd0) ? 8'd0 : (fmt_sel_hi  == 2'd1) ? {8{b_sign_rep[2]}} : (fmt_sel_hi  == 2'd2) ? {8{h_sign_rep[1]}} : rot_d[31:24],
+                    (fmt_sel_hi  == 2'd0) ? 8'd0 : (fmt_sel_hi  == 2'd1) ? {8{b_sign_rep[1]}} : (fmt_sel_hi  == 2'd2) ? {8{h_sign_rep[0]}} : rot_d[23:16],
+                    (fmt_sel_mid == 2'd0) ? 8'd0 : (fmt_sel_mid == 2'd1) ? {8{b_sign_rep[0]}} : (fmt_sel_mid == 2'd2) ? h_val[15:8]        : rot_d[15:8],
+                    fmt_lo_half ? h_val[7:0] : rot_d[7:0]
+                };
+            end
+            if (s == 0) begin : g_raw_fmt
+                assign raw_fmt_w[w] = fmt_out;
+            end else begin : g_st_fmt
+                assign st_fmt_w[w]  = fmt_out;
+            end
+`ifndef SYNTHESIS
+            always_ff @(posedge i_clk) if (!i_reset)
+                assert (fmt_out == ld_transform(src_d, i_ldfmt_check))
+                    else $fatal(1, "arm925t_dcache: fmt_out mismatch");
+`endif
+        end
+    end
+    wire sel_way1 = (WAYS > 1) && raw_cache_word_sel;
+    // Pre-mux store-forwarded vs raw formatted word per way independently of late
+    // sel_way1 (word_sel_w) so word_sel_w drives only 1 final 3-input half-ALM LUT.
+    (* keep, maxfan = 12 *) wire take_fwd_w0 = forward_store && fwd_same_word && (cache_write_way == '0);
+    (* keep, maxfan = 12 *) wire take_fwd_w1 = forward_store && fwd_same_word && (cache_write_way != '0);
+    (* keep *) wire [31:0] fmt_way0 = take_fwd_w0 ? st_fmt_w[0]      : raw_fmt_w[0];
+    (* keep *) wire [31:0] fmt_way1 = take_fwd_w1 ? st_fmt_w[WAYS-1] : raw_fmt_w[WAYS-1];
+    always_comb formatted = sel_way1 ? fmt_way1 : fmt_way0;
+    wire [(WAYS > 1 ? $clog2(WAYS) : 1)-1:0] raw_hit_way1 = (WAYS > 1) ? raw_way_hit[WAYS-1] : 1'b0;
+    (* keep, maxfan = 24 *) wire short_en = !hold && !i_stall;
     always_ff @(posedge i_clk) begin
-        if (!hold && !i_stall) begin
+        if (short_en) begin
             way_line_ff <= raw_way_line;
+            way_tag_ff <= raw_way_tag;
+            way_valid_ff <= raw_way_valid;
+            way_dirty_ff <= raw_way_dirty;
             fwd_way_ff <= fwd_way;
             fwd_ben_ff <= cf_cache_line_ben;
             fwd_dat_ff <= cf_cache_line[31:0];
             victim_ff <= raw_victim;
-            tr_cache_tag <= raw_cache_tag;
-            tr_cache_tag_valid <= raw_cache_tag_valid;
-            tr_cache_tag_dirty <= raw_cache_tag_dirty || forward_victim;
-            tr_cache_hit <= raw_cache_hit;
-            tr_cache_way <= raw_cache_way;
-            tr_cache_hit_dirty <= raw_cache_hit_dirty ||
-                (forward_store && raw_cache_hit && raw_cache_way == cache_write_way);
             tr_cache_word <= formatted;
         end
+        hit_way1_ff        <= short_en ? raw_hit_way1 : hit_way1_ff;
+        tr_cache_hit       <= short_en ? raw_cache_hit : tr_cache_hit;
+        tr_cache_hit_dirty <= short_en ? (raw_cache_hit_dirty ||
+            (forward_store && raw_cache_hit && raw_hit_way1 == cache_write_way)) : tr_cache_hit_dirty;
     end
 end : g_short_response endgenerate
 
@@ -659,14 +727,39 @@ assign o_wb_stb_nxt = (!o_wb_stb || i_wb_ack || i_wb_err) ?
          (!eligible_cyc[3] && !eligible_cyc[2] && !eligible_cyc[1] && eligible_cyc[0] && wb_stb[0])) :
         (|(state_ff & wb_stb));
 
+// Pre-mux non-POST Wishbone address and write-data independently of late o_post_push
+// (eligible_cyc[3]) so o_post_push drives only one final 2:1 mux before u_wb_merger.
+(* keep *) logic [31:0] non_post_wb_adr, non_post_wb_dat;
+(* keep *) logic [31:0] d_wb_adr_mux;
+(* keep, maxfan = 12 *) logic take_post_adr, take_post_dat;
+wire unused_wb_dat2 = |wb_dat[2];
+always_comb begin
+        logic [3:0] np_sel;
+        if (!o_wb_stb || (o_wb_stb && (i_wb_ack || i_wb_err))) begin
+                take_post_adr = eligible_cyc[3];
+                take_post_dat = eligible_cyc[3] || (state_ff[3] && (eligible_cyc[2:0] == 3'b000));
+                np_sel = eligible_cyc[2] ? SELECT_TLB :
+                         eligible_cyc[1] ? SELECT_TAG :
+                         eligible_cyc[0] ? SELECT_CCH : state_ff;
+        end else begin
+                take_post_adr = state_ff[3];
+                take_post_dat = state_ff[3];
+                np_sel = state_ff;
+        end
+        case (np_sel)
+                SELECT_TLB: begin non_post_wb_adr = wb_adr[2]; non_post_wb_dat = 32'd0;     end
+                SELECT_TAG: begin non_post_wb_adr = wb_adr[1]; non_post_wb_dat = wb_dat[1]; end
+                default:    begin non_post_wb_adr = wb_adr[0]; non_post_wb_dat = wb_dat[0]; end
+        endcase
+        d_wb_adr_mux = take_post_adr ? wb_adr[3] : non_post_wb_adr;
+end
+
 // Combo signals for external MUXing.
 always_comb
 begin
         case(state_nxt)
         SELECT_POST:
         begin
-                o_wb_adr_nxt = wb_adr[3];
-                o_wb_dat_nxt = wb_dat[3];
                 o_wb_cti_nxt = CTI_EOB;
                 o_wb_bte_nxt = 2'b00;
                 o_wb_sel_nxt = wb_sel[3];
@@ -674,8 +767,6 @@ begin
         end
         SELECT_CCH:
         begin
-                o_wb_adr_nxt = wb_adr[0];
-                o_wb_dat_nxt = wb_dat[0];
                 o_wb_cti_nxt = wb_cti[0];
                 o_wb_bte_nxt = fill_bte;
                 o_wb_sel_nxt = wb_sel[0];
@@ -683,8 +774,6 @@ begin
         end
         SELECT_TAG:
         begin
-                o_wb_adr_nxt = wb_adr[1];
-                o_wb_dat_nxt = wb_dat[1];
                 o_wb_cti_nxt = wb_cti[1];
                 o_wb_bte_nxt = 2'b00;
                 o_wb_sel_nxt = wb_sel[1];
@@ -692,8 +781,6 @@ begin
         end
         SELECT_TLB:
         begin
-                o_wb_adr_nxt = wb_adr[2];
-                o_wb_dat_nxt = wb_dat[2];
                 o_wb_cti_nxt = wb_cti[2];
                 o_wb_bte_nxt = 2'b00;
                 o_wb_sel_nxt = wb_sel[2];
@@ -701,14 +788,14 @@ begin
         end
         default:
         begin
-                o_wb_adr_nxt = 'x;
-                o_wb_dat_nxt = 'x;
                 o_wb_cti_nxt = 'x;
                 o_wb_bte_nxt = 'x;
                 o_wb_sel_nxt = 'x;
                 o_wb_wen_nxt = 'x;
         end
         endcase
+        o_wb_dat_nxt = take_post_dat ? wb_dat[3] : non_post_wb_dat;
+        o_wb_adr_nxt = d_wb_adr_mux;
 end
 
 endmodule : arm925t_dcache

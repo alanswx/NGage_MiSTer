@@ -50,7 +50,10 @@ module upp_mdi (
     // the sixteen bits are not in front of the link's reset, the memory
     // request and the state machine.
     wire [31:0] control_next = (control & ~mask) | (din & mask);
+    wire [31:0] pointers_next = (pointers & ~mask) | (din & mask);
+    wire [31:0] receive_next = (receive_ptr & ~mask) | (din & mask);
     reg running_q;
+    reg ptr0_ok_q, ptr1_ok_q, rcv0_ok_q, rcv1_ok_q;
     wire running = running_q;
     wire [7:0] producer = pointers[7:0];
     wire [7:0] consumer = pointers[23:16];
@@ -60,8 +63,7 @@ module upp_mdi (
         {1'b0,output_producer}-{1'b0,output_consumer} :
         {1'b0,output_producer}+9'd250-{1'b0,output_consumer};
     wire [8:0] output_free = 9'd249 - output_used;
-    wire pointer_valid = pointers[15:0] < 250 && pointers[31:16] < 250 &&
-                         receive_ptr[15:0] < 250 && receive_ptr[31:16] < 250;
+    wire pointer_valid = ptr0_ok_q & ptr1_ok_q & rcv0_ok_q & rcv1_ok_q;
     function [7:0] next_index;
         input [7:0] index;
         begin
@@ -147,6 +149,10 @@ module upp_mdi (
             running_q      <= 0;
             pointers       <= 0;
             receive_ptr    <= 0;
+            ptr0_ok_q      <= 1'b1;
+            ptr1_ok_q      <= 1'b1;
+            rcv0_ok_q      <= 1'b1;
+            rcv1_ok_q      <= 1'b1;
             pointers_seen  <= 0;
             receive_seen   <= 0;
             state          <= IDLE;
@@ -174,11 +180,15 @@ module upp_mdi (
                     end
                     2'd1: begin
                         pointers_seen <= 1;
-                        pointers <= (pointers & ~mask) | (din & mask);
+                        pointers  <= pointers_next;
+                        ptr0_ok_q <= pointers_next[15:0] < 16'd250;
+                        ptr1_ok_q <= pointers_next[31:16] < 16'd250;
                     end
                     2'd2: begin
                         receive_seen <= 1;
-                        receive_ptr <= (receive_ptr & ~mask) | (din & mask);
+                        receive_ptr <= receive_next;
+                        rcv0_ok_q   <= receive_next[15:0] < 16'd250;
+                        rcv1_ok_q   <= receive_next[31:16] < 16'd250;
                     end
                     default: ;
                 endcase
@@ -221,6 +231,7 @@ module upp_mdi (
                             byte_index <= byte_index + 1'b1;
                             if (peer_rx_last || state == RX_LOW) begin
                                 pointers[31:16] <= {8'b0, next_index(consumer)};
+                                ptr1_ok_q       <= 1'b1;
                                 irq_events[0]   <= 1;
                                 if (peer_rx_last) begin
                                     word_index  <= 0;
@@ -245,6 +256,7 @@ module upp_mdi (
                             write_index <= next_index(write_index);
                             if (reply_end) begin
                                 receive_ptr[15:0] <= {8'b0, next_index(write_index)};
+                                rcv0_ok_q         <= 1'b1;
                                 irq_events[1]    <= 1;
                                 state             <= IDLE;
                             end else state <= TX_HIGH;
@@ -254,6 +266,7 @@ module upp_mdi (
                             announce_index <= announce_index + 1'b1;
                             if (announce_index == 3) begin
                                 receive_ptr[15:0] <= {8'b0, next_index(write_index)};
+                                rcv0_ok_q         <= 1'b1;
                                 irq_events[1]    <= 1;
                                 announced         <= 1;
                                 state             <= IDLE;

@@ -65,6 +65,8 @@ input   logic                    i_inv,
 input   logic                    i_walk,
 input   logic    [7:0]           i_fsr,
 input   logic    [31:0]          i_far,
+input   logic    [31:0]          i_va_check,
+input   logic                    i_check_clken,
 input   logic                    i_cacheable,
 input   logic    [31:0]          i_phy_addr,
 
@@ -141,6 +143,7 @@ logic [31:0]                         dff, dnxt;
 logic                                unused;
 logic                                walk, examine_fsr;
 logic [7:0] walk_fault_fsr;
+(* preserve, dont_retime *) logic fault_match_q;
 logic walk_fault, fault_match;
 
 // ----------------------------------------------------------------------------
@@ -162,19 +165,24 @@ always_ff @(posedge i_clk) begin
                         {i_wb_dat[`ARM925T_L1_PAGE__PTBR], address[`ARM925T_VA__L2_TABLE_INDEX], 2'b00};
 end
 
+// Direct 1-LUT parallel decode of Wishbone strobe/cycle avoids the 7-state
+// priority case tree (state_ff[FETCH_L2_DESC_0] -> u_wb_merger, -2.55 ns).
+wire wb_req_fast = launch_l1_ff ||
+        (state_ff[FETCH_L1_DESC] && (dff[`ARM925T_DESC_ID] == PAGE_ID || dff[`ARM925T_DESC_ID] == FINE_ID)) ||
+        (wb_stb_ff && !(i_wb_ack || i_wb_err));
 assign o_wb_cyc         = wb_cyc_ff;
 assign o_wb_stb         = wb_stb_ff;
 assign o_wb_adr         = wb_adr_ff;
-assign o_wb_cyc_nxt     = wb_cyc_nxt;
-assign o_wb_stb_nxt     = wb_stb_nxt;
+assign o_wb_cyc_nxt     = wb_req_fast;
+assign o_wb_stb_nxt     = wb_req_fast;
 assign o_wb_adr_nxt     = launch_l1_ff ?
         {i_baddr[`ARM925T_VA__TRANSLATION_BASE], address[`ARM925T_VA__TABLE_INDEX], 2'b00} :
         wb_stb_ff ? wb_adr_ff : request_address_ff;
 assign o_wb_wen         = 1'd0;
 assign o_wb_sel         = wb_sel_ff;
-assign o_wb_sel_nxt     = wb_sel_nxt;
+assign o_wb_sel_nxt     = {4{wb_req_fast}};
 assign o_address        = address;
-assign unused           = |{i_baddr[13:0]};
+assign unused           = |{i_baddr[13:0], i_va_check[9:0]};
 
 always_ff @ ( posedge i_clk )
 begin : addr_del
@@ -199,11 +207,20 @@ assign o_busy  = walk | (~state_ff[IDLE] && (!state_ff[TRANSLATION_FAULT] || i_w
 // the L1 descriptor's megabyte; page faults use the smallest L2 granule.
 // The check also runs during replay bubbles, so only an actual request
 // may consume or cancel this response (especially across a fetch boundary).
-assign fault_match = walk_fault_fsr[3:0] == FSR_SECTION_TRANSLATION_FAULT ?
-                     i_far[31:20] == address[31:20] :
-                     i_far[31:10] == address[31:10];
+assign fault_match = fault_match_q;
 assign walk_fault = state_ff[TRANSLATION_FAULT] && i_mmu_en && !i_inv &&
                     i_idle && i_walk && fault_match;
+`ifndef SYNTHESIS
+always_ff @(posedge i_clk)
+        if (!i_reset) begin
+                assert (wb_req_fast == wb_stb_nxt && wb_req_fast == wb_cyc_nxt)
+                        else $fatal(1, "arm925t_tlb_fsm: wb_req_fast mismatch");
+                if (state_ff[TRANSLATION_FAULT])
+                        assert (fault_match == (walk_fault_fsr[3:0] == FSR_SECTION_TRANSLATION_FAULT ?
+                                i_far[31:20] == address[31:20] : i_far[31:10] == address[31:10]))
+                        else $fatal(1, "arm925t_tlb_fsm: fault_match_q mismatch");
+        end
+`endif
 assign o_fault = (examine_fsr & |i_fsr[3:0]) || walk_fault;
 
 // Generate FSR and FAR on fault - else drive 0.
@@ -421,12 +438,20 @@ begin
         endcase
 end
 
-// Preserve the fault type/domain while returning the failed walk.
+// Preserve the fault type/domain and registered FAR comparison while returning the failed walk.
+wire [31:10] next_far_hi = i_check_clken ? i_va_check[31:10] : i_far[31:10];
 always_ff @(posedge i_clk) begin
-        if (state_ff[FETCH_L1_DESC])
+        if (state_ff[FETCH_L1_DESC]) begin
                 walk_fault_fsr <= {dff[`ARM925T_L1_SECTION__DAC_SEL], FSR_SECTION_TRANSLATION_FAULT};
-        else if (state_ff[FETCH_L2_DESC])
+                fault_match_q  <= next_far_hi[31:20] == address[31:20];
+        end else if (state_ff[FETCH_L2_DESC]) begin
                 walk_fault_fsr <= {dac_ff, FSR_PAGE_TRANSLATION_FAULT};
+                fault_match_q  <= next_far_hi[31:10] == address[31:10];
+        end else if (i_check_clken) begin
+                fault_match_q  <= walk_fault_fsr[3:0] == FSR_SECTION_TRANSLATION_FAULT ?
+                                  i_va_check[31:20] == address[31:20] :
+                                  i_va_check[31:10] == address[31:10];
+        end
 end
 
 // Valid translations may proceed in IDLE or while an unrelated failed

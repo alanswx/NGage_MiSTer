@@ -10,12 +10,15 @@ module arm925t_forward (
 );
     // The five one-hot grants (M lane1/0, W lane1/0, RF) are registered
     // before S. This module contains only a masked data OR tree.
-    always_comb begin
-        o_value=0;
-        for(int s=0;s<4;s++)begin
-            for(int rank=0;rank<4;rank++)
-                o_value[s]|=i_producer_value[rank/2][1-rank%2]&{32{i_grant[s][rank]}};
-            o_value[s]|=i_value[s]&{32{i_grant[s][4]}};
-        end
+    // Split into two parallel single-LUT cones (4-input M pair vs 6-input W+own)
+    // so producer values traverse only 1 LUT + 2-input OR instead of 3-4 LUTs.
+    (* keep *) logic [3:0][31:0] fwd_m, fwd_w_own;
+    always_comb for(int s=0;s<4;s++)begin
+        fwd_m[s]     = (i_producer_value[0][1]&{32{i_grant[s][0]}}) |
+                       (i_producer_value[0][0]&{32{i_grant[s][1]}});
+        fwd_w_own[s] = (i_producer_value[1][1]&{32{i_grant[s][2]}}) |
+                       (i_producer_value[1][0]&{32{i_grant[s][3]}}) |
+                       (i_value[s]&{32{i_grant[s][4]}});
+        o_value[s]   = fwd_m[s] | fwd_w_own[s];
     end
 endmodule

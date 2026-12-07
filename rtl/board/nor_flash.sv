@@ -116,7 +116,7 @@ module nor_flash #(
 	output logic          bus_lrbeat,
 	output logic [63:0]   bus_lrdata,
 
-	output logic          mem_req,
+	(* maxfan = 16 *) output logic          mem_req,
 	output logic          mem_we,
 	output logic [AW-1:0] mem_addr,
 	output logic [15:0]   mem_wdata,
@@ -354,7 +354,7 @@ module nor_flash #(
 	// into NSECT bits stays off the bus path (it was the core's worst path).
 	// The erase engine looks at sel only after the erase window, and the next
 	// bus access comes clocks later, so the delay shows nowhere.
-	logic              sec_set_q, lock_set_q, lock_v_q;
+	logic              sec_set_q, chip_erase_q, lock_set_q, lock_v_q;
 	logic [SW-1:0]     sec_q;
 	logic [NBANKS-1:0] bank_sel;
 	logic [SW-1:0]     e_sector;
@@ -378,12 +378,14 @@ module nor_flash #(
 	wire               l_active = l_pend != 2'd0;
 
 	wire alive = ~reset & rst_n;
-	wire array_idle = alive && mode == M_READ && cseq == C_IDLE &&
+	(* keep *) wire idle_cfg = (mode == M_READ && cseq == C_IDLE);
+	(* keep *) wire lreq_state_ok = !alive || (idle_cfg && p_state == P_IDLE && e_state == E_IDLE && !b_wait);
+	wire array_idle = alive && idle_cfg &&
 	                  p_state == P_IDLE && e_state == E_IDLE &&
 	                  !b_wait && !m_active && !l_active;
 
 	assign bus_array   = array_idle;
-	assign mem_lreq    = bus_lreq && (array_idle || (!alive && !m_active && !l_active));
+	assign mem_lreq    = bus_lreq && !m_active && (l_pend == 2'd0) && lreq_state_ok;
 	assign mem_laddr   = bus_laddr;
 	assign bus_ltaken  = mem_lreq && mem_ltaken;
 	assign bus_lrvalid = l_active && mem_lrvalid;
@@ -449,16 +451,12 @@ module nor_flash #(
 	endtask
 
 	task automatic start_chip_erase();
-		for (int i = 0; i < NSECT; i++)
-			sel[i] <= !lock[i] && (!upper_half_only || i >= int'(UPPER_FIRST)) &&
-			          (i >= TOP_END ? c_mid_sectors :
-			           (!c_mid_sectors || i != int'(C_MID_BLOCK)) &&
-			           (!nem4 || !is_small(SW'(i)) || ((i - NMAIN) % 2 == 0)));
-		bank_sel <= '1;
-		e_state  <= E_RUN;
-		e_sector <= upper_half_only ? UPPER_FIRST : '0;
-		e_step   <= S_FIND;
-		mode     <= M_READ;
+		chip_erase_q <= 1'b1;
+		bank_sel     <= '1;
+		e_state      <= E_RUN;
+		e_sector     <= upper_half_only ? UPPER_FIRST : '0;
+		e_step       <= S_FIND;
+		mode         <= M_READ;
 	endtask
 
 	task automatic start_sector_erase(input logic pmm_command);
@@ -476,9 +474,18 @@ module nor_flash #(
 	endtask
 
 	task automatic sector_bits();
-		sec_set_q  <= 1'b0;
-		lock_set_q <= 1'b0;
-		if (sec_set_q && !lock[sec_q]) sel[sec_q] <= 1'b1;
+		sec_set_q    <= 1'b0;
+		chip_erase_q <= 1'b0;
+		lock_set_q   <= 1'b0;
+		if (chip_erase_q) begin
+			for (int i = 0; i < NSECT; i++)
+				sel[i] <= !lock[i] && (!upper_half_only || i >= int'(UPPER_FIRST)) &&
+				          (i >= TOP_END ? c_mid_sectors :
+				           (!c_mid_sectors || i != int'(C_MID_BLOCK)) &&
+				           (!nem4 || !is_small(SW'(i)) || ((i - NMAIN) % 2 == 0)));
+		end else if (sec_set_q && !lock[sec_q]) begin
+			sel[sec_q] <= 1'b1;
+		end
 		if (lock_set_q) lock[sec_q] <= lock_v_q;
 	endtask
 
@@ -650,10 +657,12 @@ module nor_flash #(
 				if (e_fast) begin
 					bus_rdata <= status(1'b0, fast_toggle, 1'b0, 1'b1, rq_sel ? fast_toggle : 1'b1);
 					fast_toggle <= ~fast_toggle;
-					e_fast   <= 1'b0;
-					e_state  <= E_IDLE;
-					sel      <= '0;
-					bank_sel <= '0;
+					e_fast       <= 1'b0;
+					e_state      <= E_IDLE;
+					sel          <= '0;
+					sec_set_q    <= 1'b0;
+					chip_erase_q <= 1'b0;
+					bank_sel     <= '0;
 				end else begin
 					bus_rdata <= status(1'b0, tog6, 1'b0, e_state == E_RUN, rq_sel ? tog2 : 1'b1);
 					tog6 <= ~tog6;
@@ -693,7 +702,7 @@ module nor_flash #(
 				else if (e_timer == 32'd0) e_state <= E_RUN;
 				else e_timer <= e_timer - 32'd1;
 			end
-			E_RUN: if (!e_fast) begin
+			E_RUN: if (!e_fast && !chip_erase_q) begin
 				case (e_step)
 					S_FIND: begin
 						if (e_sector == NSECT_S) begin
@@ -796,8 +805,9 @@ module nor_flash #(
 			sel      <= '0;
 			bank_sel <= '0;
 			lock     <= {NSECT{LOCKED_AT_RESET}};
-			sec_set_q  <= 1'b0;
-			lock_set_q <= 1'b0;
+			sec_set_q    <= 1'b0;
+			chip_erase_q <= 1'b0;
+			lock_set_q   <= 1'b0;
 			b_wait   <= 1'b0;
 			if (m_active && !mem_ack) m_stale <= 1'b1;
 			if (l_active && !(mem_lrvalid && l_pend == 2'd1)) l_stale <= 1'b1;

@@ -166,6 +166,7 @@ assign wb_cti[2] = CTI_EOB;
 assign unused = |{wb_err[1]};
 
 // Basic cache FSM - serves as manager 0.
+logic o_ack_tlb;
 arm925t_icache_fsm #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE_LINE(CACHE_LINE), .WAYS(WAYS)) u_cache_fsm (
         .i_clk                  (i_clk),
         .i_reset                (i_reset),
@@ -179,6 +180,7 @@ arm925t_icache_fsm #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE_LI
         .i_ben                  (i_ben),
         .o_dat                  (o_dat),
         .o_ack                  (o_ack),
+        .o_ack_tlb              (o_ack_tlb),
         .o_err                  (o_err),
         .o_fsr                  (o_fsr),
         .o_far                  (o_far),
@@ -244,10 +246,13 @@ arm925t_icache_fsm #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE_LI
 );
 
 // Cache Tag RAM - As a manager - this performs cache clean - manager 1.
+(* keep *) wire ic_hold_tag  = hold || i_stall;
+(* keep *) wire ic_hold_resp = hold || i_stall;
+(* keep *) wire ic_hold_tlb  = hold || i_stall;
 // ARM925T: the cache and the TLB are read together, then registers compare/selection.
 // Valid flags by sixteen sets, as in the D-cache (arm925t_cache_tag_ram's VALID_GROUP).
 arm925t_cache_tag_ram #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE_LINE(CACHE_LINE), .WAYS(WAYS), .TRACK_DIRTY(1'b0),
-                   .VALID_GROUP(32'd16)) u_cache_tag_ram     (
+                   .USE_TAG_WR_FOR_DATA(1'b1), .VALID_GROUP(32'd16), .REG_COLLISION(1'b1)) u_cache_tag_ram     (
         .i_clk                  (i_clk),
         .i_accepted_hit         (1'b0),
         .i_accepted_address     (32'd0),
@@ -261,17 +266,20 @@ arm925t_cache_tag_ram #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE
         .o_cache_hit_early      (),
         /* verilator lint_on PINCONNECTEMPTY */            // ARM925T
         .i_access               (i_rd_check && idle),
-        .i_idle                 (idle),
+        .i_idle                 (idle && i_wr),
         .o_cache_hit            (raw_cache_hit),
         /* verilator lint_off PINCONNECTEMPTY */
         .o_cache_hit_dirty      (),                     // never dirty
         .o_cache_way_line       (),                     // the D-cache's
         .o_cache_way_tag        (),
+        .o_cache_way_valid      (),
+        .o_cache_way_dirty      (),
+        .o_cache_way_hit        (),
         .o_cache_victim         (),
         /* verilator lint_on PINCONNECTEMPTY */
         .o_cache_way            (raw_cache_way),
         .i_cache_way            (cf_cache_way),
-        .i_hold                 (hold || i_stall),
+        .i_hold                 (ic_hold_tag),
         .i_cache_en             (i_cache_en),
         .i_cache_line           (cf_cache_line),
         .o_cache_line           (raw_cache_line),
@@ -326,7 +334,7 @@ assign o_hit = idle && i_cache_en && tlb_cacheable &&
                tr_cache_hit && !tlb_busy && !tlb_fault;
 generate if (1) begin : g_short_response
     always_ff @(posedge i_clk) begin
-        if (!hold && !i_stall) begin
+        if (!ic_hold_resp) begin
             tr_cache_line <= raw_cache_line;
             tr_cache_words <= raw_cache_words;
             tr_cache_word_sel <= raw_cache_word_sel;
@@ -358,10 +366,10 @@ u_tlb (
         .i_address_check(i_address_check),
         .i_idle         (idle),
         .i_access       (i_rd || i_wr),
-        .i_access_done  (o_ack && (i_rd || i_wr) && !o_err2 && !i_stall),
+        .i_access_done  (o_ack_tlb && !o_err2 && !i_stall),
         .i_wr_check     (i_wr_check),
         .i_rd_check     (i_rd_check),
-        .i_hold         (hold || i_stall),
+        .i_hold         (ic_hold_tlb),
         .i_cpsr         (i_cpsr),
         .i_sr           (i_sr),
         .i_dac_reg      (i_dac_reg),

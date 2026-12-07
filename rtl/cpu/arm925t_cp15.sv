@@ -249,6 +249,8 @@ localparam [31:0] DSET_W   = $clog2(DATA_CACHE_SIZE / 2 / DATA_CACHE_LINE);
 // Register numbers.
 localparam [3:0] FSR_REG              = 5;
 localparam [3:0] FAR_REG              = 6;
+(* preserve, dont_retime *) logic [31:0] fsr_in_q;
+(* preserve, dont_retime *) logic [31:0] far_in_q;
 localparam [3:0] CACHE_REG            = 7;
 localparam [3:0] TLB_REG              = 8;
 
@@ -465,9 +467,18 @@ begin
                 o_dcache_line_addr <= 32'd0;
                 o_dcache_line_way  <= 1'd0;
                 line_both          <= 1'd0;
+                fsr_in_q           <= 32'd0;
+                far_in_q           <= 32'd0;
         end
         else
         begin
+                fsr_in_q <= state == IDLE ? i_fsr : 32'd0;
+                far_in_q <= i_far;
+                if ( fsr_in_q[3:0] != 4'd0 )
+                begin
+                        r[FSR_REG] <= fsr_in_q;
+                        r[FAR_REG] <= far_in_q;
+                end
                 // ====================================
                 // Default values section.
                 // ====================================
@@ -489,14 +500,6 @@ begin
                 IDLE: // Idle state.
                 begin
                         o_cp_done <= 1'd0;
-
-                        // Keep monitoring FSR and FAR from MMU unit. If
-                        // produced, clock them in.
-                        if ( i_fsr[3:0] != 4'd0 )
-                        begin
-                                r[FSR_REG] <= i_fsr;
-                                r[FAR_REG] <= i_far;
-                        end
 
                         // Coprocessor instruction.
                         if ( i_cp_dav && i_cp_word.ARM925T_CP_ID == 15 )

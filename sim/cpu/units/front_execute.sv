@@ -170,15 +170,18 @@ module arm925t_front_execute #(
         end
     logic [3:0][5:0] rf_tag;
     logic [3:0][31:0] rf_value;
+    logic [3:0][1:0] d_rot1_sel;
+    logic [31:0] d_op1_const;
     always_comb for(int n=0;n<4;n++)rf_value[n]=(rf_tag[n]<6'd40) ? model_rf[rf_tag[n]] : 32'd0;
     arm925t_front_decode #(.RESET_VECTOR(RESET_VECTOR)) u_front_decode (
-        .i_serial_continue(1'b1),.o_dbg_fetch(),
-        .i_rf_value(rf_value),.o_rf_tag(rf_tag),.i_load_tag('0),.i_w_load_hit(1'b0),.o_pending(),.i_load_valid('0),.i_load_speculate('0),.i_next_load_tag('0),.i_next_load_valid('0),.o_load_wait(),
-        .o_writes(d_writes),.o_early(d_early),.i_forward_tag(forward_tag),.i_advance_tag('0),.i_forward_advance(1'b0),.i_forward_write(forward_write),
-        .i_forward_load('0),.o_forward_grant(d_forward_grant),.o_forward_match(d_forward_match),.i_clk(i_clk),
+        .i_serial_continue(1'b1),.o_dbg_fetch(),.o_use_pred_launch(),.o_pred_launch_pc(),.o_nonpred_launch_pc(),
+        .i_rf_value(rf_value),.o_rf_tag(rf_tag),.i_load_tag('0),.i_w_load_hit(1'b0),.o_pending(),.i_load_valid('0),.i_load_speculate('0),.i_next_load_tag('0),.i_next_load_valid('0),
+        .i_done_forward(1'b0),.i_a_pass_ok(1'b0),.i_forward_advance_pair(2'b00),.i_forward_write_pair({3{forward_write}}),.i_forward_load_pair('0),.i_next_load_valid_pair('0),.o_load_wait(),
+        .o_writes(d_writes),.o_early(d_early),.i_forward_tag(forward_tag),.i_advance_tag('0),.i_advance_a_tag('0),.i_advance_skid_tag('0),.i_advance_skid(1'b0),.i_forward_advance(1'b0),.i_forward_write(forward_write),
+        .i_forward_load('0),.o_forward_grant(d_forward_grant),.o_rot1_sel(d_rot1_sel),.o_forward_match(d_forward_match),.i_clk(i_clk),
         .i_return_next_valid(1'b0),.i_return_next_tag(6'd0),.o_return_match(),
         .i_reset(i_reset),
-        .i_flush(i_flush||o_redirect),
+        .i_flush(i_flush||o_redirect),.i_flush_fetch(i_flush||o_redirect),
         .i_mode(i_cpsr[4:0]),
         .i_wen(i_ready&&!i_flush),
         // W's write tags: the same writes as wa/wb, as binary tags (16: none).
@@ -194,7 +197,7 @@ module arm925t_front_execute #(
         .i_wr_data_c(mw_cpsr[1]),
         .i_ready(o_execute_ready),
         .i_ready_payload(execute_ready_payload),
-        .o_shift_pre(d_shift_pre),.o_tag_class(d_tag_class),.o_self_dep(d_self_dep),
+        .o_shift_pre(d_shift_pre),.o_op1_const(d_op1_const),.o_tag_class(d_tag_class),.o_self_dep(d_self_dep),
         .i_backend_target(i_flush?i_backend_target:o_redirect_target),
         .i_backend_link(o_redirect_link),
         .i_backend_thumb(i_flush?i_backend_thumb:o_redirect_thumb),
@@ -267,16 +270,17 @@ module arm925t_front_execute #(
         .o_stall(o_stall)
     );
     arm925t_execute u_execute (
-        .i_flags_refresh(1'b0),.o_serial_continue(),.i_pending(4'd0),.i_load_owner(2'd0),.i_next_load_owner(2'd0),.i_load_hit(1'b0),.i_return_select(64'd0),.i_return_next_valid(1'b0),.i_return_next_tag(6'd0),.i_return_ready(1'b0),.i_return_s_match(4'd0),.i_return_data(64'd0),
-        .i_shift_pre(d_shift_pre),.i_tag_class(d_tag_class),.i_self_dep(d_self_dep),.i_load_trust(1'b1),.o_ready_payload(execute_ready_payload),
-        .i_admit(1'b1),.i_load_wait(1'b0),.i_forward_grant(d_forward_grant),.i_forward_match(d_forward_match),.i_next_tag(forward_tag),.i_advance_a_tag('0),.i_advance_skid_tag('0),.i_advance_skid(1'b0),.i_w_load_data(mw_value[1][0]),.i_w_alu_data(mw_value[1][0]),.i_advance_tag('0),.i_next_advance(1'b0),.i_next_write(forward_write),.i_next_write_hold(forward_write_hold),.i_early(d_early),
+        .i_flags_refresh(1'b0),.o_serial_continue(),.i_pending(4'd0),.i_load_owner(2'd0),.i_next_load_owner(2'd0),.i_load_hit(1'b0),.i_return_select(64'd0),.i_use_ret_c_tag(1'b0),.i_return_c_valid(1'b0),.i_return_c_tag(6'd0),.i_return_next_valid(1'b0),.i_return_next_tag(6'd0),.i_return_ready(1'b0),.i_return_s_match(4'd0),.i_return_data(64'd0),
+        .i_shift_pre(d_shift_pre),.i_op1_const(d_op1_const),.i_tag_class(d_tag_class),.i_self_dep(d_self_dep),.i_load_trust(1'b1),.o_ready_payload(execute_ready_payload),
+        .i_admit(1'b1),.i_load_wait(1'b0),.i_forward_grant(d_forward_grant),.i_rot1_sel(d_rot1_sel),.i_forward_match(d_forward_match),.i_next_tag(forward_tag),.i_advance_a_tag('0),.i_advance_skid_tag('0),.i_advance_skid(1'b0),.i_w_load_data(mw_value[1][0]),.i_w_alu_data(mw_value[1][0]),.i_w1_alu_agu(mw_value[1][1]),.i_w_result0(mw_value[1][0]),.i_m0_alu_agu(mw_value[0][0]),.i_m1_alu_agu(mw_value[0][1]),.i_w_rot_data(mw_value[1][0]),.i_w_alu_late_data(mw_value[1][0]),.i_w1_rot_data(mw_value[1][1]),.i_m0_rot_data(mw_value[0][0]),.i_m1_rot_data(mw_value[0][1]),.i_advance_tag('0),.i_next_advance(1'b0),.i_done_forward(1'b0),.i_next_advance_pair(2'b00),.i_next_write(forward_write),.i_next_write_hold(forward_write_hold),.i_next_write_pair({2{forward_write}}),.i_next_write_hold_pair({2{forward_write_hold}}),.i_next_load_owner_pair(4'd0),.i_early(d_early),
+        .o_a_pass_w0(),.o_a_pass_lw(),
         .o_btb_pc(btb_pc),.o_btb_thumb(btb_thumb),.o_record_pointer(),.o_record_count(),
         .o_record_pred_hit(),.o_record_pred_state(),.o_record_thumb(),
-        .o_a_load(),.o_psr_source(),.o_saved_psr(),.o_original_base(),.o_next_pc(),.o_prediction_target(),.o_spsr_tag(),.o_predicted(),
+        .o_a_load(),.o_a_load_spec(),.o_psr_source(),.o_saved_psr(),.o_original_base(),.o_next_pc(),.o_prediction_target(),.o_spsr_tag(),.o_predicted(),
         .i_clk(i_clk),
         .i_reset(i_reset),
         .i_flush(i_flush),
-        .i_cpsr(i_cpsr),
+        .i_cpsr(i_cpsr),.i_pid(7'd0),
         .i_valid(d_valid),
         .i_pc(d_pc),
         .i_instruction(d_instruction),
@@ -330,6 +334,7 @@ module arm925t_front_execute #(
         .o_memory(o_memory),
         .o_store(o_store),
         .o_address(o_data_address),
+        /* verilator lint_off PINCONNECTEMPTY */ .o_lookup_address(),.o_lookup_fcse_address(), /* verilator lint_on PINCONNECTEMPTY */
         .o_store_data(o_store_data),
         .o_flags(o_flags),
         .o_redirect(o_redirect),

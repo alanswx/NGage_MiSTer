@@ -178,6 +178,13 @@ module bt_module #(
 	logic        par_we;
 	logic [31:0] par_q;
 
+	// op is always written on an R_DATA beat (rn == 0) before R_REG0 (rn == 8)
+	// finishes the packet, so its table lookups are registered with op.
+	logic [8:0] op_fix_q;
+	logic [4:0] op_rd_q;
+	logic [3:0] op_wr_q;
+	logic       op_parhit_q;
+
 	wire        w_reg0   = wr && !in_reset && rn == R_REG0;
 	wire        w_room   = w_reg0 && wdata[15:14] == 2'b10;
 	wire        w_done   = w_reg0 && wdata[15:14] == 2'b11;
@@ -186,12 +193,16 @@ module bt_module #(
 	wire [9:0]  c_room   = c_len - 10'd5;
 	wire [7:0]  c_plen   = ({2'd0, plen} > c_room) ? c_room[7:0] : plen;
 	wire [5:0]  c_ogf    = op[15:10];
-	wire [8:0]  c_fix    = fix_entry(op);
-	wire [4:0]  c_rd     = par_entry(op[9:0]);
-	wire [4:0]  c_wr     = par_entry(op[9:0] - 10'd1);
-	wire        c_parhit = c_ogf == 6'd3 && !c_fix[8] && (c_rd[4] || c_wr[4]);
-	wire        c_wr_bad = {5'd0, par_size(c_wr[3:0])} > c_plen || (c_wr[3:0] == 4'd13 && hold[7:0] != 8'd1);
-	wire        c_inq_bad = c_plen < 8'd5 || hold[31:24] < 8'd1 || hold[31:24] > 8'h30;
+	wire [8:0]  c_fix    = op_fix_q;
+	wire [4:0]  c_rd     = op_rd_q;
+	wire [3:0]  c_wr     = op_wr_q;
+	wire        c_parhit = op_parhit_q;
+	wire [2:0]  c_wr_sz  = par_size(c_wr[3:0]);
+	// For K <= 5 and wdata[13:0] >= 5, min(plen, min(wdata, 520) - 5) < K is
+	// equivalent to (plen < K) || (wdata[13:0] < K + 5), avoiding 3 chained subtractors.
+	wire        c_wr_bad = plen < {5'd0, c_wr_sz} || wdata[13:0] < (14'd5 + {11'd0, c_wr_sz}) ||
+	                       (c_wr[3:0] == 4'd13 && hold[7:0] != 8'd1);
+	wire        c_inq_bad = plen < 8'd5 || wdata[13:0] < 14'd10 || hold[31:24] < 8'd1 || hold[31:24] > 8'h30;
 
 	logic        d_rep, d_cs;
 	logic [7:0]  d_status;
@@ -412,7 +423,20 @@ module bt_module #(
 				tx_cnt <= tx_cnt + 10'd2;
 				case (tx_w)
 					9'd0: is_cmd <= wdata[15:8] == 8'h01;
-					9'd1: op     <= {wdata[7:0], wdata[15:8]};
+					9'd1: begin
+						logic [15:0] nxt_op;
+						logic [8:0]  nxt_fix;
+						logic [4:0]  nxt_rd, nxt_wr;
+						nxt_op      = {wdata[7:0], wdata[15:8]};
+						nxt_fix     = fix_entry(nxt_op);
+						nxt_rd      = par_entry(nxt_op[9:0]);
+						nxt_wr      = par_entry(nxt_op[9:0] - 10'd1);
+						op          <= nxt_op;
+						op_fix_q    <= nxt_fix;
+						op_rd_q     <= nxt_rd;
+						op_wr_q     <= nxt_wr[3:0];
+						op_parhit_q <= nxt_op[15:10] == 6'd3 && !nxt_fix[8] && (nxt_rd[4] || nxt_wr[4]);
+					end
 					9'd2: begin plen <= wdata[15:8]; hold[7:0] <= wdata[7:0]; end
 					9'd3: hold[23:8]  <= {wdata[7:0], wdata[15:8]};
 					9'd4: hold[31:24] <= wdata[15:8];
@@ -533,6 +557,10 @@ module bt_module #(
 			tx_cnt      <= 10'd0;
 			is_cmd      <= 1'b0;
 			op          <= 16'd0;
+			op_fix_q    <= 9'd0;
+			op_rd_q     <= 5'd0;
+			op_wr_q     <= 4'd0;
+			op_parhit_q <= 1'b0;
 			plen        <= 8'd0;
 			hold        <= 32'd0;
 			par_set     <= 16'd0;

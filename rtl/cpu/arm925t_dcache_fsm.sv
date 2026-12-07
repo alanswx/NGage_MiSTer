@@ -84,6 +84,8 @@ output logic                      o_fill_keep_nxt,
 (* dont_retime *) output logic    o_fill_kept,
 output  logic [31:0]               o_reg_dat,
 (* dont_retime *) output logic [63:0] o_reg_idx,
+(* dont_retime *) output logic        o_reg_idx_valid,
+(* dont_retime *) output logic [5:0]  o_reg_idx_bin,
 output  logic     [31:0]           o_dat,
 output  logic                      o_ack,
 output  logic                      o_err,
@@ -150,11 +152,11 @@ input   logic                      i_cacheable,
 input   logic                      i_wt,          // ARM925T: write-through page.
 input   logic                      i_busy,
 input logic                        i_tlb_hit_ready,
-output  logic                      o_hold,
+(* maxfan = 48 *) output logic     o_hold,
 
 // Cache state
 (* dont_retime *) output logic      o_idle,
-(* dont_retime *) output logic      o_live_lookup, // ARM925T: IDLE or background hit-way selection.
+output logic                        o_live_lookup, // ARM925T: IDLE or background hit-way selection.
 // ARM925T: rebuild the three in-flight cache lookups after holding a fill.
 (* dont_retime *) output logic      o_fill_busy,
 // ARM925T: the CPU's copy of "a short hit is accepted now": o_live_lookup and
@@ -219,7 +221,7 @@ logic                                     victim_alias;
 
 // ARM925T: keep the one-hot control boundary. Retiming these bits through
 // the output muxes reconnects cache writes to the whole next-state tree.
-(* dont_retime *) logic [NUMBER_OF_STATES-1:0] state_ff;
+(* preserve, dont_retime, maxfan = 32 *) logic [NUMBER_OF_STATES-1:0] state_ff;
 logic [NUMBER_OF_STATES-1:0] state_nxt;
 logic [31:0]                              buf_ff [(CACHE_LINE/4)-1:0];
 logic [31:0]                              buf_nxt[(CACHE_LINE/4)-1:0];
@@ -269,20 +271,40 @@ assign fetch_adr_inc = {phy_addr[31:$clog2(CACHE_LINE)], fetch_word_inc, 2'b00};
 assign o_wb_bte_nxt = (state_ff[FETCH_SINGLE] && CACHE_LINE == 16) ? 2'b01 : 2'b00;
 logic  [(WAYS > 1 ? $clog2(WAYS) : 1)-1:0] way;       // ARM925T: the line's way
 logic    [63:0]                           reg_idx;
+logic    [5:0]                            reg_idx_bin_ff;
+logic                                     reg_idx_nz_ff;
 logic    [63:0]                           lock_nxt, lock_ff;
 // ARM925T: completion selects finished bits, never a tag before a
 // 64-way bitmap query. Keep the two query cones physically separate.
 // LOCK_SPLIT: lock_nxt is lock_ff without o_reg_idx's clears, plus at most
 // one lock the FSM sets (lock_set_nxt, at i_reg_idx_bin).
-logic lock_set_nxt;
+(* preserve, dont_retime *) logic idle_lock_ff;
+(* keep *) wire lock_set_pre = idle_lock_ff && i_rd && !i_align_fault &&
+                               i_cache_en && !(i_wr && i_wt);
+(* keep, maxfan = 2 *) wire lock_set_nxt = lock_set_pre && !i_fault && !i_busy && i_cacheable && !i_cache_hit;
+(* keep, maxfan = 10 *) wire lock_set_rep = lock_set_pre && !i_fault && !i_busy && i_cacheable && !i_cache_hit;
+(* keep *) wire [63:0] lock_set_oh = 64'd1 << i_reg_idx_bin;
+assign lock_nxt = (lock_ff & ~o_reg_idx) | ({64{lock_set_rep}} & lock_set_oh);
 wire held_set = lock_set_nxt && i_reg_idx_bin == i_lock_owner_hold;
 wire advance_set = lock_set_nxt && i_reg_idx_bin == i_lock_owner_advance;
 (* keep *) wire owner_held_locked = (lock_ff[i_lock_owner_hold] && !o_reg_idx[i_lock_owner_hold]) || held_set;
 (* keep *) wire owner_advance_locked = (lock_ff[i_lock_owner_advance] && !o_reg_idx[i_lock_owner_advance]) || advance_set;
+// Explicit balanced 3-LUT 64-pair reduction tree for o_lock_any (3 LUTs vs 6).
+(* keep *) logic [21:0] lk_g1;
+(* keep *) logic [3:0]  lk_g2;
+always_comb begin
+        for (int g = 0; g < 21; g++)
+                lk_g1[g] = |(lock_ff[3*g +: 3] & ~o_reg_idx[3*g +: 3]);
+        lk_g1[21] = lock_ff[63] & ~o_reg_idx[63];
+        lk_g2[0]  = |lk_g1[5:0];
+        lk_g2[1]  = |lk_g1[11:6];
+        lk_g2[2]  = |lk_g1[17:12];
+        lk_g2[3]  = |lk_g1[21:18];
+end
 logic                                     victim_valid;
 logic                                     wt_hit, wt_dirty; // ARM925T: write-through store.
 logic    [5:0]                            ldfmt;            // ARM925T: format of a background load.
-logic    [31:0]                           unc_dat_ff;       // ARM925T: registered bus response
+(* preserve, dont_retime *) logic [31:0]  unc_dat_ff;       // ARM925T: pre-formatted uncached bus response
 (* dont_retime *) logic [31:0]             reg_dat_ff;       // ARM925T: background load value
 logic                                     critical_take;
 logic                                     unc_err_ff;       // ARM925T
@@ -379,15 +401,22 @@ end
 // its returned data is consumed, without a data abort. In particular, a later
 // ERR neither retracts nor repeats an early write. Uncached errors still use
 // UNC_DONE. Precise cacheable aborts require a separate architectural change.
+(* keep *) wire critical_beat_pre = !i_reset && state_ff[FETCH_SINGLE] && !wr && o_wb_stb_ff &&
+                                    (fetch_word_cur == address[$clog2(CACHE_LINE)-1:2]);
+(* keep, maxfan = 16 *) wire critical_take_idx = critical_beat_pre && (i_wb_ack || i_wb_err);
 assign critical_take = state_ff[FETCH_SINGLE] && !wr && take &&
                        fetch_word_cur == address[$clog2(CACHE_LINE)-1:2];
 
 always_ff @ ( posedge i_clk )
 begin
-        if ( i_reset )
-                o_reg_idx <= 64'b0;
-        else
-                o_reg_idx <= critical_take ? reg_idx : 64'b0;
+        o_reg_idx <= {64{critical_take_idx}} & reg_idx;
+        if ( i_reset ) begin
+                o_reg_idx_valid <= 1'b0;
+                o_reg_idx_bin   <= 6'd0;
+        end else begin
+                o_reg_idx_valid <= critical_take && reg_idx_nz_ff;
+                o_reg_idx_bin   <= reg_idx_bin_ff;
+        end
 
         if ( critical_take )
         begin
@@ -399,7 +428,7 @@ always_ff @ ( posedge i_clk )
 begin
         if ( state_ff[UNCACHEABLE] && (i_wb_ack || i_wb_err) )
         begin
-                unc_dat_ff <= i_wb_dat;
+                unc_dat_ff <= ld_transform(i_wb_dat, ldfmt);
                 unc_err_ff <= i_wb_err;
         end
 end
@@ -413,6 +442,8 @@ begin
                 phy_addr        <= i_phy_addr;
                 way             <= i_cache_way;
                 reg_idx         <= i_reg_idx;
+                reg_idx_bin_ff  <= i_reg_idx_bin;
+                reg_idx_nz_ff   <= |i_reg_idx;
                 ldfmt           <= i_ldfmt;
                 wt_hit          <= i_wr && i_wt && i_cacheable && i_cache_hit;
                 wt_dirty        <= i_cache_hit_dirty;
@@ -460,6 +491,7 @@ begin
                 // STATE - Drive state to 000...0001.
                 state_ff                <= 0;       // Rest of bits
                 state_ff[IDLE]          <= 1'd1;    // Override LSB
+                idle_lock_ff            <= 1'd1;
         end
         else
         begin
@@ -475,12 +507,13 @@ begin
                 line_req_ff             <= line_req_nxt;
                 adr_ctr_ff              <= adr_ctr_nxt;
                 lock_ff                 <= lock_nxt;
-                o_lock_any <= |lock_nxt;
-                o_lock_owner <= i_lock_owner_move ? owner_advance_locked : owner_held_locked;
+                o_lock_any    <= (|lk_g2) || lock_set_nxt;
+                o_lock_owner  <= i_lock_owner_move ? owner_advance_locked : owner_held_locked;
                 o_lock_return <= owner_held_locked;
 
                 // STATE
                 state_ff                <= state_nxt;
+                idle_lock_ff            <= state_nxt[IDLE];
         end
 end
 
@@ -530,6 +563,7 @@ always_ff @(posedge i_clk)
 logic lookup_ready_ff, lookup_ready_nxt;
 logic [2:0] repair_ff, repair_nxt;
 (* dont_retime *) logic hum_slot_ff;
+(* preserve, dont_retime *) logic idle_ack_ff, unc_done_ack_ff, unc_err_fast_ff;
 logic cpu_wait, hum_ack, hum_slot_nxt, fill_busy_nxt;
 assign cpu_wait = (i_rd || i_wr) && !o_ack;
 
@@ -614,6 +648,9 @@ always_ff @(posedge i_clk)
                 lookup_ready_ff <= 1'b1;
                 repair_ff <= 3'b0;
                 hum_slot_ff <= 1'b0;
+                idle_ack_ff <= 1'b1;
+                unc_done_ack_ff <= 1'b0;
+                unc_err_fast_ff <= 1'b0;
                 o_live_lookup <= 1'b1;
                 o_live_trust <= 1'b1;
         end else begin
@@ -622,6 +659,9 @@ always_ff @(posedge i_clk)
                 lookup_ready_ff <= lookup_ready_nxt;
                 repair_ff <= repair_nxt;
                 hum_slot_ff <= hum_slot_nxt;
+                idle_ack_ff <= state_nxt[IDLE];
+                unc_done_ack_ff <= state_nxt[UNC_DONE];
+                unc_err_fast_ff <= state_ff[UNCACHEABLE] && i_wb_err;
                 o_live_lookup <= state_nxt[IDLE] || hum_slot_nxt;
                 o_live_trust <= (state_nxt[IDLE] || hum_slot_nxt) && !(o_fill_busy && !fill_busy_nxt);
         end
@@ -648,9 +688,15 @@ wire err2_flat = state_ff[IDLE] && access_now && !i_align_fault && !i_fault && i
 assign o_ack = ack_idle_flat || state_ff[UNC_DONE] || hum_ack;
 assign o_err = err_flat;
 assign o_err2 = err2_flat;
-assign o_ack_fast = (state_ff[IDLE] && !i_align_fault && i_cache_en && i_hit_ok && i_tlb_hit_ready && !(i_wr && i_post_full)) || hum_ack ||
-                    state_ff[UNC_DONE];
-assign o_err_fast = state_ff[UNC_DONE] && unc_err_ff;
+(* keep *) wire idle_ack_pre = idle_ack_ff && !i_align_fault && i_cache_en && i_tlb_hit_ready;
+(* keep, maxfan = 16 *) wire ack_fast_w = unc_done_ack_ff || hum_ack || (idle_ack_pre && i_hit_ok && !(i_wr && i_post_full));
+assign o_ack_fast = ack_fast_w;
+assign o_err_fast = unc_err_fast_ff;
+`ifndef SYNTHESIS
+always_ff @(posedge i_clk) if (!i_reset)
+        assert (unc_err_fast_ff == (state_ff[UNC_DONE] && unc_err_ff))
+                else $fatal(1, "arm925t_dcache_fsm: unc_err_fast_ff mismatch");
+`endif
 assign o_fill_busy_nxt = fill_busy_nxt;
 assign fill_busy_nxt = state_nxt[CLEAN_SINGLE] || state_nxt[FETCH_SINGLE] ||
                 state_nxt[UNLOCK_REG] || state_nxt[UNLOCK_WR] ||
@@ -665,7 +711,7 @@ always_ff @(posedge i_clk)
 // In IDLE the RAM selects the hit way; background writes use the saved way.
 logic live_write, fill_write, saved_write;
 logic [CACHE_LINE*8-1:0] fill_line;
-assign live_write = i_wr && !i_align_fault && i_cache_en &&
+assign live_write = i_wr && (|i_ben) && !i_align_fault && i_cache_en &&
                     ((o_idle && !i_fault && !i_busy && i_cacheable && (!i_wt || post_stream) && !i_post_full) ||
                      (hum_slot_ff && i_hit_ok && i_cache_hit_early));
 // ARM925T: one registered state owns the full-line write. The last bus
@@ -673,7 +719,7 @@ assign live_write = i_wr && !i_align_fault && i_cache_en &&
 // The victim remains inaccessible from miss acceptance until this write,
 // so cleaning it need not perform an intermediate dirty-bit RAM write.
 assign fill_write = state_ff[UNLOCK_REG];
-assign saved_write = state_ff[UNC_DONE] && !unc_err_ff && wt_hit;
+assign saved_write = state_ff[UNC_DONE] && !unc_err_ff && wt_hit && (|ben);
 assign o_cache_tag_wr_en = live_write || fill_write || saved_write;
 assign o_cache_tag_dirty = (live_write && (!i_wt || cache_dirty)) || (fill_write && wr) ||
                           (saved_write && wt_dirty);
@@ -688,10 +734,11 @@ for (genvar k = 0; k < CACHE_LINE/4; k++) begin : g_fill_line
 end
 assign o_cache_line = o_live_lookup ? {(CACHE_LINE/4){i_din}} :
         state_ff[UNLOCK_REG] ? fill_line : {(CACHE_LINE/4){din}};
-assign o_cache_line_ben =
-        (ben_comp(i_address[$clog2(CACHE_LINE)-1:2], i_ben) & {CACHE_LINE{live_write}}) |
-        (ben_comp(address[$clog2(CACHE_LINE)-1:2], ben) & {CACHE_LINE{saved_write}}) |
-        {CACHE_LINE{fill_write}};
+// Scalar o_cache_tag_wr_en qualifies the write (USE_TAG_WR_FOR_DATA), so
+// o_cache_line_ben is formed purely from registered state/address/ben.
+assign o_cache_line_ben = state_ff[UNLOCK_REG] ? {CACHE_LINE{1'b1}} :
+        state_ff[UNC_DONE] ? ben_comp(address[$clog2(CACHE_LINE)-1:2], ben) :
+                             ben_comp(i_address[$clog2(CACHE_LINE)-1:2], i_ben);
 
 // Idle indication
 always_ff @ ( posedge i_clk )
@@ -709,6 +756,39 @@ assign o_wb_stb_nxt =
         (state_ff[UNCACHEABLE] && o_wb_stb_ff && !(i_wb_ack || i_wb_err)) ||
         ((state_ff[CLEAN_SINGLE] || state_ff[FETCH_SINGLE]) && (take ? beat_inc_ok : beat_cur_ok));
 assign o_wb_cyc_nxt = o_wb_stb_nxt;
+
+// Precompute non-IDLE Wishbone write-data candidates independently of both
+// late (i_wb_ack || i_wb_err) and late (i_rd || i_wr) so idle_unc_dat_en
+// (late_done_req -> o_data_wb_we_stb) drives only 1 final 4-LUT at o_wb_dat_nxt.
+(* keep *) logic [31:0] wb_dat_base_ni, wb_dat_noresp_ni, wb_dat_resp_ni, wb_dat_nonidle;
+(* keep, maxfan = 16 *) wire idle_unc_dat_en = state_ff[IDLE] && (i_rd || i_wr) && !i_align_fault &&
+                                               !i_fault && !i_busy && !(i_wr && post_stream) && !i_cache_en;
+always_comb begin
+        if (state_ff[UNCACHEABLE_PREPARE])
+                wb_dat_base_ni = i_din;
+        else if (state_ff[UNC_DONE] || state_ff[FETCH_SINGLE])
+                wb_dat_base_ni = 32'd0;
+        else if (state_ff[UNLOCK_REG] && o_writeback_busy)
+                wb_dat_base_ni = cache_line[31:0];
+        else
+                wb_dat_base_ni = o_wb_dat_ff;
+
+        wb_dat_noresp_ni = state_ff[CLEAN_SINGLE] ?
+                (beat_cur_ok ? clean_single_d(cache_line, adr_ctr_ff) : 32'd0) :
+                wb_dat_base_ni;
+
+        if (state_ff[CLEAN_SINGLE])
+                wb_dat_resp_ni = (o_wb_stb_ff ? beat_inc_ok : beat_cur_ok) ?
+                                 (o_wb_stb_ff ? clean_single_d(cache_line, adr_ctr_inc) :
+                                                clean_single_d(cache_line, adr_ctr_ff)) :
+                                 32'd0;
+        else if (state_ff[UNCACHEABLE])
+                wb_dat_resp_ni = 32'd0;
+        else
+                wb_dat_resp_ni = wb_dat_base_ni;
+
+        wb_dat_nonidle = (i_wb_ack || i_wb_err) ? wb_dat_resp_ni : wb_dat_noresp_ni;
+end
 
 // Payload clearing is independent of the parallel request control above.
 task automatic kill_bus_payload;
@@ -733,10 +813,6 @@ begin:next_state_logic
         o_wb_adr_nxt            = o_wb_adr_ff;
         o_wb_dat_nxt            = o_wb_dat_ff;
         o_wb_cti_nxt            = o_wb_cti_ff;
-        // ARM925T: the registered completion mask writes and unlocks on
-        // the same edge as the former reg_wr_ff-qualified saved mask.
-        lock_nxt                = lock_ff & ~o_reg_idx;
-        lock_set_nxt            = 1'd0;
         o_wb_wen_nxt            = o_wb_wen_ff;
         o_wb_sel_nxt            = o_wb_sel_ff;
         cache_clean_req_nxt     = cache_clean_req_ff;
@@ -764,7 +840,7 @@ begin:next_state_logic
         //
         if(state_ff[UNC_DONE])
         begin
-            o_dat = ld_transform(unc_dat_ff, ldfmt);
+            o_dat = unc_dat_ff;
         end
         else
         begin
@@ -874,11 +950,11 @@ begin:next_state_logic
 
                                 // ARM925T: the valid bit is the victim's: a
                                 // hit is a hit whatever it says.
-                                if (i_wr && i_post_full) begin
+                                if (i_wr && !i_rd && i_post_full) begin
                                         // A registered full predicate gates ACK, independently
                                         // of the tag compare. Hold lookup ownership until space.
                                         o_hold = 1'b1;
-                                end else if (post_eligible) begin
+                                end else if (!i_rd && post_eligible) begin
                                         // The queue owns this store; no line is allocated.
                                 end else casez ({i_cache_hit,i_cache_tag_valid})
 
@@ -895,12 +971,6 @@ begin:next_state_logic
                                         // no register is locked in IDLE (a lock lasts
                                         // until its background write), and the term was in the
                                         // critical tag-compare to pipeline-stall path.
-                                        if ( i_rd )
-                                        begin
-                                                lock_nxt[i_reg_idx_bin] = 1'd1;
-                                                lock_set_nxt = 1'd1;
-                                        end
-
                                         if ( cache_dirty && victim_alias )
                                         begin
                                                 // Set up counter
@@ -931,13 +1001,6 @@ begin:next_state_logic
                                                 // Fetch a single cache line
                                                 state_nxt[IDLE] = 1'd0;
                                                 state_nxt[FETCH_SINGLE] = 1'd1;
-
-                                                // Lock register on load (see above).
-                                                if ( i_rd )
-                                                begin
-                                                        lock_nxt[i_reg_idx_bin] = 1'd1;
-                                                        lock_set_nxt = 1'd1;
-                                                end
                                 end
                                 endcase
                         end
@@ -1184,8 +1247,6 @@ begin:next_state_logic
                 o_wb_adr_nxt            = 'x;
                 o_wb_dat_nxt            = 'x;
                 o_wb_cti_nxt            = 'x;
-                lock_nxt                = 'x;
-                lock_set_nxt            = 'x;
                 o_wb_wen_nxt            = 'x;
                 o_wb_sel_nxt            = 'x;
                 cache_clean_req_nxt     = 'x;
@@ -1199,6 +1260,7 @@ begin:next_state_logic
                 o_hold                  = 'x;
         end
         endcase
+        o_wb_dat_nxt = state_ff[IDLE] ? (idle_unc_dat_en ? i_din : 32'd0) : wb_dat_nonidle;
 end : next_state_logic
 
 // ----------------------------------------------------------------------------

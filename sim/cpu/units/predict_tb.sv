@@ -10,6 +10,9 @@ module predict_tb;
     // looks up i_pc itself, as a redirect candidate.
     wire [31:0] i_pc_redirect=i_pc, i_pc_sequential=32'd0;
     wire i_sel_redirect=1'b1, i_sel_predicted=1'b0;
+    wire i_split_repair=1'b0, i_redir=1'b0, i_retry_rep=1'b0;
+    wire [2:0] i_retry_ptr=3'd0;
+    wire [3:0] i_retry_cnt=4'd0;
     wire o_hit,o_taken;
     wire [31:0] o_target;
     wire [1:0] o_state,o_kind;

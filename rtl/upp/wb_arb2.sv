@@ -52,22 +52,24 @@ module wb_arb2 (
 );
 
 	logic gnt = 1'b0;                  // 1: m1
-	// a copy for the address and data multiplexers (the grant reaches far
-	// into upp_bus through them; timing), kept apart from gnt
+	// dedicated copies for CPU ack/err and address/data multiplexers (timing)
+	(* preserve, dont_retime *) logic gnt_cpu = 1'b0;
 	(* preserve *) logic gnt_ad = 1'b0;
+	(* maxfan = 8 *) logic [3:0] gnt_adr = '0;
 
 	assign dbg_m1_owner = gnt;
 	assign s_cyc = gnt ? m1_cyc : m0_cyc;
 	assign s_stb = gnt ? m1_stb : m0_stb;
 	assign s_we  = gnt_ad ? m1_we  : m0_we;
-	assign s_adr = gnt_ad ? m1_adr : m0_adr;
+	always_comb for (int q = 0; q < 4; q++)
+		s_adr[q*8 +: 8] = gnt_adr[q] ? m1_adr[q*8 +: 8] : m0_adr[q*8 +: 8];
 	assign s_dat = gnt_ad ? m1_dat : m0_dat;
 	assign s_sel = gnt_ad ? m1_sel : m0_sel;
 	assign s_cti = gnt ? 3'b111 : m0_cti;
 	assign s_bte = gnt ? 2'b00  : m0_bte;
 
-	assign m0_ack = s_ack && !gnt;
-	assign m0_err = s_err && !gnt;
+	assign m0_ack = s_ack && !gnt_cpu;
+	assign m0_err = s_err && !gnt_cpu;
 	assign m1_ack = s_ack && gnt;
 	assign m1_err = s_err && gnt;
 
@@ -77,12 +79,16 @@ module wb_arb2 (
 
 	always_ff @(posedge clk) begin
 		if (swap) begin
-			gnt    <= !gnt;
-			gnt_ad <= !gnt;
+			gnt     <= !gnt;
+			gnt_cpu <= !gnt;
+			gnt_ad  <= !gnt;
+			gnt_adr <= {4{!gnt}};
 		end
 		if (reset) begin
-			gnt    <= 1'b0;
-			gnt_ad <= 1'b0;
+			gnt     <= 1'b0;
+			gnt_cpu <= 1'b0;
+			gnt_ad  <= 1'b0;
+			gnt_adr <= 4'b0000;
 		end
 	end
 

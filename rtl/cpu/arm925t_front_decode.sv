@@ -4,7 +4,7 @@
 module arm925t_front_decode #(
     parameter logic [31:0] RESET_VECTOR=0
 ) (
-    input logic i_clk, i_reset, i_flush,
+    input logic i_clk, i_reset, i_flush, i_flush_fetch,
     input logic i_serial_continue,
     output logic o_ready,
     input logic [4:0] i_mode,
@@ -26,13 +26,22 @@ module arm925t_front_decode #(
     output logic [3:0] o_return_match,
     input logic [5:0] i_next_load_tag,
     input logic [1:0] i_next_load_valid,
+    input logic i_done_forward,
+    input logic i_a_pass_ok,
+    input logic [1:0] i_forward_advance_pair,
+    input logic [2:0][1:0][1:0] i_forward_write_pair,
+    input logic [2:0][1:0] i_forward_load_pair,
+    input logic [1:0][1:0] i_next_load_valid_pair,
     output logic o_load_wait,
     // Tags/eligibility of the producers that will exist after this edge.
     input logic [1:0][1:0][5:0] i_forward_tag, i_advance_tag,
+    input logic [1:0][5:0] i_advance_a_tag, i_advance_skid_tag,
+    input logic i_advance_skid,
     input logic i_forward_advance,
     input logic [1:0][1:0] i_forward_write,
     input logic [1:0] i_forward_load,
     (* dont_retime *) output logic [3:0][4:0] o_forward_grant,
+    output logic [3:0][1:0] o_rot1_sel,
     output logic [3:0][1:0][1:0] o_forward_match,
     output logic [3:0] o_early,
     output logic o_self_dep,
@@ -45,6 +54,7 @@ module arm925t_front_decode #(
     output logic o_thumb, o_fault, o_force_align, o_reg_shift,
     output logic [3:0][1:0] o_tag_class,
     output logic [18:0] o_shift_pre,
+    output logic [31:0] o_op1_const,
     output logic [3:0] o_kind, o_condition,
     output logic [3:0][5:0] o_tag,
     output logic [3:0] o_used,
@@ -80,6 +90,8 @@ module arm925t_front_decode #(
     input logic [31:0] i_data,
     input logic i_ack, i_error, i_retry, i_fill_pending, i_fill_done, i_fill_fault,
     output logic [31:0] o_address_nxt, o_address_check, o_address,
+    output logic o_use_pred_launch,
+    output logic [31:0] o_pred_launch_pc, o_nonpred_launch_pc,
     output logic o_request, o_stall,
     output logic [1:0] o_dbg_fetch
 );
@@ -88,14 +100,16 @@ module arm925t_front_decode #(
     logic [1:0] f_state,f_kind;
     logic [2:0] f_pointer;
     logic [3:0] f_count;
+    (* keep, maxfan = 8 *) wire [31:0] fetch_redir_target = i_flush_fetch ? i_backend_target : o_redirect_target;
+    (* keep, maxfan = 8 *) wire [2:0]  fetch_redir_ptr    = i_flush_fetch ? i_backend_pointer : o_redirect_pointer;
     arm925t_fetch #(.RESET_VECTOR(RESET_VECTOR)) u_fetch (
-        .i_clk(i_clk),.i_reset(i_reset),.i_redirect(i_flush||o_redirect),
-        .i_redirect_target(i_flush?i_backend_target:o_redirect_target),
-        .i_redirect_thumb(i_flush?i_backend_thumb:o_redirect_thumb),
-        .i_redirect_pointer(i_flush?i_backend_pointer:o_redirect_pointer),
-        .i_redirect_count(i_flush?i_backend_count:o_redirect_count),
-        .i_redirect_action(i_flush?i_backend_action:o_redirect_action),
-        .i_redirect_link(i_flush?i_backend_link:o_redirect_link),
+        .i_clk(i_clk),.i_reset(i_reset),.i_redirect(i_flush_fetch||o_redirect),
+        .i_redirect_target(fetch_redir_target),
+        .i_redirect_thumb(i_flush_fetch?i_backend_thumb:o_redirect_thumb),
+        .i_redirect_pointer(fetch_redir_ptr),
+        .i_redirect_count(i_flush_fetch?i_backend_count:o_redirect_count),
+        .i_redirect_action(i_flush_fetch?i_backend_action:o_redirect_action),
+        .i_redirect_link(i_flush_fetch?i_backend_link:o_redirect_link),
         .i_predictor_clear(i_predictor_clear),.i_update(i_update),
         .i_update_pc(i_update_pc),.i_update_target(i_update_target),
         .i_update_thumb(i_update_thumb),.i_update_taken(i_update_taken),
@@ -103,6 +117,7 @@ module arm925t_front_decode #(
         .i_data(i_data),.i_ack(i_ack),.i_error(i_error),.i_retry(i_retry),
         .i_fill_pending(i_fill_pending),.i_fill_done(i_fill_done),.i_fill_fault(i_fill_fault),
         .o_address_nxt(o_address_nxt),.o_address_check(o_address_check),.o_address(o_address),
+        .o_use_pred_launch(o_use_pred_launch),.o_pred_launch_pc(o_pred_launch_pc),.o_nonpred_launch_pc(o_nonpred_launch_pc),
         .o_request(o_request),.o_stall(o_stall),.o_dbg_fetch(o_dbg_fetch),.i_ready(o_ready),
         .o_valid(f_valid),.o_pc(f_pc),.o_word(f_word),.o_thumb(f_thumb),.o_fault(f_fault),
         .o_predicted(f_predicted),.o_pred_hit(f_hit),.o_pred_target(f_target),

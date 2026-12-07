@@ -45,15 +45,18 @@ module arm925t_ram_nopipe #(
 
         // Read address and data.
         input logic [$clog2(DEPTH)-1:0]      i_rd_addr,
-        output logic [WIDTH-1:0]             o_rd_data
+        output logic [WIDTH-1:0]             o_rd_data,
+        output logic [WIDTH-1:0]             o_mem_raw,
+        output logic [WIDTH-1:0]             o_buf_raw,
+        output logic                         o_haz_raw
 );
 
 /////////////////////////////////
 // SRAM (Read First)
 /////////////////////////////////
 
-// Memory array.
-logic [WIDTH-1:0] mem [DEPTH-1:0];
+// Memory array (synchronous-address M10K).
+(* ramstyle = "M10K, no_rw_check" *) logic [WIDTH-1:0] mem [DEPTH-1:0];
 (* dont_retime *) logic [WIDTH-1:0] mem_rd_data;
 
 always_ff @ (posedge i_clk) if ( i_rd_en ) mem_rd_data <= mem [ i_rd_addr ];
@@ -63,30 +66,43 @@ always_ff @ (posedge i_clk) if ( i_wr_en ) mem [ i_wr_addr ] <= i_wr_data;
 // Steering logic.
 /////////////////////////////////
 
+localparam int G = 4;
 (* dont_retime *) logic [WIDTH-1:0] buffer_ff;
-(* dont_retime *) logic hazard_ff;
-logic             concurrent_access;
+(* preserve, dont_retime *) logic [G-1:0][$clog2(DEPTH)-1:0] rd_addr_ff, wr_addr_ff;
+(* preserve, dont_retime *) logic [G-1:0] concurrent_ff;
+logic [G-1:0] hazard_ff;
+logic concurrent_access;
 
 assign concurrent_access = i_wr_en & i_rd_en;
 
 // ARM925T: the read holds while i_rd_en is low (the predictor keeps an entry
 // stable across a held fetch, including a write-first collision), and the
 // collision is a compare of registered addresses on the response side, which
-// keeps a late read address out of a compare before the edge.
-(* dont_retime *) logic [$clog2(DEPTH)-1:0] rd_addr_ff, wr_addr_ff;
-(* dont_retime *) logic concurrent_ff;
+// keeps a late read address out of a compare before the edge. Replicate into
+// 4 slices so each hazard compare drives ~15 bits instead of 60.
 always_ff @(posedge i_clk) begin
         if (i_rd_en) begin
-                rd_addr_ff <= i_rd_addr;
-                wr_addr_ff <= i_wr_addr;
-                concurrent_ff <= concurrent_access;
+                for (int g = 0; g < G; g++) begin
+                        rd_addr_ff[g] <= i_rd_addr;
+                        wr_addr_ff[g] <= i_wr_addr;
+                        concurrent_ff[g] <= concurrent_access;
+                end
                 buffer_ff <= i_wr_data;
         end
 end
-assign hazard_ff = concurrent_ff && rd_addr_ff == wr_addr_ff;
+for (genvar g = 0; g < G; g++) begin : g_haz
+        assign hazard_ff[g] = concurrent_ff[g] && (rd_addr_ff[g] == wr_addr_ff[g]);
+end
 
 // And forward it to the output in case of hazard.
-assign o_rd_data = hazard_ff ? buffer_ff : mem_rd_data;
+always_comb begin
+        for (int b = 0; b < WIDTH; b++) begin
+                o_rd_data[b] = hazard_ff[(b * G) / WIDTH] ? buffer_ff[b] : mem_rd_data[b];
+        end
+end
+assign o_mem_raw = mem_rd_data;
+assign o_buf_raw = buffer_ff;
+assign o_haz_raw = hazard_ff[0];
 
 endmodule
 

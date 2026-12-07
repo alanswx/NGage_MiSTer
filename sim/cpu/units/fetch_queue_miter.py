@@ -26,6 +26,8 @@ root = Path(__file__).resolve().parents[3]
 out = root / 'sim/cpu/build/fetch-queue-miter'
 out.mkdir(parents=True, exist_ok=True)
 gold = subprocess.check_output(['git', 'show', GOLD + ':rtl/cpu/arm925t_fetch.sv'], cwd=root, text=True)
+gold = gold.replace('.i_repair_link(i_redirect_link),',
+                    '.i_repair_link(i_redirect_link), .i_split_repair(1\'b0), .i_redir(1\'b0), .i_retry_rep(1\'b0), .i_retry_ptr(3\'d0), .i_retry_cnt(4\'d0),')
 (out / 'gold.sv').write_text(gold.replace('module arm925t_fetch', 'module gold_fetch'))
 CYCLES = int(sys.argv[1]) if len(sys.argv) > 1 else 3000000
 OUTS = ['o_address_nxt', 'o_address_check', 'o_address', 'o_request', 'o_stall', 'o_dbg_fetch', 'o_valid', 'o_pc', 'o_word',
@@ -46,7 +48,7 @@ tb = '''module miter(output logic done);
         .i_update_state(u_state),.i_update_kind(u_kind),.i_data(data),.i_ack(ack),.i_error(error),.i_retry(retry), \\
         .i_fill_pending(fill_pending),.i_fill_done(fill_done),.i_fill_fault(fill_fault),.i_ready(ready)
     gold_fetch gold (`IN, ''' + ports('g') + ''');
-    arm925t_fetch dut (`IN, ''' + ports('d') + ''');
+    arm925t_fetch dut (`IN, .o_use_pred_launch(), .o_pred_launch_pc(), .o_nonpred_launch_pc(), ''' + ports('d') + ''');
     integer rng=32'h0f37,cycle,pushes=0,pops=0,at_head=0,full=0,done_in_queue=0,done_in_stage=0,redirect_after=0,pop_after=0,redirects=0,retries=0,resets=0,reset_push=0;
     // xorshift32: $random's low bits repeat from call to call, and the conditions here are made of them
     logic [31:0] xs=32'h2545f491;

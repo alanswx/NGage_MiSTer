@@ -54,7 +54,8 @@ input   logic    [31:0]            i_din,
 input   logic    [3:0]             i_ben,
 
 output  logic     [31:0]            o_dat,
-output  logic                       o_ack,
+(* maxfan = 8 *) output logic       o_ack,
+output logic                        o_ack_tlb,
 output  logic                       o_err,
 output  logic     [7:0]             o_fsr,
 output  logic     [31:0]            o_far,
@@ -218,18 +219,34 @@ logic  [(WAYS > 1 ? $clog2(WAYS) : 1)-1:0] way;       // ARM925T: the line's way
 // fill. Select the next lookup when the PC pipeline advances, or
 // refresh the held lookup when it stalls (including a just-arrived beat).
 // The valid mask belongs to this fill only; never use a previous line's data.
-logic [CACHE_LINE/4-1:0] fill_valid_ff, fill_valid_nxt;
+(* keep *) logic [CACHE_LINE/4-1:0] fill_valid_nxt;
+logic [CACHE_LINE/4-1:0] fill_valid_ff;
 logic fill_fault_ff, fill_fault_nxt;
 logic [31:0] fill_lookup, response_dat_ff;
 logic fill_ready_ff;
 logic fill_no_late_error_ff;
+(* preserve, dont_retime *) logic fill_done_out_ff, fill_fault_out_ff;
+// Avoid routing the full 9-state state_nxt Mux68 cone (including CLEAN_SINGLE)
+// into fill_*_ff synchronous clears: fill state is only live in FETCH_SINGLE
+// and stalled FILL_COMPLETE, and always passes through IDLE before another fill.
+wire fill_active_keep = (state_ff == FETCH_SINGLE) ||
+                        (state_ff == FILL_COMPLETE && !i_cache_inv && !i_cache_clean && i_stall);
+wire fill_done_nxt    = (state_ff == FETCH_SINGLE && !(take ? beat_inc_ok : beat_cur_ok)) ||
+                        (state_ff == FILL_COMPLETE && !i_cache_inv && !i_cache_clean && i_stall);
+(* keep *) wire fill_line_match   = (fill_lookup[31:$clog2(CACHE_LINE)] == address[31:$clog2(CACHE_LINE)]);
+(* keep *) wire fill_ready_notake = !i_reset && fill_active_keep && fill_line_match &&
+                                    fill_valid_ff[fill_lookup[$clog2(CACHE_LINE)-1:2]];
+(* keep *) wire fill_ready_take   = !i_reset && fill_active_keep && fill_line_match &&
+                                    (fill_valid_ff[fill_lookup[$clog2(CACHE_LINE)-1:2]] ||
+                                     (state_ff == FETCH_SINGLE &&
+                                      o_wb_adr_ff[$clog2(CACHE_LINE)-1:2] == fill_lookup[$clog2(CACHE_LINE)-1:2]));
 // The producer's first-beat guarantee is sampled alongside that beat's
 // data/valid bit. No word can ACK through fill_ready_ff before this edge.
 // Only ordinary 16-byte demand fills qualify.
 // This bit removes only the FIFO execution quarantine, not translation,
 // permission, per-word validity, cache-control or redirect checks.
 always_ff @(posedge i_clk)
-        if (i_reset || state_nxt == IDLE)
+        if (i_reset || !fill_active_keep)
                 fill_no_late_error_ff <= 1'b0;
         else if (state_ff == FETCH_SINGLE && take && adr_ctr_ff == 0)
                 fill_no_late_error_ff <= CACHE_LINE == 16 && fetch_wrap_ff &&
@@ -240,29 +257,35 @@ assign o_dbg_icache[1] = state_ff == FETCH_SINGLE && o_wb_cyc_ff && o_wb_stb_ff 
 // Pending means provisional execution, not physical bus occupancy. The
 // separate debug demand-fill taps still observe the entire transaction.
 assign o_fill_pending = state_ff == FETCH_SINGLE && !fill_no_late_error_ff;
-assign o_fill_done = state_ff == FILL_COMPLETE;
-assign o_fill_fault = o_fill_done && fill_fault_ff;
+assign o_fill_done = fill_done_out_ff;
+assign o_fill_fault = fill_fault_out_ff;
 
 always_ff @(posedge i_clk)
 begin
-        if (i_reset || state_nxt == IDLE)
+        if (i_reset) begin
+                fill_done_out_ff  <= 1'b0;
+                fill_fault_out_ff <= 1'b0;
+        end else begin
+                fill_done_out_ff  <= fill_done_nxt;
+                fill_fault_out_ff <= fill_done_nxt && fill_fault_nxt;
+        end
+        if (i_reset || !fill_active_keep)
         begin
                 fill_valid_ff <= '0;
                 fill_fault_ff <= 1'd0;
-                fill_ready_ff <= 1'd0;
         end
         else
         begin
                 fill_valid_ff <= fill_valid_nxt;
                 fill_fault_ff <= fill_fault_nxt;
-                fill_ready_ff <= fill_valid_nxt[fill_lookup[$clog2(CACHE_LINE)-1:2]] &&
-                                 fill_lookup[31:$clog2(CACHE_LINE)] ==
-                                 ((state_ff == IDLE) ? i_address[31:$clog2(CACHE_LINE)] : address[31:$clog2(CACHE_LINE)]);
         end
+        fill_ready_ff <= take ? fill_ready_take : fill_ready_notake;
         if (state_ff == UNCACHEABLE && (i_wb_ack || i_wb_err))
                 response_dat_ff <= i_wb_dat;
         else if (state_ff != UNC_DONE)
-                response_dat_ff <= buf_nxt[fill_lookup[$clog2(CACHE_LINE)-1:2]];
+                response_dat_ff <= (state_ff == FETCH_SINGLE && take &&
+                                    o_wb_adr_ff[$clog2(CACHE_LINE)-1:2] == fill_lookup[$clog2(CACHE_LINE)-1:2]) ?
+                                   i_wb_dat : buf_ff[fill_lookup[$clog2(CACHE_LINE)-1:2]];
 end
 
 
@@ -384,47 +407,88 @@ assign o_dat = (state_ff == UNC_DONE || state_ff == FETCH_SINGLE || state_ff == 
 
 // ARM925T: compute o_ack in a dedicated combinational block that never reads
 // i_stall (code_stall depends combinationally on o_ack in arm925t_core).
+// Precompute ack_if_req and ack_if_noreq from state/cache predicates so late
+// i_rd (which carries redirect_ff.valid) enters only a single final 2:1 mux.
+(* keep *) logic ack_if_req, ack_if_noreq;
 always_comb
 begin : ack_comb
-        o_ack = 1'd0;
+        ack_if_req   = 1'd0;
+        ack_if_noreq = 1'd0;
 
         case (state_ff)
         IDLE:
         begin
-                if ( i_cache_inv || i_cache_clean )
-                        o_ack = 1'd0;
-                else if ( !i_rd && !i_wr )
-                        o_ack = 1'd1;
-                else if ( i_fault || i_busy )
-                        o_ack = 1'd1;
-                else if ( !i_cache_en || !i_cacheable )
-                        o_ack = 1'd0;
-                else if ( i_cache_hit )
-                        o_ack = i_rd || i_wr;
-                else
-                        o_ack = 1'd0;
+                ack_if_noreq = !(i_cache_inv || i_cache_clean);
+                ack_if_req   = !(i_cache_inv || i_cache_clean) &&
+                               (i_fault || i_busy || (i_cache_en && i_cacheable && i_cache_hit));
         end
 
         UNCACHEABLE_PREPARE,
         UNCACHEABLE,
         INVALIDATE,
         CLEAN:
-                o_ack = 1'd0;
+        begin
+                ack_if_req   = 1'd0;
+                ack_if_noreq = 1'd0;
+        end
 
         UNC_DONE,
         CLEAN_SINGLE,
         FILL_COMPLETE:
-                o_ack = 1'd1;
+        begin
+                ack_if_req   = 1'd1;
+                ack_if_noreq = 1'd1;
+        end
 
         FETCH_SINGLE:
-                o_ack = i_rd && !i_wr && !wr && fill_ready_ff && !fill_fault_ff &&
-                        !i_busy && !i_fault && i_cache_en && i_cacheable &&
-                        !i_cache_inv && !i_cache_clean;
+        begin
+                ack_if_noreq = 1'd0;
+                ack_if_req   = !i_wr && !wr && fill_ready_ff && !fill_fault_ff &&
+                               !i_busy && !i_fault && i_cache_en && i_cacheable &&
+                               !i_cache_inv && !i_cache_clean;
+        end
 
         default:
-                o_ack = 'x;
+        begin
+                ack_if_req   = 'x;
+                ack_if_noreq = 'x;
+        end
         endcase
+
+        o_ack     = (i_rd || i_wr) ? ack_if_req : ack_if_noreq;
+        o_ack_tlb = (i_rd || i_wr) && ack_if_req;
 end : ack_comb
+
+// Pre-compute non-IDLE bus strobe ahead of late i_rd (which carries o_redirect)
+// so i_rd traverses ONE single LUT into o_wb_stb_nxt instead of 3 kept LUTs.
+(* keep *) wire idle_unc_gate =
+        (state_ff == IDLE && !i_cache_inv && !i_cache_clean && !i_fault && !i_busy && !i_cache_en);
+(* keep *) wire stb_other_noack =
+        (state_ff == UNCACHEABLE_PREPARE) ||
+        (state_ff == UNCACHEABLE && o_wb_stb_ff) ||
+        ((state_ff == CLEAN_SINGLE || state_ff == FETCH_SINGLE) && beat_cur_ok);
+(* keep *) wire stb_other_ack =
+        (state_ff == UNCACHEABLE_PREPARE) ||
+        ((state_ff == CLEAN_SINGLE || state_ff == FETCH_SINGLE) && (o_wb_stb_ff ? beat_inc_ok : beat_cur_ok));
+(* keep *) wire stb_other = (i_wb_ack || i_wb_err) ? stb_other_ack : stb_other_noack;
+assign o_wb_stb_nxt = stb_other || (idle_unc_gate && (i_rd || i_wr));
+assign o_wb_cyc_nxt = o_wb_stb_nxt;
+
+task automatic kill_bus_payload;
+        o_wb_wen_nxt = 1'b0;
+        o_wb_adr_nxt = 32'b0;
+        o_wb_dat_nxt = 32'b0;
+        o_wb_sel_nxt = 4'b0;
+        o_wb_cti_nxt = CTI_EOB;
+endtask
+
+localparam int FC_LINE_W = 32 - $clog2(CACHE_LINE);
+localparam int FC_NGRP   = (FC_LINE_W + 2) / 3;
+wire [3*FC_NGRP-1:0] fc_xnor = {{(3*FC_NGRP-FC_LINE_W){1'b1}}, ~(i_address[31:$clog2(CACHE_LINE)] ^ address[31:$clog2(CACHE_LINE)])};
+(* keep *) logic [FC_NGRP-1:0] fc_eq_g;
+always_comb for (int g = 0; g < FC_NGRP; g++) fc_eq_g[g] = &fc_xnor[3*g +: 3];
+(* keep *) wire fc_eq_lo = &fc_eq_g[(FC_NGRP/2)-1:0];
+(* keep *) wire fc_eq_hi = &fc_eq_g[FC_NGRP-1:(FC_NGRP/2)];
 
 always_comb
 begin:blk1
@@ -447,8 +511,6 @@ begin:blk1
         adr_ctr_nxt             = adr_ctr_ff;
         fetch_start_nxt         = fetch_start_ff;
         fetch_wrap_nxt          = fetch_wrap_ff;
-        o_wb_cyc_nxt            = o_wb_cyc_ff;
-        o_wb_stb_nxt            = o_wb_stb_ff;
         o_wb_adr_nxt            = o_wb_adr_ff;
         o_wb_dat_nxt            = o_wb_dat_ff;
         o_wb_cti_nxt            = o_wb_cti_ff;
@@ -487,7 +549,7 @@ begin:blk1
 
         IDLE:
         begin
-                `arm925t_kill_access;
+                kill_bus_payload();
 
 
 
@@ -519,16 +581,12 @@ begin:blk1
                         if ( !i_cache_en )
                         begin
                                         state_nxt       = UNCACHEABLE;
-                                        o_wb_stb_nxt    = 1'd1;
-                                        o_wb_cyc_nxt    = 1'd1;
                                         // ARM925T: translated address, as in arm925t_dcache_fsm.
                                         o_wb_adr_nxt    = i_phy_addr;
                                         o_wb_dat_nxt    = i_din;
                                         o_wb_wen_nxt    = i_wr;
                                         o_wb_sel_nxt    = i_ben;
                                         o_wb_cti_nxt    = CTI_EOB;
-                                
-
                         end
                         else if ( i_cacheable )
                         begin
@@ -612,8 +670,6 @@ begin:blk1
         begin
                 o_hold          = 1'd1;
                 state_nxt       = UNCACHEABLE;
-                o_wb_stb_nxt    = 1'd1;
-                o_wb_cyc_nxt    = 1'd1;
                 o_wb_adr_nxt    = i_phy_addr;
                 o_wb_dat_nxt    = i_din;
                 o_wb_wen_nxt    = i_wr;
@@ -631,7 +687,7 @@ begin:blk1
                         // ARM925T: complete in UNC_DONE (registered response).
                         state_nxt       = UNC_DONE;
 
-                        `arm925t_kill_access;
+                        kill_bus_payload();
                 end
         end
 
@@ -643,35 +699,36 @@ begin:blk1
                 o_fsr[3:0]      = TERMINAL_EXCEPTION;
         end
 
-        CLEAN_SINGLE: // Clean single cache line
+        CLEAN_SINGLE: // Clean single cache line (unreachable when cache_dirty == 0)
         begin
-                o_err2 = i_rd || i_wr ? 1'd1 : 1'd0;
-
-                // Generate address
-                adr_ctr_nxt = take ? adr_ctr_inc : adr_ctr_ff;
-
-                if ( take ? beat_inc_ok : beat_cur_ok )
+                if ( cache_dirty )
                 begin
-                        // Sync up with memory. Use PA in cache tag itself.
-                        o_wb_cyc_nxt = 1'd1;
-                        o_wb_stb_nxt = 1'd1;
-                        o_wb_wen_nxt = 1'd1;
-                        o_wb_dat_nxt = take ? clean_single_d(cache_line, adr_ctr_inc) : clean_single_d(cache_line, adr_ctr_ff);
-                        o_wb_adr_nxt = take ? wb_adr_inc : wb_adr_cur;
-                        o_wb_cti_nxt = take ? cti_inc : cti_cur;
-                        o_wb_sel_nxt = 4'b1111;
+                        o_err2 = i_rd || i_wr ? 1'd1 : 1'd0;
+                        adr_ctr_nxt = take ? adr_ctr_inc : adr_ctr_ff;
+
+                        if ( take ? beat_inc_ok : beat_cur_ok )
+                        begin
+                                o_wb_wen_nxt = 1'd1;
+                                o_wb_dat_nxt = take ? clean_single_d(cache_line, adr_ctr_inc) : clean_single_d(cache_line, adr_ctr_ff);
+                                o_wb_adr_nxt = take ? wb_adr_inc : wb_adr_cur;
+                                o_wb_cti_nxt = take ? cti_inc : cti_cur;
+                                o_wb_sel_nxt = 4'b1111;
+                        end
+                        else
+                        begin
+                                kill_bus_payload();
+                                state_nxt = IDLE;
+
+                                o_cache_tag_wr_en                      = 1'd1;
+                                o_cache_tag[`ARM925T_CACHE_TAG__TAG]   = cache_tag[`ARM925T_CACHE_TAG__TAG];
+                                o_cache_tag_dirty                      = 1'd0;
+                                o_cache_tag[`ARM925T_CACHE_TAG__PA]    = cache_tag[`ARM925T_CACHE_TAG__PA];
+                        end
                 end
                 else
                 begin
-                        // Move to wait state
-                        `arm925t_kill_access;
+                        kill_bus_payload();
                         state_nxt = IDLE;
-
-                        // Update tag. Remove dirty bit.
-                        o_cache_tag_wr_en                      = 1'd1; // Implicitly sets valid (redundant).
-                        o_cache_tag[`ARM925T_CACHE_TAG__TAG]       = cache_tag[`ARM925T_CACHE_TAG__TAG]; // Preserve.
-                        o_cache_tag_dirty                      = 1'd0;
-                        o_cache_tag[`ARM925T_CACHE_TAG__PA]        = cache_tag[`ARM925T_CACHE_TAG__PA]; // Preserve.
                 end
         end
 
@@ -698,24 +755,23 @@ begin:blk1
 
                 if (take ? beat_inc_ok : beat_cur_ok)
                 begin
-                        `arm925t_wb_prpr_read(take ? fetch_adr_inc : fetch_adr_cur, take ? cti_inc : cti_cur);
+                        o_wb_wen_nxt = 1'b0;
+                        o_wb_sel_nxt = 4'b1111;
+                        o_wb_adr_nxt = take ? fetch_adr_inc : fetch_adr_cur;
+                        o_wb_cti_nxt = take ? cti_inc : cti_cur;
+                        o_wb_dat_nxt = 32'b0;
                 end
                 else
                 begin
-                        `arm925t_kill_access;
+                        kill_bus_payload();
                         state_nxt = FILL_COMPLETE;
                 end
         end
 
         FILL_COMPLETE:
         begin
-                // The error is sticky across ALL beats. Provisional FIFO
-                // entries become precise prefetch aborts (instruction aborts), including when the
-                // fetch PC has moved beyond this line. Redirects discard them
-                // using the normal pipeline clear priority.
-                // No provisional word available: abort the held lookup here.
-                o_err = fill_fault_ff && (i_rd || i_wr) &&
-                        i_address[31:$clog2(CACHE_LINE)] == address[31:$clog2(CACHE_LINE)];
+                // Balanced 2-LUT XNOR line comparison cuts 1 LUT off address -> retry_pred -> u_predict.
+                o_err = fill_fault_ff && (i_rd || i_wr) && fc_eq_lo && fc_eq_hi;
                 o_err2 = !o_err && (i_rd || i_wr) &&
                          !(fill_ready_ff && !fill_fault_ff && i_rd && !i_wr && !wr &&
                            !i_busy && !i_fault && i_cache_en && i_cacheable &&
@@ -790,8 +846,6 @@ begin:blk1
                 tmp                     = 'x;
                 state_nxt               = 'x;
                 adr_ctr_nxt             = 'x;
-                o_wb_cyc_nxt            = 'x;
-                o_wb_stb_nxt            = 'x;
                 o_wb_adr_nxt            = 'x;
                 o_wb_dat_nxt            = 'x;
                 o_wb_cti_nxt            = 'x;

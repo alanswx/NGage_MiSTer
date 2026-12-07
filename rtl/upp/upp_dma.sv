@@ -146,6 +146,9 @@ module upp_dma #(
 	// the master port
 	logic          p_busy;
 	logic [EW-1:0] p_e;
+	logic [1:0]    p_src_lo;
+	logic [2:0]    p_fill, p_en;
+	logic [31:0]   p_rmask, p_ebuf;
 	logic [EW-1:0] rr;                   // round-robin start
 
 	// the loader: picks a requested channel and a free engine, reads src/dst/count
@@ -251,31 +254,36 @@ module upp_dma #(
 		// ---- the master port ----
 		if (!p_busy) begin
 			if (grant_any && !m_cyc) begin
-				p_busy  <= 1'b1;
-				p_e     <= grant_e;
-				rr      <= (grant_e == EW'(ENGINES - 1)) ? '0 : grant_e + 1'd1;
-				m_cyc   <= 1'b1;
-				m_we    <= ewe[grant_e];
-				m_adr   <= eadr[grant_e];
-				m_dat_o <= edat[grant_e];
-				m_sel   <= esel[grant_e];
+				p_busy   <= 1'b1;
+				p_e      <= grant_e;
+				p_src_lo <= esrc[grant_e][1:0];
+				p_fill   <= efill[grant_e];
+				p_en     <= en[grant_e];
+				p_rmask  <= (en[grant_e] == 3'd4) ? 32'hFFFF_FFFF : (32'd1 << {en[grant_e], 3'b000}) - 32'd1;
+				p_ebuf   <= ebuf[grant_e];
+				rr       <= (grant_e == EW'(ENGINES - 1)) ? '0 : grant_e + 1'd1;
+				m_cyc    <= 1'b1;
+				m_we     <= ewe[grant_e];
+				m_adr    <= eadr[grant_e];
+				m_dat_o  <= edat[grant_e];
+				m_sel    <= esel[grant_e];
 			end
 		end else if (m_ack || m_err) begin
 			logic [31:0] rb;
 			m_cyc    <= 1'b0;
 			p_busy   <= 1'b0;
 			est[p_e] <= E_RUN;
-			if (ewe[p_e]) begin
-				ebuf[p_e]  <= ebuf[p_e] >> {en[p_e], 3'b000};
-				efill[p_e] <= efill[p_e] - en[p_e];
-				if (edinc[p_e]) edst[p_e] <= edst[p_e] + 32'(en[p_e]);
+			if (m_we) begin
+				ebuf[p_e]  <= p_ebuf >> {p_en, 3'b000};
+				efill[p_e] <= p_fill - p_en;
+				if (edinc[p_e]) edst[p_e] <= edst[p_e] + 32'(p_en);
 			end else begin
-				rb = m_err ? 32'd0 : m_dat_i >> {esrc[p_e][1:0], 3'b000};
-				rb = rb & ((en[p_e] == 3'd4) ? 32'hFFFF_FFFF : (32'd1 << {en[p_e], 3'b000}) - 32'd1);
-				ebuf[p_e]  <= ebuf[p_e] | (rb << {efill[p_e], 3'b000});
-				efill[p_e] <= efill[p_e] + en[p_e];
+				rb = m_err ? 32'd0 : (m_dat_i >> {p_src_lo, 3'b000});
+				rb = rb & p_rmask;
+				ebuf[p_e]  <= p_ebuf | (rb << {p_fill, 3'b000});
+				efill[p_e] <= p_fill + p_en;
 				eleft[p_e] <= eleft[p_e] - 33'd1;
-				if (esinc[p_e]) esrc[p_e] <= esrc[p_e] + 32'(en[p_e]);
+				if (esinc[p_e]) esrc[p_e] <= esrc[p_e] + 32'(p_en);
 			end
 		end
 

@@ -206,7 +206,7 @@ module mmc_card #(
 	logic         rx_on, rx_done;
 	// the frame's checks, a clock after it is in; the command is decoded then
 	logic         rx_dec;
-	logic         p_ok, p_crc, p_rd_oor, p_rd_cross, p_wr_oor;
+	logic         p_ok, p_crc, p_rd_oor, p_rd_cross, p_wr_oor, p_addressed;
 
 	// response transmitter
 	localparam logic [1:0] T_IDLE = 2'd0;
@@ -374,8 +374,20 @@ module mmc_card #(
 
 	logic [60:0] bk_in, bk_q;
 	logic  [1:0] settle;
-	wire         bk_chg = (bk_in != bk_q) || bk_touch;
-	wire         bk_ok  = settle == 2'd0 && !bk_chg;
+	(* keep *) logic [20:0] bk_diff_g;
+	always_comb begin
+		for (int g = 0; g < 20; g++)
+			bk_diff_g[g] = (bk_in[3 * g +: 3] != bk_q[3 * g +: 3]);
+		bk_diff_g[20] = (bk_in[60] != bk_q[60]);
+	end
+	(* keep *) wire [3:0] bk_neq_grp = {
+		(|bk_diff_g[20:18]) || bk_touch,
+		|bk_diff_g[17:12],
+		|bk_diff_g[11:6],
+		|bk_diff_g[5:0]
+	};
+	wire                    bk_chg = |bk_neq_grp;
+	(* keep, maxfan = 16 *) wire bk_ok = (settle == 2'd0) && !(|bk_neq_grp);
 
 	function automatic logic [3:0] pick_slot(
 		input logic         is_multi,
@@ -481,8 +493,7 @@ module mmc_card #(
 		else if (settle != 2'd0) settle <= settle - 2'd1;
 	end
 
-	// ------------------------------------------------------------------
-	// Default registers for an image without a sidecar
+	(* keep *) wire fetch_ready_pre = d_state != D_IDLE && want_v && allow_fetch && h_state == H_IDLE && !h_done && l_state == L_READY;
 	// ------------------------------------------------------------------
 	logic  [2:0] def_mult;
 	logic [11:0] def_csize;
@@ -556,12 +567,14 @@ module mmc_card #(
 	logic        w_in_file;
 	logic  [3:0] w_m_hit;
 	logic  [3:0] h_m_match;
+	logic        bl_is_512 = 1'b1;
 
 	always_ff @(posedge clk) begin
 		f_one     <= {1'b0, d_addr[8:0]} + 10'd1;
 		f_next    <= {1'b0, d_addr[8:0]} + d_pos + 10'd2;
 		f_more    <= (d_pos + 10'd2 < bl);
 		d_last    <= (d_pos == bl - 10'd1);
+		bl_is_512 <= (bl == 10'd512);
 		w_q       <= mod3(w_sec[22:2]);
 		w_in_file <= ({9'd0, w_sec} < nblk);
 		for (int m = 0; m < 4; m++) begin
@@ -611,11 +624,12 @@ module mmc_card #(
 	always_ff @(posedge clk) begin
 		rx_dec <= rx_done;
 		if (rx_done) begin
-			p_ok       <= cmd_ok;
-			p_crc      <= crc_ok;
-			p_rd_oor   <= rd_end > cap;
-			p_rd_cross <= rd_cross;
-			p_wr_oor   <= {2'b00, cmd_arg} + 34'd512 > cap;
+			p_ok        <= cmd_ok;
+			p_crc       <= crc_ok;
+			p_rd_oor    <= rd_end > cap;
+			p_rd_cross  <= rd_cross;
+			p_wr_oor    <= {2'b00, cmd_arg} + 34'd512 > cap;
+			p_addressed <= addressed;
 		end
 	end
 
@@ -790,7 +804,7 @@ module mmc_card #(
 		end
 		// aligned 4 KB chunks for CMD18 (clamped to nblk), single sectors in
 		// reserved metadata slots 12..15 for CMD17
-		if (d_state != D_IDLE && bk_ok && want_v && allow_fetch && h_state == H_IDLE && !h_done && l_state == L_READY) begin
+		if (fetch_ready_pre && bk_ok) begin
 			bk_touch <= 1'b1;
 			if (want_oor) begin
 				if (d_multi) begin
@@ -1072,7 +1086,7 @@ module mmc_card #(
 					end
 					6'd4: if (st != ST_STBY) illegal();
 					6'd7: begin
-						if (addressed && rca != 16'd0) begin
+						if (p_addressed && rca != 16'd0) begin
 							if (st == ST_STBY) begin
 								respond_r1(32'd0);
 								st <= ST_TRAN;
@@ -1095,7 +1109,7 @@ module mmc_card #(
 					end
 					6'd9, 6'd10: begin
 						if (st == ST_STBY) begin
-							if (addressed)
+							if (p_addressed)
 								respond({2'b00, 6'h3F, cmd_idx == 6'd9 ? csd[127:1] : cid[127:1], 1'b1}, 8'd136, 7'(NCR));
 						end else illegal();
 					end
@@ -1118,7 +1132,7 @@ module mmc_card #(
 					end
 					6'd13: begin
 						if (st >= ST_STBY && st <= ST_DIS) begin
-							if (addressed) respond_r1(32'd0);
+							if (p_addressed) respond_r1(32'd0);
 						end else illegal();
 					end
 					6'd15: begin
@@ -1162,7 +1176,7 @@ module mmc_card #(
 						if (st == ST_TRAN && ccc[4]) begin
 							if (write_protected) begin
 								respond_r1(32'd1 << E_WP);
-							end else if (bl != 10'd512) begin
+							end else if (!bl_is_512) begin
 								respond_r1(32'd1 << E_BLOCK_LEN);
 							end else if (cmd_arg[8:0] != 9'd0) begin
 								respond_r1(32'd1 << E_MISALIGN);

@@ -69,13 +69,22 @@ module arm925t_decode  (
     // candidates.
     input logic [5:0] i_next_load_tag,
     input logic [1:0] i_next_load_valid,
+    input logic i_done_forward,
+    input logic i_a_pass_ok,
+    input logic [1:0] i_forward_advance_pair,
+    input logic [2:0][1:0][1:0] i_forward_write_pair,
+    input logic [2:0][1:0] i_forward_load_pair,
+    input logic [1:0][1:0] i_next_load_valid_pair,
     output logic o_load_wait,
     // Tags/eligibility of the producers that will exist after this edge.
     input logic [1:0][1:0][5:0] i_forward_tag, i_advance_tag,
+    input logic [1:0][5:0] i_advance_a_tag, i_advance_skid_tag,
+    input logic i_advance_skid,
     input logic i_forward_advance,
     input logic [1:0][1:0] i_forward_write,
     input logic [1:0] i_forward_load,
-    (* dont_retime *) output logic [3:0][4:0] o_forward_grant,
+    (* dont_retime, maxfan = 16 *) output logic [3:0][4:0] o_forward_grant,
+    (* preserve, dont_retime *) output logic [3:0][1:0] o_rot1_sel,
     (* dont_retime *) output logic [3:0][1:0][1:0] o_forward_match,
     output logic [3:0] o_early,
     // The S-entry instruction writes a register it also reads (ldr r2,[r2],
@@ -92,6 +101,7 @@ module arm925t_decode  (
     output logic [3:0][1:0] o_tag_class,   // {tag is the PSR, tag is the PC} per source, beside issued
     output logic [18:0] o_shift_pre,   // SHIFT_PRE: {type, amount, rotate amount, register};
                                        // [18:16] operand 1 immediate / PC / PSR (OP1_PRE)
+    output logic [31:0] o_op1_const,
     output logic [3:0] o_kind, o_condition,
     output logic [3:0][5:0] o_tag,
     output logic [3:0] o_used,
@@ -124,7 +134,8 @@ module arm925t_decode  (
         logic [31:0] pc, ins, pc_base, next_pc, pred_target;
         logic [15:0] raw, list, rest;
         logic [4:0] mode, nregs;
-        logic [3:0] first;
+        logic [2:0] m_enc;
+        logic [3:0] first, kind;
         logic thumb, fault, und, align_pc, half_branch, paired;
         logic predicted, pred_hit;
         logic [1:0] pred_state, pred_kind;
@@ -144,6 +155,8 @@ module arm925t_decode  (
         logic [15:0] remaining;
         logic [3:0] transfer_reg;
         logic signed [7:0] offset, wb_offset;
+        logic [4:0] blk_mode;
+        logic blk_w1_cfg, blk_u2_cfg, fence_cfg;
     } decoded_t;
     typedef struct packed {
         logic valid, thumb;
@@ -153,24 +166,67 @@ module arm925t_decode  (
         logic [1:0] action;
     } redirect_t;
     (* dont_retime *) redirect_t redirect_ff;
+    (* preserve *) logic redirect_valid_fetch_ff;
     (* dont_retime *) logic redirect_in_d2;
     (* dont_retime, ramstyle = "logic" *) packet_t d1[0:1];
     (* dont_retime *) logic tail;
-    (* dont_retime *) logic [1:0] head_select;
+    (* preserve, dont_retime *) logic [7:0][1:0] head_sel_rep;
     (* dont_retime *) logic [1:0] count;
     (* dont_retime *) logic d2_valid, out_valid;
+    (* preserve, dont_retime *) logic [3:0] out_valid_rep;
     (* dont_retime *) decoded_t d2_q, issued;
+    typedef struct packed {
+        logic first, last;
+        logic [4:0] left;
+        logic writes1;
+        logic [15:0] remaining;
+        logic [3:0] transfer_reg;
+        logic signed [7:0] offset;
+        logic [5:0] tag3, dest0;
+        logic used0, used2;
+    } d2_blk_t;
+    (* preserve, dont_retime *) d2_blk_t d2_blk;
+    (* preserve, dont_retime, maxfan = 24 *) logic [3:0][5:0] d2_rf_tag;
+    (* dont_retime *) logic d2_redirected;
+    /* verilator lint_off UNUSEDSIGNAL */
+    function automatic d2_blk_t blk_of(input decoded_t r);
+        blk_of = '{first: r.first, last: r.last, left: r.left, writes1: r.writes[1],
+                   remaining: r.remaining, transfer_reg: r.transfer_reg, offset: r.offset,
+                   tag3: r.tag[3], dest0: r.dest[0], used0: r.used[0], used2: r.used[2]};
+    endfunction
+    /* verilator lint_on UNUSEDSIGNAL */
+    wire unused_d2q = &{1'b0, d2_q.p, d2_q.first, d2_q.last, d2_q.left, d2_q.writes[1],
+                        d2_q.remaining, d2_q.transfer_reg, d2_q.offset, d2_q.tag[3],
+                        d2_q.dest[0], d2_q.used[0], d2_q.used[2], d2_q.redirected};
     decoded_t d2;   // D2's record: d2_q, with its packet from the owned bank (D2_BANKS)
     (* dont_retime *) packet_t d2_bank [0:1];
-    (* dont_retime, maxfan = 32 *) logic d2_owner;
+    logic d2_owner;
     always_comb begin
         d2=d2_q;
         d2.p=d2_bank[d2_owner];
+        d2.first=d2_blk.first; d2.last=d2_blk.last; d2.left=d2_blk.left;
+        d2.writes[1]=d2_blk.writes1; d2.remaining=d2_blk.remaining;
+        d2.transfer_reg=d2_blk.transfer_reg; d2.offset=d2_blk.offset;
+        d2.tag[3]=d2_blk.tag3; d2.dest[0]=d2_blk.dest0;
+        d2.used[0]=d2_blk.used0; d2.used[2]=d2_blk.used2;
+        d2.redirected=d2_redirected;
     end
     always_ff @(posedge i_clk) d2_bank[!d2_owner]<=admitted.p;
     (* dont_retime *) logic [3:0][31:0] values;
-    (* dont_retime *) logic [3:0][2:0] write_through_match;
+    (* preserve, dont_retime *) logic [3:0][3:0][1:0] write_through_sel;
     (* dont_retime *) logic [2:0][31:0] write_through_data;
+    typedef struct packed {
+        logic [3:0][5:0] tag;
+        logic [3:0] used, early;
+        logic [1:0][5:0] dest;
+        logic [1:0] writes;
+    } d2_haz_t;
+    (* preserve, dont_retime *) d2_haz_t d2_haz;
+    /* verilator lint_off UNUSEDSIGNAL */
+    function automatic d2_haz_t haz_of(input decoded_t r);
+        haz_of = '{tag: r.tag, used: r.used, early: r.early, dest: r.dest, writes: r.writes};
+    endfunction
+    /* verilator lint_on UNUSEDSIGNAL */
     (* dont_retime *) logic matches_taken, matches_fallthrough;
     (* dont_retime *) logic previous_prefix, prefix_valid;
     (* dont_retime *) logic [31:0] previous_next_pc, prefix_target;
@@ -181,14 +237,19 @@ module arm925t_decode  (
     logic [15:0] reg_list, next_remaining;
     logic [3:0] next_register;
     logic [31:0] suffix_base;
-    logic [4:0] transfer_mode;
+    logic [2:0] transfer_m_enc;
     logic [3:0][31:0] raw_values;
-    logic push, pop, accept, shortcut, fast_select, new_d2, late_redirect, step, kill_younger, taken_match, fallthrough_match;
+    logic push, pop, accept, shortcut, new_d2, late_redirect, step, kill_younger, taken_match, fallthrough_match;
+    (* keep, maxfan = 24 *) logic fast_select;
     logic [3:0] early_used, early_hazard;
     logic load_hazard;
     (* dont_retime *) logic fenced;
     logic unused;
-    assign unused = &{1'b0, expanded[33:32], issued.left, issued.remaining, issued.redirected, i_rf_value, fast_arm_twos[31], fast_thumb_twos[31]};
+    assign unused = &{1'b0, expanded[33:32], issued.left, issued.remaining, issued.redirected,
+        issued.blk_mode, issued.blk_w1_cfg, issued.blk_u2_cfg, issued.fence_cfg, issued.p.m_enc, i_rf_value,
+        fast_arm_twos[31], fast_thumb_twos[31], i_forward_advance, i_forward_write, i_forward_load,
+        i_next_load_tag, i_next_load_valid_pair[0][0], i_next_load_valid_pair[1][0],
+        i_advance_tag[0]};
 
     // Three small truth tables and a carry-save reduction avoid four serial
     // carry-propagating population-count additions after the queue mux.
@@ -280,47 +341,80 @@ module arm925t_decode  (
         r[1]=!(|q[1:0]);
         r[0]=!(r[1]?q[2]:q[0]); return r;
     endfunction
-    function automatic [5:0] bank(input logic [4:0] r, mode);
-        logic [5:0] result;
-        result={1'b0,r};
-        if (r==27) begin
-            case (mode)
-                5'h11:result=35; 5'h12:result=36; 5'h13:result=37;
-                5'h1b:result=38; 5'h17:result=39; default:result=17;
-            endcase
-        end else if (r>=8 && r<=14 && mode==5'h11) result={1'b0,r}+6'd10;
-        else if (r==13 || r==14) begin
-            case (mode)
-                5'h12:result={1'b0,r}+6'd12; 5'h13:result={1'b0,r}+6'd14;
-                5'h1b:result={1'b0,r}+6'd16; 5'h17:result={1'b0,r}+6'd18;
-                default:;
-            endcase
-        end
-        return result;
+    function automatic [2:0] mode_enc(input logic [4:0] mode);
+        case (mode)
+            5'h11: return 3'd1;
+            5'h12: return 3'd2;
+            5'h13: return 3'd3;
+            5'h1b: return 3'd4;
+            5'h17: return 3'd5;
+            default: return 3'd0;
+        endcase
     endfunction
-    function automatic [3:0] classify(input logic [31:0] ins,
-        input logic [4:0] raw_class, input logic thumb, und, user_mode, empty_list);
+    // 7-input 1-ALM bank mapper using 3-bit pre-encoded mode (replaces 9-input 3-LUT bank()).
+    function automatic [5:0] bank4(input logic [3:0] r, input logic [2:0] m_enc);
+        if (m_enc == 3'd1 && r >= 4'd8 && r <= 4'd14)
+            return {2'b0, r} + 6'd10;
+        else if (m_enc >= 3'd2 && (r == 4'd13 || r == 4'd14))
+            return {2'b0, r} + {2'b0, m_enc, 1'b0} + 6'd8;
+        else
+            return {2'b0, r};
+    endfunction
+    function automatic [5:0] bank_spsr(input logic [2:0] m_enc);
+        return (m_enc == 3'd0) ? 6'd17 : (6'd34 + {3'd0, m_enc});
+    endfunction
+    // Split ARM classifier into parallel independent cones (arm_khi, arm_k00_imm, arm_k00_reg)
+    // so 16-bit arm_empty_list never enters the DP/MUL/MEM/MSR k_00 cone (saves 3 LUT levels).
+    /* verilator lint_off UNUSEDSIGNAL */
+    function automatic [3:0] classify_arm_khi(input logic [31:0] ins, input logic empty_list, input logic [4:0] mode);
+        case (ins[27:25])
+            3'b111:  return ins[24] ? K_SWI : ((ins[4] && ins[11:8]==4'hf && mode != 5'h10) ? K_CP : K_UND);
+            3'b101:  return K_BRANCH;
+            3'b100:  return empty_list ? K_UND : K_BLOCK;
+            3'b011:  return ins[4] ? K_UND : K_MEM;
+            3'b010:  return K_MEM;
+            default: return K_UND;
+        endcase
+    endfunction
+    function automatic [3:0] classify_arm_k00_imm(input logic [31:0] ins);
+        if ((ins & 32'h0fb0f000) == 32'h0320f000) return K_MSR;
+        else if (!(!ins[20] && ins[24:23] == 2'b10)) return K_DP;
+        else return K_UND;
+    endfunction
+    function automatic [3:0] classify_arm_k00_reg(input logic [31:0] ins);
         logic [3:0] k;
-        k=K_UND;
-        if (ins[27:24]==4'hf) k=K_SWI;
-        else if (ins[27:25]==3'b101) k=K_BRANCH;
-        else if (ins[27:25]==3'b100) k=K_BLOCK;
-        else if (ins[27:26]==2'b01 && !(ins[25]&&ins[4])) k=K_MEM;
-        else if ((ins&32'h0fc000f0)==32'h00000090) k=K_MUL;
-        else if ((ins&32'h0f8000f0)==32'h00800090) k=K_MULL;
-        else if ((ins&32'h0fb00ff0)==32'h01000090) k=K_SWP;
-        else if ((ins&32'h0ffffff0)==32'h012fff10) k=K_BX;
-        else if ((ins&32'h0fbf0fff)==32'h010f0000) k=K_MRS;
-        else if ((ins&32'h0fb0fff0)==32'h0120f000 || (ins&32'h0fb0f000)==32'h0320f000) k=K_MSR;
-        else if (ins[27:24]==4'he && ins[4] && ins[11:8]==4'hf) k=user_mode?K_UND:K_CP;
-        else if (ins[27:25]==0 && ins[7] && ins[4] && ins[6:5]!=0) k=K_MEM;
-        else if (ins[27:26]==0 && !(ins[7]&&ins[4]&&!ins[25]) && !(!ins[20]&&ins[24:23]==2'b10)) k=K_DP;
-        if (thumb && raw_class==5'b11110) k=K_BL_PREFIX;
-        if (thumb && raw_class==5'b11111) k=K_BL_SUFFIX;
-        if (und || (!thumb&&ins[31:28]==4'hf) ||
-            (k==K_MEM&&ins[27:26]==0&&!ins[20]&&ins[6]) ||
-            (thumb&&raw_class==5'b11101) || (k==K_BLOCK&&empty_list)) k=K_UND;
+        k = K_UND;
+        if ((ins & 32'h0fc000f0) == 32'h00000090) k = K_MUL;
+        else if ((ins & 32'h0f8000f0) == 32'h00800090) k = K_MULL;
+        else if ((ins & 32'h0fb00ff0) == 32'h01000090) k = K_SWP;
+        else if ((ins & 32'h0ffffff0) == 32'h012fff10) k = K_BX;
+        else if ((ins & 32'h0fbf0fff) == 32'h010f0000) k = K_MRS;
+        else if ((ins & 32'h0fb0fff0) == 32'h0120f000) k = K_MSR;
+        else if (ins[7] && ins[4] && ins[6:5] != 0) k = (!ins[20] && ins[6]) ? K_UND : K_MEM;
+        else if (!(ins[7] && ins[4]) && !(!ins[20] && ins[24:23] == 2'b10)) k = K_DP;
         return k;
+    endfunction
+    /* verilator lint_on UNUSEDSIGNAL */
+    // Direct 16-bit Thumb classifier (runs in parallel with arm925t_mode_decoder
+    // before d1[0..1], removing 6 LUT levels of post-queue classify on d1 -> d2).
+    function automatic [3:0] classify_thumb(input logic [15:0] w);
+        if (w[15:12] == 4'b1111)      return w[11] ? K_BL_SUFFIX : K_BL_PREFIX;
+        else if (w[15:12] == 4'b1110) return w[11] ? K_UND : K_BRANCH;
+        else if (w[15:12] == 4'b1101) return w[11:8] == 4'b1111 ? K_SWI :
+                                             w[11:8] == 4'b1110 ? K_UND : K_BRANCH;
+        else if (w[15:12] == 4'b1100) return w[7:0] == 8'd0 ? K_UND : K_BLOCK;
+        else if (w[15:12] == 4'b1011) return w[11:8] == 4'b0000 ? K_DP :
+                                             w[10:9] == 2'b10 ? (w[8:0] == 9'd0 ? K_UND : K_BLOCK) : K_UND;
+        else if (w[15:12] == 4'b1010) return K_DP;
+        else if (w[15:13] == 3'b100)  return K_MEM;
+        else if (w[15:13] == 3'b011)  return K_MEM;
+        else if (w[15:12] == 4'b0101) return K_MEM;
+        else if (w[15:11] == 5'b01001) return K_MEM;
+        else if (w[15:10] == 6'b010001) begin
+            if (w[9:8] == 2'b11) return (!w[7] && w[2:0] == 3'b000) ? K_BX : K_UND;
+            else return K_DP;
+        end else if (w[15:10] == 6'b010000) return w[9:6] == 4'b1101 ? K_MUL : K_DP;
+        else return K_DP;
     endfunction
 
     // A suffix is kept as its own architectural record. Paired target
@@ -331,6 +425,13 @@ module arm925t_decode  (
         .o_instruction(expanded),.o_und(thumb_und),.o_force32_align(thumb_align),
         .o_instruction_valid(),.o_irq(),.o_fiq()
     );
+    (* keep *) wire arm_empty_list = (i_word[15:0] == 16'd0);
+    (* keep *) wire [3:0] arm_khi     = classify_arm_khi(i_word, arm_empty_list, i_mode);
+    (* keep *) wire [3:0] arm_k00_imm = classify_arm_k00_imm(i_word);
+    (* keep *) wire [3:0] arm_k00_reg = classify_arm_k00_reg(i_word);
+    (* keep *) wire [3:0] arm_kind_eff = (i_word[31:28] == 4'hf) ? K_UND :
+        (i_word[27:26] != 2'b00) ? arm_khi : (i_word[25] ? arm_k00_imm : arm_k00_reg);
+    (* keep *) wire [3:0] thumb_kind = classify_thumb(i_word[15:0]);
     always_comb begin
         // List extraction is parallel to Thumb expansion, not downstream of it.
         reg_list=i_word[15:0];
@@ -344,7 +445,7 @@ module arm925t_decode  (
         incoming.pc=i_pc; incoming.ins=expanded[31:0]; incoming.raw=i_word[15:0];
         incoming.pc_base=i_pc+(i_thumb?32'd4:32'd8);
         incoming.next_pc=i_pc+(i_thumb?32'd2:32'd4);
-        incoming.mode=i_mode;incoming.thumb=i_thumb;incoming.fault=i_fault;
+        incoming.mode=i_mode;incoming.m_enc=mode_enc(i_mode);incoming.thumb=i_thumb;incoming.fault=i_fault;
         incoming.und=thumb_und;incoming.align_pc=thumb_align;incoming.half_branch=expanded[34];
         incoming.list=reg_list;incoming.rest=clear_first(reg_list);
         incoming.nregs=popcount16(reg_list);incoming.first=first16(reg_list[14:0]);
@@ -352,13 +453,17 @@ module arm925t_decode  (
         incoming.predicted=i_predicted;incoming.pred_hit=i_pred_hit;incoming.pred_target=i_pred_target;
         incoming.pred_state=i_pred_state;incoming.pred_kind=i_pred_kind;
         incoming.ras_pointer=i_ras_pointer;incoming.ras_count=i_ras_count;
+        incoming.kind=i_thumb ? thumb_kind : arm_kind_eff;
     end
-    // Select finished local classifications, not the input of a deep shared
-    // classifier. Each queue slot is already a registered instruction.
-    (* keep *) wire [3:0] kind0=classify(d1[0].ins,d1[0].raw[15:11],d1[0].thumb,d1[0].und,d1[0].mode==5'h10,d1[0].nregs==0);
-    (* keep *) wire [3:0] kind1=classify(d1[1].ins,d1[1].raw[15:11],d1[1].thumb,d1[1].und,d1[1].mode==5'h10,d1[1].nregs==0);
-    assign front=(d1[0]&{$bits(packet_t){head_select[0]}})|
-                 (d1[1]&{$bits(packet_t){head_select[1]}});
+    always_comb begin : g_front_mux
+        localparam int PW = $bits(packet_t);
+        localparam int SL = (PW + 7) / 8;
+        logic [PW-1:0] p0, p1, pf;
+        p0 = d1[0]; p1 = d1[1];
+        for (int b = 0; b < PW; b++)
+            pf[b] = (p0[b] & head_sel_rep[b / SL][0]) | (p1[b] & head_sel_rep[b / SL][1]);
+        front = packet_t'(pf);
+    end
     // Complete sums in parallel; instruction classification only selects a
     // finished target and never selects the operands of its carry chain.
     (* keep *) wire [31:0] arm_target=front.pc_base+{{6{front.ins[23]}},front.ins[23:0],2'b0};
@@ -382,43 +487,46 @@ module arm925t_decode  (
         fast_branch=decoded_t'(0);
         fast_branch.p=incoming;
         fast_branch.p.ins=i_thumb?{4'he,4'ha,{13{i_word[10]}},i_word[10:0]}:i_word;
-        fast_branch.p.list=0;fast_branch.p.rest=0;fast_branch.p.nregs=0;fast_branch.p.first=0;
+        fast_branch.p.list=0;fast_branch.p.rest=0;fast_branch.p.nregs=0;fast_branch.p.first=0;fast_branch.p.kind=K_BRANCH;
         fast_branch.kind=K_BRANCH;fast_branch.condition=4'he;
-        fast_branch.dest[0]=bank(5'd14,i_mode);
+        fast_branch.dest[0]=bank4(4'd14,incoming.m_enc);
         fast_branch.writes[0]=!i_thumb&&i_word[24];
         fast_branch.first=1;fast_branch.last=1;fast_branch.direct=1;
         fast_branch.target=i_thumb?fast_thumb_sum:fast_arm_sum;
     end
     always_comb begin
         decoded=decoded_t'(0);decoded.p=front;
-        decoded.kind=(kind0&{4{head_select[0]}})|(kind1&{4{head_select[1]}});
+        decoded.kind=front.kind;
         decoded.condition=front.ins[31:28];
         if (decoded.kind==K_BL_PREFIX || decoded.kind==K_BL_SUFFIX ||
             (front.thumb&&decoded.kind==K_UND) || (!front.thumb&&front.ins[31:28]==4'hf)) decoded.condition=4'he;
         decoded.reg_shift=decoded.kind==K_DP&&!front.ins[25]&&front.ins[4];
-        decoded.tag[0]=bank({1'b0,front.ins[19:16]},front.mode);
-        decoded.tag[1]=bank({1'b0,front.ins[3:0]},front.mode);
-        decoded.tag[2]=bank(5'd27,front.mode);
-        decoded.tag[3]=bank({1'b0,front.ins[15:12]},front.mode);
+        decoded.tag[0]=bank4(front.ins[19:16],front.m_enc);
+        decoded.tag[1]=bank4(front.ins[3:0],front.m_enc);
+        decoded.tag[2]=bank_spsr(front.m_enc);
+        decoded.tag[3]=bank4(front.ins[15:12],front.m_enc);
         decoded.dest[0]=decoded.tag[3];decoded.dest[1]=decoded.tag[0];
         decoded.first=1;decoded.last=1;
         decoded.left=front.nregs;decoded.remaining=front.rest;decoded.transfer_reg=front.first;
         decoded.wb_offset=front.ins[23] ? $signed({1'b0,front.nregs,2'b0}) : -$signed({1'b0,front.nregs,2'b0});
         decoded.offset=front.ins[23] ? (front.ins[24]?8'sd4:8'sd0) : decoded.wb_offset+(front.ins[24]?8'sd0:8'sd4);
-        transfer_mode=front.ins[22]&&!(front.ins[20]&&front.list[15])?5'h10:front.mode;
+        transfer_m_enc=front.ins[22]&&!(front.ins[20]&&front.list[15])?3'd0:front.m_enc;
+        decoded.blk_mode={2'b0,transfer_m_enc};
+        decoded.blk_w1_cfg=front.ins[21]&&!(front.ins[20]&&front.list[front.ins[19:16]]);
+        decoded.blk_u2_cfg=front.ins[20]&&front.ins[22];
         case (decoded.kind)
             K_DP: begin
                 decoded.used[0]=front.ins[24:21]!=4'd13&&front.ins[24:21]!=4'd15;
                 decoded.used[1]=!front.ins[25];decoded.used[2]=decoded.reg_shift;
-                if (decoded.reg_shift) decoded.tag[2]=bank({1'b0,front.ins[11:8]},front.mode);
-                if (front.ins[20]&&front.ins[15:12]==15) begin decoded.tag[3]=bank(5'd27,front.mode);decoded.used[3]=1;end
+                if (decoded.reg_shift) decoded.tag[2]=bank4(front.ins[11:8],front.m_enc);
+                if (front.ins[20]&&front.ins[15:12]==15) begin decoded.tag[3]=bank_spsr(front.m_enc);decoded.used[3]=1;end
             end
             K_MRS:begin decoded.used[2]=1;if(!front.ins[22])decoded.tag[2]=6'd17;end
             K_MSR:begin decoded.used[1]=!front.ins[25];decoded.used[2]=front.ins[22];end
             K_BX:decoded.used[1]=1;
             K_MEM:begin decoded.used[0]=1;decoded.used[1]=front.ins[27:26]==1?front.ins[25]:!front.ins[22];decoded.used[3]=!front.ins[20];end
             K_BLOCK:begin
-                decoded.tag[3]=bank({1'b0,front.first},transfer_mode);
+                decoded.tag[3]=bank4(front.first,transfer_m_enc);
                 decoded.dest[0]=decoded.tag[3];decoded.used[0]=1;decoded.used[3]=!front.ins[20];
                 decoded.last=front.nregs==1;
                 decoded.used[2]=front.ins[20]&&front.ins[22]&&decoded.last&&front.first==15;
@@ -426,13 +534,13 @@ module arm925t_decode  (
             K_CP:decoded.used[3]=!front.ins[20];
             K_SWP:decoded.used=4'b0011;
             K_MUL,K_MULL:begin
-                decoded.tag[2]=bank({1'b0,front.ins[11:8]},front.mode);
+                decoded.tag[2]=bank4(front.ins[11:8],front.m_enc);
                 decoded.used=4'b0110;
                 if(front.ins[21])decoded.used=decoded.kind==K_MUL?4'b1110:4'b1111;
                 if(decoded.kind==K_MUL)decoded.dest[0]=decoded.tag[0];
             end
-            K_BRANCH,K_BL_PREFIX:decoded.dest[0]=bank(5'd14,front.mode);
-            K_BL_SUFFIX:begin decoded.tag[0]=bank(5'd14,front.mode);decoded.used[0]=!front.paired;decoded.dest[0]=decoded.tag[0];end
+            K_BRANCH,K_BL_PREFIX:decoded.dest[0]=bank4(4'd14,front.m_enc);
+            K_BL_SUFFIX:begin decoded.tag[0]=bank4(4'd14,front.m_enc);decoded.used[0]=!front.paired;decoded.dest[0]=decoded.tag[0];end
             default:;
         endcase
         // Architectural destinations, not merely populated decode lanes.
@@ -461,7 +569,9 @@ module arm925t_decode  (
                 decoded.early[2]=decoded.reg_shift;
             end
             K_MEM:begin
-                decoded.early[1]=decoded.used[1]&&front.ins[27:26]==1&&front.ins[11:4]!=0;
+                // AGU_PAR: A sums each base candidate with the record's own
+                // offset, so a register offset is read before the S/A edge.
+                decoded.early[1]=decoded.used[1];
             end
             K_MUL,K_MULL:decoded.early=4'b0110;
             default:;
@@ -480,6 +590,12 @@ module arm925t_decode  (
         // A fetch fault is one exception record, independent of the invalid
         // instruction bits. It cannot wait for operands or expand a block.
         if(front.fault)begin decoded.direct=0;decoded.used=0;decoded.early=0;decoded.writes=0;decoded.last=1;end
+        decoded.fence_cfg=front.fault||
+            (decoded.kind==K_CP&&(!front.ins[20]||front.ins[19:16]==7||front.ins[15:12]==15))||
+            (decoded.kind==K_MSR&&(front.ins[22]||front.ins[16]))||
+            decoded.kind==K_SWP||decoded.kind==K_SWI||decoded.kind==K_UND||
+            (decoded.kind==K_DP&&front.ins[20]&&decoded.dest[0]==15)||
+            (decoded.kind==K_BLOCK&&front.ins[22]&&front.ins[20]&&front.list[15]);
     end
     assign o_early=issued.early;
     (* dont_retime *) logic self_dep;
@@ -498,71 +614,139 @@ module arm925t_decode  (
             o_return_match[src]<=i_return_next_valid&&i_return_next_tag==
                 ((!out_valid||i_ready)?d2.tag[src]:issued.tag[src]);
     end
-    // Both identities are compared in parallel with completion. Keep the
-    // comparison nodes so synthesis cannot move the transition mux ahead
-    // of a six-bit equality again.
-    (* keep *) logic [1:0][3:0][1:0][1:0] d2_candidate_match, held_candidate_match;
+    // Both identities are compared in parallel with completion, and both
+    // done_forward=0 and done_forward=1 branches are evaluated ahead of the
+    // final 2:1 mux so request_live -> o_ack_fast -> done_forward sees one LUT.
+    // Compare both possible next-M owners (A vs skid) in parallel from registers
+    // before selecting by registered i_advance_skid, avoiding memory_state -> mux -> compare.
+    // Avoid sv2v packed-array runtime indexing (which infers 32:1 Mux trees),
+    // and keep held_new_m_a local in u_decode so CSE doesn't pull it into u_execute.
+    logic [3:0][1:0] d2_new_m_a, d2_new_m_skid, held_new_m_skid;
+    (* keep *) logic [3:0][1:0] held_new_m_a;
+    always_comb for(int src=0;src<4;src++)for(int lane=0;lane<2;lane++)begin
+        d2_new_m_a[src][lane]      = d2.tag[src]     == i_advance_a_tag[lane];
+        d2_new_m_skid[src][lane]   = d2.tag[src]     == i_advance_skid_tag[lane];
+        held_new_m_a[src][lane]    = issued.tag[src] == i_advance_a_tag[lane];
+        held_new_m_skid[src][lane] = issued.tag[src] == i_advance_skid_tag[lane];
+    end
+    (* keep *) logic [3:0][1:0][1:0] d2_cand0, d2_cand1, held_cand0, held_cand1;
     always_comb for(int src=0;src<4;src++)for(int prod=0;prod<2;prod++)for(int lane=0;lane<2;lane++)begin
-        d2_candidate_match[0][src][prod][lane]=d2.tag[src]==i_forward_tag[prod][lane];
-        d2_candidate_match[1][src][prod][lane]=d2.tag[src]==i_advance_tag[prod][lane];
-        held_candidate_match[0][src][prod][lane]=issued.tag[src]==i_forward_tag[prod][lane];
-        held_candidate_match[1][src][prod][lane]=issued.tag[src]==i_advance_tag[prod][lane];
+        d2_cand0[src][prod][lane]   = d2.tag[src]     == i_forward_tag[prod][lane];
+        d2_cand1[src][prod][lane]   = (prod==0) ? (i_advance_skid ? d2_new_m_skid[src][lane]   : d2_new_m_a[src][lane])   : (d2.tag[src]     == i_advance_tag[1][lane]);
+        held_cand0[src][prod][lane] = issued.tag[src] == i_forward_tag[prod][lane];
+        held_cand1[src][prod][lane] = (prod==0) ? (i_advance_skid ? held_new_m_skid[src][lane] : held_new_m_a[src][lane]) : (issued.tag[src] == i_advance_tag[1][lane]);
+    end
+    (* keep, maxfan = 16 *) wire step_ready_grant  = !out_valid_rep[0] || i_ready;
+    (* keep, maxfan = 16 *) wire step_ready_fmatch = !out_valid_rep[1] || i_ready;
+    (* keep *) logic [2:0][3:0][1:0][1:0] fmatch_d2_cand, fmatch_held_cand, fmatch_step_cand;
+    always_comb for(int c=0;c<3;c++)begin
+        logic adv;
+        adv = i_forward_advance_pair[(c != 0) ? 1 : 0];
+        for(int src=0;src<4;src++)for(int prod=0;prod<2;prod++)for(int lane=0;lane<2;lane++)begin
+            fmatch_d2_cand[c][src][prod][lane]   = d2.used[src]&&i_forward_write_pair[c][prod][lane]&&(adv ? d2_cand1[src][prod][lane]   : d2_cand0[src][prod][lane]);
+            fmatch_held_cand[c][src][prod][lane] = issued.used[src]&&i_forward_write_pair[c][prod][lane]&&(adv ? held_cand1[src][prod][lane] : held_cand0[src][prod][lane]);
+        end
+        fmatch_step_cand[c] = step_ready_fmatch ? fmatch_d2_cand[c] : fmatch_held_cand[c];
     end
     always_ff @(posedge i_clk)begin
         if(i_reset||i_flush)o_forward_match<=0;
-        else for(int src=0;src<4;src++)for(int prod=0;prod<2;prod++)for(int lane=0;lane<2;lane++)
-            if(!out_valid||i_ready)o_forward_match[src][prod][lane]<=d2.used[src]&&
-                i_forward_write[prod][lane]&&d2_candidate_match[i_forward_advance][src][prod][lane];
-            else o_forward_match[src][prod][lane]<=issued.used[src]&&
-                i_forward_write[prod][lane]&&held_candidate_match[i_forward_advance][src][prod][lane];
+        else o_forward_match<=!i_done_forward ? fmatch_step_cand[0] :
+            (i_a_pass_ok ? fmatch_step_cand[2] : fmatch_step_cand[1]);
     end
-    // Data grants are distinct from full age/pending matches. Resolve
-    // M's unavailable load and the lane priority before the D2/S edge.
-    // W's permission-qualified hit arrives on that SAME edge; the grant
-    // is the one that holds if W's load hits (a source whose producer's
-    // load has no accepted hit waits in S and never consumes the word).
-    logic [3:0][4:0] grant_next;
+    // Select d2 vs held by step_ready_grant FIRST (3-input LUT per candidate), so late
+    // (i_done_forward, i_a_pass_ok) enter 1 single 5-input half-ALM LUT on o_forward_grant|d.
+    (* keep *) logic [2:0][3:0][4:0] grant_d2_cand, grant_held_cand, grant_step_cand;
+    (* keep *) logic [2:0][1:0] rot1_d2_cand, rot1_held_cand;
+    (* keep *) logic [1:0] rot1_d2_mux, rot1_held_mux;
+    (* keep *) logic [3:0][4:0] o_forward_grant_d;
+    (* keep *) logic [3:0][1:0] o_rot1_sel_d;
     always_comb begin
-        logic [1:0][1:0] data_match;
-        logic seen;
-        grant_next='0;
-        for(int src=0;src<4;src++)begin
-            for(int prod=0;prod<2;prod++)for(int lane=0;lane<2;lane++)
-                data_match[prod][lane]=i_forward_write[prod][lane]&&
-                    ((!out_valid||i_ready)?d2.used[src]&&d2_candidate_match[i_forward_advance][src][prod][lane]:
-                                          issued.used[src]&&held_candidate_match[i_forward_advance][src][prod][lane])&&
-                    !(lane==0&&i_forward_load[prod]&&prod==0);
-            seen=0;
-            for(int rank=0;rank<4;rank++)begin
-                grant_next[src][rank]=data_match[rank/2][1-rank%2]&&!seen;
-                seen|=data_match[rank/2][1-rank%2];
+        logic [1:0][1:0] dm_d2, dm_held;
+        logic seen_d2, seen_held, adv;
+        grant_d2_cand='0; grant_held_cand='0;
+        rot1_d2_cand='0;  rot1_held_cand='0;
+        for(int c=0;c<3;c++)begin
+            adv = i_forward_advance_pair[(c != 0) ? 1 : 0];
+            for(int src=0;src<4;src++)begin
+                for(int prod=0;prod<2;prod++)for(int lane=0;lane<2;lane++)begin
+                    dm_d2[prod][lane]=i_forward_write_pair[c][prod][lane]&&d2.used[src]&&
+                        (adv ? d2_cand1[src][prod][lane] : d2_cand0[src][prod][lane])&&
+                        !(lane==0&&i_forward_load_pair[c][prod]&&prod==0);
+                    dm_held[prod][lane]=i_forward_write_pair[c][prod][lane]&&issued.used[src]&&
+                        (adv ? held_cand1[src][prod][lane] : held_cand0[src][prod][lane])&&
+                        !(lane==0&&i_forward_load_pair[c][prod]&&prod==0);
+                end
+                if(src==1)begin
+                    rot1_d2_cand[c]   = (i_reset||i_flush) ? 2'd0 :
+                                        dm_d2[0][1]        ? 2'd0 :
+                                        dm_d2[0][0]        ? 2'd1 :
+                                        dm_d2[1][1]        ? 2'd2 : 2'd3;
+                    rot1_held_cand[c] = (i_reset||i_flush) ? 2'd0 :
+                                        dm_held[0][1]      ? 2'd0 :
+                                        dm_held[0][0]      ? 2'd1 :
+                                        dm_held[1][1]      ? 2'd2 : 2'd3;
+                end
+                seen_d2=0; seen_held=0;
+                for(int rank=0;rank<4;rank++)begin
+                    grant_d2_cand[c][src][rank]=!(i_reset||i_flush)&&dm_d2[rank/2][1-rank%2]&&!seen_d2;
+                    seen_d2|=dm_d2[rank/2][1-rank%2];
+                    grant_held_cand[c][src][rank]=!(i_reset||i_flush)&&dm_held[rank/2][1-rank%2]&&!seen_held;
+                    seen_held|=dm_held[rank/2][1-rank%2];
+                end
+                grant_d2_cand[c][src][4]=(i_reset||i_flush)||!seen_d2;
+                grant_held_cand[c][src][4]=(i_reset||i_flush)||!seen_held;
             end
-            grant_next[src][4]=!seen;
+            grant_step_cand[c] = step_ready_grant ? grant_d2_cand[c] : grant_held_cand[c];
         end
+        rot1_d2_mux    = !i_done_forward ? rot1_d2_cand[0]    : (i_a_pass_ok ? rot1_d2_cand[2]    : rot1_d2_cand[1]);
+        rot1_held_mux  = !i_done_forward ? rot1_held_cand[0]  : (i_a_pass_ok ? rot1_held_cand[2]  : rot1_held_cand[1]);
+        o_forward_grant_d = !i_done_forward ? grant_step_cand[0] : (i_a_pass_ok ? grant_step_cand[2] : grant_step_cand[1]);
+        for(int q=0;q<4;q++)
+            o_rot1_sel_d[q] = (!out_valid_rep[q] || i_ready) ? rot1_d2_mux : rot1_held_mux;
     end
     always_ff @(posedge i_clk) begin
-        if(i_reset||i_flush)for(int src=0;src<4;src++)
-            o_forward_grant[src]<=5'b10000;
-        else o_forward_grant<=grant_next;
+        o_forward_grant <= o_forward_grant_d;
+        o_rot1_sel      <= o_rot1_sel_d;
     end
-    // Retain the latency separation when a backend hold compresses the
-    // relative positions of load and consumer. All comparisons terminate
-    // in the S-entry register; cache ACK never qualifies S admission.
-    logic load_wait_next;
-    // Producer 1 is the next M record, already represented by the two
-    // forwarding-tag candidates. Select their one-bit equality after W's
-    // completion decision instead of comparing a late six-bit tag mux.
+    // Cofactor o_load_wait wrt (i_ready, i_done_forward) so all 6-bit tag compares
+    // run from early flops (i_load_tag[1]=a_a_dest[0], i_load_tag[0]=d_dest[0]) and
+    // (i_ready, i_done_forward) meet in ONE single 6-LUT packed directly on o_load_wait|d.
+    (* keep *) logic lw_r0_df0, lw_r0_df1, lw_r1_df0, lw_r1_df1;
     always_comb begin
-        load_wait_next=0;
-        for(int src=0;src<4;src++)for(int prod=0;prod<2;prod++)
-            if(!out_valid||i_ready)load_wait_next|=d2.used[src]&&
-                (prod==0||d2.early[src])&&i_next_load_valid[prod]&&(prod==1 ? d2_candidate_match[i_forward_advance][src][0][0] : d2.tag[src]==i_next_load_tag);
-            else load_wait_next|=issued.used[src]&&
-                (prod==0||issued.early[src])&&i_next_load_valid[prod]&&(prod==1 ? held_candidate_match[i_forward_advance][src][0][0] : issued.tag[src]==i_next_load_tag);
+        logic adv0, adv1, d2_p0_r0, held_p0_r0, d2_p0_r1;
+        logic d2_p1_df0, d2_p1_df1, held_p1_df0, held_p1_df1;
+        logic [5:0] tag_r1;
+        adv0 = i_forward_advance_pair[0];
+        adv1 = i_forward_advance_pair[1];
+        tag_r1 = out_valid_rep[0] ? i_load_tag[0] : i_load_tag[1];
+        d2_p0_r0 = 1'b0; held_p0_r0 = 1'b0; d2_p0_r1 = 1'b0;
+        d2_p1_df0 = 1'b0; d2_p1_df1 = 1'b0; held_p1_df0 = 1'b0; held_p1_df1 = 1'b0;
+        for(int src=0;src<4;src++)begin
+            d2_p0_r0    |= d2.used[src]     && (d2.tag[src]     == i_load_tag[1]);
+            held_p0_r0  |= issued.used[src] && (issued.tag[src] == i_load_tag[1]);
+            d2_p0_r1    |= d2.used[src]     && (d2.tag[src]     == tag_r1);
+            d2_p1_df0   |= d2.used[src]     && d2.early[src]     && (adv0 ? d2_cand1[src][0][0]   : d2_cand0[src][0][0]);
+            d2_p1_df1   |= d2.used[src]     && d2.early[src]     && (adv1 ? d2_cand1[src][0][0]   : d2_cand0[src][0][0]);
+            held_p1_df0 |= issued.used[src] && issued.early[src] && (adv0 ? held_cand1[src][0][0] : held_cand0[src][0][0]);
+            held_p1_df1 |= issued.used[src] && issued.early[src] && (adv1 ? held_cand1[src][0][0] : held_cand0[src][0][0]);
+        end
+        lw_r0_df0 = !(i_reset||i_flush) && (
+            (i_next_load_valid[0]        && (!out_valid_rep[0] ? d2_p0_r0  : held_p0_r0)) ||
+            (i_next_load_valid_pair[0][1]&& (!out_valid_rep[0] ? d2_p1_df0 : held_p1_df0)));
+        lw_r0_df1 = !(i_reset||i_flush) && (
+            (i_next_load_valid[0]        && (!out_valid_rep[0] ? d2_p0_r0  : held_p0_r0)) ||
+            (i_next_load_valid_pair[1][1]&& (!out_valid_rep[0] ? d2_p1_df1 : held_p1_df1)));
+        lw_r1_df0 = !(i_reset||i_flush) && (
+            (i_next_load_valid[1]        && d2_p0_r1) ||
+            (i_next_load_valid_pair[0][1]&& d2_p1_df0));
+        lw_r1_df1 = !(i_reset||i_flush) && (
+            (i_next_load_valid[1]        && d2_p0_r1) ||
+            (i_next_load_valid_pair[1][1]&& d2_p1_df1));
     end
+    (* keep *) wire o_load_wait_d = i_ready ? (i_done_forward ? lw_r1_df1 : lw_r1_df0) :
+                                              (i_done_forward ? lw_r0_df1 : lw_r0_df0);
     always_ff @(posedge i_clk)
-        if(i_reset||i_flush)o_load_wait<=0;
-        else o_load_wait<=load_wait_next;
+        o_load_wait <= o_load_wait_d;
     assign next_remaining=clear_first(d2.remaining);
     assign next_register=first16(d2.remaining[14:0]);
     assign taken_match=d2.p.pred_target=={d2.target[31:1],d2.p.thumb};
@@ -575,51 +759,147 @@ module arm925t_decode  (
     assign shortcut=accept&&fast_select&&(!d2_valid||(step&&d2.last));
     assign push=accept&&!shortcut;
     // PAYLOAD_FREE: the same terms without kill_younger (or step's i_flush).
-    wire step_raw=d2_valid&&(!out_valid||i_ready_payload)&&!o_hazard&&(!redirect_ff.valid||redirect_in_d2);
-    wire d2_load=(count!=0||(i_valid&&count<2&&fast_select))&&(!d2_valid||(step_raw&&d2.last));
-    wire payload_en=!out_valid||i_ready_payload;
+    // Split hazard into two balanced cones (haz_lock_early vs haz_prod) and pre-factor
+    // d2_step_gate / redir_step_gate in parallel so d2_load_rep and redirect_ff.valid
+    // each see a single 6-LUT after haz_* instead of a 5-LUT chain.
+    wire step_ready = !out_valid_rep[2] || i_ready;
+    logic haz_lock_early, haz_prod;
+    (* keep *) wire d2_has_input = (count != 0) || (i_valid && fast_select);
+    (* keep *) wire d2_step_cond = d2_blk.last && (!redirect_ff.valid || redirect_in_d2) && (!out_valid_rep[2] || i_ready_payload);
+    wire d2_load = d2_has_input && (!d2_valid || (d2_step_cond && !haz_lock_early && !haz_prod));
+    (* keep, maxfan = 16 *) wire d2_load_rep = d2_load;
+    (* keep, maxfan = 12 *) wire payload_en=!out_valid_rep[3]||i_ready_payload;
+    (* keep, maxfan = 12 *) wire payload_en_val=!out_valid_rep[3]||i_ready_payload;
     wire d1_load=count<2;
     assign new_d2=pop||shortcut;
     assign admitted=fast_select?fast_branch:decoded;
     assign late_redirect=step&&d2.direct&&!d2.redirected&&(!d2.p.predicted||!taken_match);
     wire d2_late=d2_valid&&d2.direct&&!d2.redirected&&(!d2.p.predicted||!taken_match);
+    wire admit_has_new = !kill_younger && ((count != 0) || (accept && fast_select));
+    wire admit_unpred_dir = admitted.direct && !admitted.p.predicted;
+    wire step_h1 = !i_flush && d2_valid && (!redirect_ff.valid || redirect_in_d2) && step_ready;
+    (* keep *) wire rin_d2_h0 = !i_reset && admit_has_new && !d2_valid && admit_unpred_dir;
+    (* keep *) wire rin_d2_h1 = !i_reset && admit_has_new && (!d2_valid || (step_h1 && d2_blk.last)) &&
+                                admit_unpred_dir && !(step_h1 && d2_late);
+    (* keep *) wire d2_red_h0 = rin_d2_h0 ? 1'b1 : ((d2_has_input && !d2_valid) ? admitted.redirected : d2_redirected);
+    (* keep *) wire d2_red_h1 = rin_d2_h1 ? 1'b1 : ((d2_has_input && (!d2_valid || d2_step_cond)) ? admitted.redirected : d2_redirected);
+    (* keep *) wire redirect_in_d2_d = (!haz_lock_early && !haz_prod) ? rin_d2_h1 : rin_d2_h0;
+    (* keep *) wire d2_redirected_d  = (!haz_lock_early && !haz_prod) ? d2_red_h1 : d2_red_h0;
+    wire admit_redir = admit_has_new && admit_unpred_dir;
+    (* keep *) wire redir_no_d2     = !i_flush && !d2_valid && admit_redir;
+    (* keep *) wire redir_step_gate = !i_flush && d2_valid && (!redirect_ff.valid || redirect_in_d2) && (d2_late || (d2_blk.last && admit_redir));
     // Only operands consumed before the S/A edge need the early ALU lock.
     // Plain ALU inputs and store data can use A's precomputed late token.
-    assign early_used=d2.early;
+    // Use dedicated low-fanout d2_haz shadow registers so d2_q's 242-load fanout
+    // stays off the critical o_hazard -> step_raw -> d2_load path.
+    assign early_used=d2_haz.early;
     always_comb begin
         early_hazard=0;
         for(int src=0;src<4;src++)for(int pending=0;pending<4;pending++)
-            early_hazard[src]|=early_used[src]&&i_early_valid[pending]&&d2.tag[src]==i_early_tag[pending];
+            early_hazard[src]|=early_used[src]&&i_early_valid[pending]&&d2_haz.tag[src]==i_early_tag[pending];
     end
-    // For a nonspeculative producer, any read or write conflict stalls.
-    // For a speculative one, a consumer may own the destination too: its
-    // pending read protects it from the older fill. Share that decision
-    // per producer instead of nesting it separately under each write port.
     logic [5:0] producer_hazard;
     always_comb begin
         logic [3:0] reads;
         logic [1:0] writes;
         for(int pending=0;pending<6;pending++)begin
             for(int src=0;src<4;src++)
-                reads[src]=d2.used[src] && d2.tag[src]==i_load_tag[pending];
+                reads[src]=d2_haz.used[src] && d2_haz.tag[src]==i_load_tag[pending];
             for(int dst=0;dst<2;dst++)
-                writes[dst]=d2.writes[dst] && d2.dest[dst]==i_load_tag[pending];
+                writes[dst]=d2_haz.writes[dst] && d2_haz.dest[dst]==i_load_tag[pending];
             producer_hazard[pending]=i_load_valid[pending] &&
                 ((!i_load_speculate[pending] || pending==0) ?
                     ((|reads)||(|writes)) :
-                    ((pending==1 && |(reads & d2.early)) ||
+                    ((pending==1 && |(reads & d2_haz.early)) ||
                      ((|writes) && !(|reads) && !(pending==4 && i_w_load_hit))));
         end
         load_hazard=(|producer_hazard) ||
-            (d2.writes[0] && i_locked[d2.dest[0]]) ||
-            (d2.writes[1] && i_locked[d2.dest[1]]);
+            (d2_haz.writes[0] && i_locked[d2_haz.dest[0]]) ||
+            (d2_haz.writes[1] && i_locked[d2_haz.dest[1]]);
     end
-    assign o_hazard=d2_valid&&(load_hazard||fenced||(d2.used[0]&&i_locked[d2.tag[0]]) ||
-        (d2.used[1]&&i_locked[d2.tag[1]]) || (d2.used[2]&&i_locked[d2.tag[2]]) || (d2.used[3]&&i_locked[d2.tag[3]]) ||
-        (|early_hazard));
-    assign step=d2_valid&&(!out_valid||i_ready)&&!o_hazard&&!i_flush&&(!redirect_ff.valid||redirect_in_d2);
-    assign pop=count!=0&&(!d2_valid||(step&&d2.last))&&!kill_younger;
-    assign o_rf_tag=d2.tag;
+    (* keep, maxfan = 16 *) wire haz_lock_early_w = fenced || (|early_hazard) ||
+        (d2_haz.writes[0]&&i_locked[d2_haz.dest[0]]) || (d2_haz.writes[1]&&i_locked[d2_haz.dest[1]]) ||
+        (d2_haz.used[0]&&i_locked[d2_haz.tag[0]])    || (d2_haz.used[1]&&i_locked[d2_haz.tag[1]]) ||
+        (d2_haz.used[2]&&i_locked[d2_haz.tag[2]])    || (d2_haz.used[3]&&i_locked[d2_haz.tag[3]]);
+    (* keep, maxfan = 16 *) wire haz_prod_w = |producer_hazard;
+    assign haz_lock_early = haz_lock_early_w;
+    assign haz_prod       = haz_prod_w;
+    assign o_hazard = d2_valid && (haz_lock_early || haz_prod);
+    wire redirect_valid_nxt = redir_no_d2 || (redir_step_gate && step_ready && !haz_lock_early && !haz_prod);
+    (* keep *) wire can_step_base = d2_valid && !haz_lock_early && !haz_prod && (!redirect_ff.valid || redirect_in_d2);
+    (* keep *) wire out_valid_if_ready = !i_reset && !i_flush && can_step_base;
+    (* keep *) wire out_valid_if_hold  = !i_reset && !i_flush && (can_step_base || out_valid);
+    (* keep *) wire out_valid_d        = i_ready ? out_valid_if_ready : out_valid_if_hold;
+    (* keep *) logic [3:0] out_valid_rep_d;
+    always_comb for (int r = 0; r < 4; r++)
+        out_valid_rep_d[r] = i_ready ? out_valid_if_ready : out_valid_if_hold;
+    assign step=can_step_base&&step_ready&&!i_flush;
+    // Precompute d2_haz next-state candidates so i_ready drives only a single
+    // 2:1 mux on the 15 block-stepped d2_haz bits (with zero ena pin usage).
+    wire can_blk_step = !i_flush && can_step_base && !d2.last;
+    wire [5:0] blk_bank_c = bank4(next_register, d2_q.blk_mode[2:0]);
+    wire       blk_w1_c   = d2_blk.left == 2 && d2_q.blk_w1_cfg;
+    wire       blk_u2_c   = d2_q.blk_u2_cfg && d2_blk.left == 2 && next_register == 15;
+    d2_haz_t d2_haz_blk_step;
+    d2_blk_t d2_blk_step;
+    always_comb begin
+        d2_haz_blk_step           = d2_haz;
+        d2_haz_blk_step.writes[1] = blk_w1_c;
+        d2_haz_blk_step.tag[3]    = blk_bank_c;
+        d2_haz_blk_step.dest[0]   = blk_bank_c;
+        d2_haz_blk_step.used[0]   = 1'b0;
+        d2_haz_blk_step.used[2]   = blk_u2_c;
+        d2_blk_step               = '{
+            first:        1'b0,
+            last:         (d2_blk.left == 5'd2),
+            left:         (d2_blk.left - 5'd1),
+            writes1:      blk_w1_c,
+            remaining:    next_remaining,
+            transfer_reg: next_register,
+            offset:       (d2_blk.offset + 8'sd4),
+            tag3:         blk_bank_c,
+            dest0:        blk_bank_c,
+            used0:        1'b0,
+            used2:        blk_u2_c
+        };
+    end
+    // Commute earlier i_ready/i_ready_payload INSIDE d2_haz/d2_blk candidates so
+    // late haz_lock_early / haz_prod drive ONE single 4-input half-ALM LUT on |d.
+    (* keep, maxfan = 16 *) wire d2_load_h0  = d2_has_input && !d2_valid;
+    (* keep, maxfan = 16 *) wire d2_load_h1  = d2_has_input && (!d2_valid || d2_step_cond);
+    (* keep, maxfan = 16 *) wire blk_step_h1 = !i_flush && d2_valid && !d2_blk.last && (!redirect_ff.valid || redirect_in_d2) && (!out_valid_rep[2] || i_ready);
+    (* keep *) d2_haz_t d2_haz_h0, d2_haz_h1;
+    (* keep *) d2_blk_t d2_blk_h0, d2_blk_h1;
+    assign d2_haz_h0 = d2_load_h0 ? haz_of(admitted) : d2_haz;
+    assign d2_haz_h1 = d2_load_h1 ? haz_of(admitted) : (blk_step_h1 ? d2_haz_blk_step : d2_haz);
+    assign d2_blk_h0 = d2_load_h0 ? blk_of(admitted) : d2_blk;
+    assign d2_blk_h1 = d2_load_h1 ? blk_of(admitted) : (blk_step_h1 ? d2_blk_step : d2_blk);
+    (* keep *) wire d2_haz_t d2_haz_d     = (!haz_lock_early && !haz_prod) ? d2_haz_h1      : d2_haz_h0;
+    (* keep *) wire d2_blk_t d2_blk_d     = (!haz_lock_early && !haz_prod) ? d2_blk_h1      : d2_blk_h0;
+    (* keep *) logic [2:0][5:0] d2_rf_tag02_h0, d2_rf_tag02_h1, d2_rf_tag02_d;
+    always_comb for (int s = 0; s < 3; s++) begin
+        d2_rf_tag02_h0[s] = d2_load_h0 ? admitted.tag[s] : d2_rf_tag[s];
+        d2_rf_tag02_h1[s] = d2_load_h1 ? admitted.tag[s] : d2_rf_tag[s];
+        d2_rf_tag02_d[s]  = (!haz_lock_early && !haz_prod) ? d2_rf_tag02_h1[s] : d2_rf_tag02_h0[s];
+    end
+    (* keep *) wire [5:0] rf_tag3_step = (d2_blk.last ? d2_has_input : 1'b0) ? admitted.tag[3] :
+                                         (d2_blk.last ? d2_blk.tag3          : blk_bank_c);
+    (* keep *) wire [5:0] rf_tag3_hold = (d2_has_input && !d2_valid) ? admitted.tag[3] : d2_blk.tag3;
+    (* keep *) wire rf_tag3_act = !i_flush && d2_valid && (!redirect_ff.valid || redirect_in_d2) &&
+                                  !haz_lock_early && !haz_prod &&
+                                  (d2_blk.last ? (d2_has_input && (!out_valid_rep[2] || i_ready_payload)) : (!out_valid_rep[2] || i_ready));
+    (* keep *) wire [5:0]    d2_rf_tag3_d = rf_tag3_act ? rf_tag3_step : rf_tag3_hold;
+    (* keep *) wire          d2_owner_d   = !i_reset && ((!haz_lock_early && !haz_prod) ? (d2_load_h1 ? !d2_owner : d2_owner)
+                                                                                        : (d2_load_h0 ? !d2_owner : d2_owner));
+    (* keep *) wire pop_h0  = !kill_younger && (count != 0) && !d2_valid;
+    (* keep *) wire pop_h1  = !kill_younger && (count != 0) && (!d2_valid || (d2_blk.last && (!redirect_ff.valid || redirect_in_d2) && step_ready));
+    (* keep *) wire pop_now = (!haz_lock_early && !haz_prod) ? pop_h1 : pop_h0;
+    assign pop = pop_now;
+    (* keep *) wire hs_rst = i_reset || kill_younger;
+    (* keep *) logic [7:0][1:0] head_sel_d;
+    always_comb for (int k = 0; k < 8; k++)
+        head_sel_d[k] = hs_rst ? 2'b01 : (pop_now ? {head_sel_rep[k][0], head_sel_rep[k][1]} : head_sel_rep[k]);
+    assign o_rf_tag=d2_rf_tag;
     // The register file is the core's (arm925t_writeback); decode reads it
     // through o_rf_tag/i_rf_value.
     assign raw_values=i_rf_value;
@@ -641,51 +921,75 @@ module arm925t_decode  (
     endfunction
     /* verilator lint_on UNUSEDSIGNAL */
     (* dont_retime *) logic [18:0] shift_pre_ff;
+    (* maxfan = 1, dont_retime *) logic [31:0] op1_const_ff;
     (* dont_retime *) logic [3:0][1:0] tag_class_ff;
     assign o_tag_class=tag_class_ff;
     assign o_shift_pre={shift_pre_ff[18:16],shift_pre_ff[15:0]};
+    assign o_op1_const=op1_const_ff;
     // WT_TAGS: the tag compares, from registers; the late enable joins after.
     logic [3:0] wt_hit_a, wt_hit_b;
     always_comb for(int n=0;n<4;n++)begin
         wt_hit_a[n]=i_wr_tag_a!=16&&i_wr_tag_a<40&&i_wr_tag_a==d2.tag[n];
         wt_hit_b[n]=i_wr_pair&&i_wr_tag_b!=16&&i_wr_tag_b<40&&i_wr_tag_b==d2.tag[n];
     end
-    // Capture the RF read, write data and same-edge match independently.
-    // Retirement qualification ends at the match flops; it cannot traverse
-    // the word mux into the wide D2/S capture. The registered write-through
-    // remains C > B > A, and precedes S's younger A/M/W forwarding network.
+    // Encode registered write-through priority C > B > A > RF as a 2-bit binary
+    // index so o_value is a 6-input (single Cyclone V 6-LUT) 4:1 mux instead of 2 LUTs.
+    (* keep *) logic [3:0][1:0] wt_sel_wen0, wt_sel_wen1;
+    (* keep *) logic [3:0][3:0][1:0] wt_sel_d;
+    always_comb for (int n=0; n<4; n++) begin
+        wt_sel_wen0[n] = i_wr_addr_c[d2.tag[n]] ? 2'd3 : 2'd0;
+        wt_sel_wen1[n] = i_wr_addr_c[d2.tag[n]] ? 2'd3 : (wt_hit_b[n] ? 2'd2 : (wt_hit_a[n] ? 2'd1 : 2'd0));
+        for (int q=0; q<4; q++)
+            wt_sel_d[q][n] = !payload_en ? write_through_sel[q][n] : (i_wen ? wt_sel_wen1[n] : wt_sel_wen0[n]);
+    end
     always_comb begin
-        o_value=values;
-        for (int n=0;n<4;n++) begin
-            if(write_through_match[n][0])o_value[n]=write_through_data[0];
-            if(write_through_match[n][1])o_value[n]=write_through_data[1];
-            if(write_through_match[n][2])o_value[n]=write_through_data[2];
+        for (int n=0; n<4; n++) begin
+            for (int q=0; q<4; q++) begin
+                case (write_through_sel[q][n])
+                    2'd1: o_value[n][q*8 +: 8] = write_through_data[0][q*8 +: 8];
+                    2'd2: o_value[n][q*8 +: 8] = write_through_data[1][q*8 +: 8];
+                    2'd3: o_value[n][q*8 +: 8] = write_through_data[2][q*8 +: 8];
+                    default: o_value[n][q*8 +: 8] = values[n][q*8 +: 8];
+                endcase
+            end
         end
     end
     // The S-entry payload loaded on payload_en (PAYLOAD_NORESET: in reset too).
 `define S_ENTRY_PAYLOAD \
-                issued<=d2;values<=raw_values;self_dep<=d2_self_dep; \
+                issued<=d2;self_dep<=d2_self_dep; \
                 for(int n=0;n<4;n++)tag_class_ff[n]<={d2.tag[n]==17,d2.tag[n]==15}; \
                 shift_pre_ff<={op1_class(d2),shift_controls(d2)}; \
-                write_through_data<={i_wr_data_c,i_wr_data_b,i_wr_data_a}; \
-                for(int n=0;n<4;n++)write_through_match[n]<= \
-                    {i_wr_addr_c[d2.tag[n]],i_wen&&wt_hit_b[n],i_wen&&wt_hit_a[n]}; \
+                op1_const_ff<=((d2.kind==K_DP||d2.kind==K_MSR)&&d2.p.ins[25]) ? {24'd0,d2.p.ins[7:0]} : (d2.reg_shift ? d2.p.pc_base+32'd4 : d2.p.pc_base); \
                 matches_taken<=taken_match;matches_fallthrough<=fallthrough_match;
+    wire unused_can_blk = can_blk_step;
     always_ff @(posedge i_clk) begin
+        write_through_sel <= wt_sel_d;
+        redirect_in_d2    <= redirect_in_d2_d;
+        d2_redirected     <= d2_redirected_d;
+        out_valid         <= out_valid_d;
+        out_valid_rep     <= out_valid_rep_d;
+        d2_haz            <= d2_haz_d;
+        d2_blk            <= d2_blk_d;
+        d2_rf_tag[2:0]    <= d2_rf_tag02_d;
+        d2_rf_tag[3]      <= d2_rf_tag3_d;
+        d2_owner          <= d2_owner_d;
+        head_sel_rep      <= head_sel_d;
         if(i_reset) begin
-            fenced<=0;count<=0;head_select<=2'b01;tail<=0;d2_valid<=0;out_valid<=0;redirect_ff.valid<=0;redirect_in_d2<=0;
-            d2_owner<=0;
+            fenced<=0;count<=0;tail<=0;d2_valid<=0;redirect_ff.valid<=0;redirect_valid_fetch_ff<=0;
             previous_prefix<=0;prefix_valid<=0;previous_next_pc<=0;prefix_target<=0;
             o_pending<=0;
-            if(d2_load)d2_q<=admitted;
+            if(d2_load_rep)begin d2_q<=admitted;end
             if(payload_en)begin
                 `S_ENTRY_PAYLOAD
+            end
+            if(payload_en_val)begin
+                values<=raw_values;
+                write_through_data<={i_wr_data_c,i_wr_data_b,i_wr_data_a};
             end
             redirect_ff.target<=0;redirect_ff.thumb<=0;redirect_ff.link<=0;
             redirect_ff.pointer<=0;redirect_ff.count<=0;redirect_ff.action<=0;
         end else begin
-            redirect_ff.valid<=0;redirect_in_d2<=0;
-            if(i_ready)out_valid<=0;
+            redirect_ff.valid<=redirect_valid_nxt;redirect_valid_fetch_ff<=redirect_valid_nxt;
             if(d2_valid&&d2.kind==K_BL_PREFIX)prefix_target<=d2.target;
             if(i_serial_continue)fenced<=0;
             if(d1_load)d1[tail]<=incoming;
@@ -696,7 +1000,6 @@ module arm925t_decode  (
                 previous_prefix<=i_thumb&&!i_fault&&i_word[15:11]==5'b11110;
                 previous_next_pc<=incoming.next_pc;
             end
-            if(pop)head_select<={head_select[0],head_select[1]};
             case({push,pop})2'b10:count<=count+1'b1;2'b01:count<=count-1'b1;default:;endcase
             // Capacity alone clocks the payload. A source hazard changes
             // only validity and the owner; it never drives this wide enable.
@@ -707,48 +1010,26 @@ module arm925t_decode  (
                 for(int src=0;src<4;src++)o_pending[src]<=d2.used[src]&&
                     i_load_valid[4]&&!i_w_load_hit&&d2.tag[src]==i_load_tag[4];
             end
+            if(payload_en_val)begin
+                values<=raw_values;
+                write_through_data<={i_wr_data_c,i_wr_data_b,i_wr_data_a};
+            end
             if(step)begin
-                if(((d2.kind==K_CP&&(!d2.p.ins[20]||d2.p.ins[19:16]==7||d2.p.ins[15:12]==15))||
-                    (d2.kind==K_MSR&&(d2.p.ins[22]||d2.p.ins[16]))||d2.kind==K_SWP||
-                    d2.kind==K_SWI||d2.kind==K_UND||d2.p.fault||
-                    (d2.kind==K_DP&&d2.p.ins[20]&&d2.dest[0]==15)||
-                    (d2.kind==K_BLOCK&&d2.p.ins[22]&&d2.p.ins[20]&&d2.p.list[15]&&d2.last)))fenced<=1;
-                out_valid<=1;
+                if(d2_q.fence_cfg&&d2_blk.last)fenced<=1;
                 if(d2.kind==K_BL_PREFIX)prefix_valid<=!d2.p.fault;
                 else prefix_valid<=0;
                 if(d2.last)d2_valid<=0;
-                else begin
-                    d2_q.first<=0;d2_q.left<=d2.left-1'b1;d2_q.last<=d2.left==2;
-                    d2_q.writes[1]<=d2.left==2&&d2.p.ins[21]&&
-                        !(d2.p.ins[20]&&d2.p.list[d2.p.ins[19:16]]);
-                    d2_q.remaining<=next_remaining;d2_q.transfer_reg<=next_register;d2_q.offset<=d2.offset+8'sd4;
-                    d2_q.tag[3]<=bank({1'b0,next_register},d2.p.ins[22]&&!(d2.p.ins[20]&&d2.p.list[15])?5'h10:d2.p.mode);
-                    d2_q.dest[0]<=bank({1'b0,next_register},d2.p.ins[22]&&!(d2.p.ins[20]&&d2.p.list[15])?5'h10:d2.p.mode);
-                    d2_q.used[0]<=0;d2_q.used[2]<=d2.p.ins[20]&&d2.p.ins[22]&&d2.left==2&&next_register==15;
-                end
-                if(late_redirect)begin
-                    redirect_ff.valid<=1;redirect_ff.target<=d2.target;redirect_ff.thumb<=d2.p.thumb;
-                    redirect_ff.link<={d2.p.next_pc[31:1],d2.p.thumb};
-                    redirect_ff.pointer<=d2.p.ras_pointer;redirect_ff.count<=d2.p.ras_count;
-                    redirect_ff.action<=d2.kind==K_BL_SUFFIX||d2.p.ins[24]?2'd1:2'd0;
-                end
             end
-            if(d2_load)begin d2_q<=admitted;d2_owner<=!d2_owner;end
+            if(d2_load_rep)begin d2_q<=admitted;end
             if(new_d2)begin
                 d2_valid<=1;
-                if(admitted.direct&&!admitted.p.predicted&&!late_redirect)begin
-                    d2_q.redirected<=1;redirect_in_d2<=1;
-                    redirect_ff.valid<=1;redirect_ff.target<=admitted.target;redirect_ff.thumb<=admitted.p.thumb;
-                    redirect_ff.link<={admitted.p.next_pc[31:1],admitted.p.thumb};
-                    redirect_ff.pointer<=admitted.p.ras_pointer;redirect_ff.count<=admitted.p.ras_count;
-                    redirect_ff.action<=admitted.kind==K_BL_SUFFIX||admitted.p.ins[24]?2'd1:2'd0;
-                end
             end
+            if (late_redirect) ;
             if(kill_younger)begin
-                count<=0;head_select<=2'b01;tail<=0;previous_prefix<=0;prefix_valid<=0;
+                count<=0;tail<=0;previous_prefix<=0;prefix_valid<=0;
                 if(i_flush||!redirect_in_d2)d2_valid<=0;
             end
-            if(i_flush)begin fenced<=0;out_valid<=0;redirect_ff.valid<=0;end
+            if(i_flush)begin fenced<=0;end
             // A valid redirect is set only by the late (step) or the admit
             // (new_d2) branch; d2_late chooses between them without step.
             redirect_ff.target<=d2_late?d2.target:admitted.target;
@@ -774,7 +1055,8 @@ module arm925t_decode  (
     assign o_predicted=issued.p.predicted;assign o_pred_hit=issued.p.pred_hit;assign o_pred_target=issued.p.pred_target;
     assign o_pred_state=issued.p.pred_state;assign o_pred_kind=issued.p.pred_kind;
     assign o_ras_pointer=issued.p.ras_pointer;assign o_ras_count=issued.p.ras_count;
-    assign o_redirect=redirect_ff.valid;
+    assign o_redirect=redirect_valid_fetch_ff;
+    wire unused_load_hazard = load_hazard;
     assign o_redirect_thumb=redirect_ff.thumb;
     assign o_redirect_target=redirect_ff.target;
     assign o_redirect_link=redirect_ff.link;

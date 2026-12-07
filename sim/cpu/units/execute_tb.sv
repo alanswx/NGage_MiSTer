@@ -34,6 +34,7 @@ module execute_tb;
     wire i_load_trust=1'b1, i_self_dep=1'b0;
     wire o_ready_payload;
     logic [18:0] i_shift_pre;
+    logic [31:0] i_op1_const;
     // WRITES_PRE: decode's destination mask for this record (arm925t_decode
     // decoded.writes, with the block's register list in ins[15:0]).
     logic [1:0] i_writes;
@@ -64,6 +65,8 @@ module execute_tb;
         if(i_kind!=4'd0&&i_kind!=4'd2&&i_kind!=4'd5)begin t=0; n=0; g=1; end
         i_shift_pre={(i_kind==4'd0||i_kind==4'd2)&&i_instruction[25],i_tag[1]==6'd15,i_tag[1]==6'd17,
                      t,n,(t==0?5'(-n[4:0]):n[4:0]),g};
+        i_op1_const=((i_kind==4'd0||i_kind==4'd2)&&i_instruction[25]) ? {24'd0,i_instruction[7:0]} :
+                    (i_reg_shift ? i_pc_base+32'd4 : i_pc_base);
     end
     logic [3:0] i_used;
     logic [3:0][31:0] i_value;
@@ -85,7 +88,7 @@ module execute_tb;
     logic [1:0][31:0] o_result;
     logic [1:0] o_write;
     logic o_write_flags,o_pc_write,o_memory,o_store;
-    logic [31:0] o_address,o_store_data;
+    logic [31:0] o_address,o_lookup_address,o_store_data;
     logic [3:0] o_flags;
     logic o_redirect,o_redirect_thumb;
     logic [31:0] o_redirect_target,o_redirect_link;
@@ -110,6 +113,7 @@ module execute_tb;
     logic [3:0] i_early;
     logic [3:0][1:0][1:0] i_forward_match;
     logic [3:0][4:0] i_forward_grant;
+    logic [3:0][1:0] i_rot1_sel;
     logic [1:0][1:0][5:0] i_next_tag,real_tag;
     logic [1:0][1:0] i_next_write,i_next_write_hold,real_write;
     logic [1:0][1:0][31:0] real_value;
@@ -161,7 +165,7 @@ module execute_tb;
     always_comb begin
         i_early=0;
         if(i_kind==0)begin i_early[1]=i_used[1]&&i_instruction[11:4]!=0;i_early[2]=i_reg_shift;end
-        if(i_kind==5)i_early[1]=i_used[1]&&i_instruction[27:26]==1&&i_instruction[11:4]!=0;
+        if(i_kind==5)i_early[1]=i_used[1];
         if(i_kind==13||i_kind==14)i_early=6;
         for(int src=0;src<4;src++)for(int prod=0;prod<2;prod++)for(int lane=0;lane<2;lane++)
             i_forward_match[src][prod][lane]=i_used[src]&&real_write[prod][lane]&&i_tag[src]==real_tag[prod][lane];
@@ -178,6 +182,10 @@ module execute_tb;
             end
             i_forward_grant[src][4]=!seen;
         end
+        for(int q=0;q<4;q++)
+            i_rot1_sel[q] = i_forward_grant[1][0] ? 2'd0 :
+                            i_forward_grant[1][1] ? 2'd1 :
+                            i_forward_grant[1][2] ? 2'd2 : 2'd3;
     end
     always_ff @(posedge i_clk)begin
         if(i_reset||i_flush)begin
@@ -242,11 +250,11 @@ module execute_tb;
             end
         end
     end
-    arm925t_execute dut(.i_flags_refresh(1'b0),.o_serial_continue(unused_serial_continue),.i_advance_tag('0),.i_next_advance(1'b0),.i_advance_a_tag('0),.i_advance_skid_tag('0),.i_advance_skid(1'b0),.i_w_load_data(real_value[1][0]),.i_w_alu_data(real_value[1][0]),.i_pending(i_pending),.i_load_owner(i_load_owner),.i_next_load_owner(i_next_load_owner),.i_load_hit(i_load_hit),.i_return_select(i_return_select[1]),.i_return_data({i_return_data[1],normal_return_data}),
+    arm925t_execute dut(.i_pid(7'd0),.i_flags_refresh(1'b0),.o_serial_continue(unused_serial_continue),.i_advance_tag('0),.i_next_advance(1'b0),.i_done_forward(1'b0),.i_next_advance_pair(2'b00),.i_next_write_pair({2{i_next_write}}),.i_next_write_hold_pair({2{i_next_write_hold}}),.i_next_load_owner_pair({2{i_next_load_owner}}),.i_advance_a_tag('0),.i_advance_skid_tag('0),.i_advance_skid(1'b0),.i_w_load_data(real_value[1][0]),.i_w_alu_data(real_value[1][0]),.i_w1_alu_agu(real_value[1][1]),.i_w_result0(real_value[1][0]),.i_m0_alu_agu(real_value[0][0]),.i_m1_alu_agu(real_value[0][1]),.i_w_rot_data(real_value[1][0]),.i_w_alu_late_data(real_value[1][0]),.i_w1_rot_data(real_value[1][1]),.i_m0_rot_data(real_value[0][0]),.i_m1_rot_data(real_value[0][1]),.i_op1_const(i_op1_const),.i_rot1_sel(i_rot1_sel),.i_pending(i_pending),.i_load_owner(i_load_owner),.i_next_load_owner(i_next_load_owner),.i_load_hit(i_load_hit),.i_return_select(i_return_select[1]),.i_use_ret_c_tag(1'b0),.i_return_c_valid(1'b0),.i_return_c_tag(6'd0),.i_return_data({i_return_data[1],normal_return_data}),
         .i_return_next_valid(|i_return_select[0]),.i_return_next_tag(normal_return_tag),
         .i_return_ready(1'b1),.i_return_s_match(normal_s_match),.i_load_wait(1'b0),.i_ready(ready_m),.i_mw_tag(real_tag),.i_mw_value(real_value),.i_mw_valid(real_write),
-.o_valid(raw_o_valid),.o_pc(raw_o_pc),.o_instruction(raw_o_instruction),.o_cpsr(raw_o_cpsr),.o_cpsr_next(raw_o_cpsr_next),.o_kind(raw_o_kind),.o_thumb(raw_o_thumb),.o_fault(raw_o_fault),.o_first(raw_o_first),.o_last(raw_o_last),.o_condition_pass(raw_o_condition_pass),.o_dest(raw_o_dest),.o_result(raw_o_result),.o_write(raw_o_write),.o_write_flags(raw_o_write_flags),.o_pc_write(raw_o_pc_write),.o_memory(raw_o_memory),.o_store(raw_o_store),.o_address(raw_o_address),.o_store_data(raw_o_store_data),.o_psr_source(raw_o_psr_source),.o_saved_psr(raw_o_saved_psr),.o_original_base(raw_o_original_base),.o_next_pc(raw_o_next_pc),.o_prediction_target(raw_o_prediction_target),.o_spsr_tag(raw_o_spsr_tag),.o_predicted(raw_o_predicted),.*);
-    wire unused=&{1'b0,o_ready_payload,o_btb_pc,o_btb_thumb,o_record_pointer,o_record_count,o_record_pred_hit,o_record_thumb,o_record_pred_state,i_mw_tag[1],i_mw_value[1],o_a_load,o_predicted,o_psr_source,o_saved_psr,o_original_base,o_next_pc,o_prediction_target,o_spsr_tag,o_btb_update,o_btb_taken,o_btb_hit,o_btb_target,o_btb_state,o_btb_kind,o_a_can_finish,o_a_can_finish_nohit,o_s_write,o_ready,o_valid,o_pc,o_instruction,o_cpsr,o_cpsr_next,o_kind,o_thumb,o_fault,o_first,o_last,o_condition_pass,o_dest,o_result,o_write,o_write_flags,o_pc_write,o_memory,o_store,o_address,o_store_data,o_flags,o_redirect,o_redirect_thumb,o_redirect_target,o_redirect_link,o_redirect_pointer,o_redirect_count,o_redirect_action,o_a_valid,o_a_dest,o_a_write,o_shift_wait,o_multiply_wait};
+/* verilator lint_off PINCONNECTEMPTY */ .o_lookup_fcse_address(),.o_a_pass_w0(),.o_a_pass_lw(),.o_a_load_spec(), /* verilator lint_on PINCONNECTEMPTY */ .o_valid(raw_o_valid),.o_pc(raw_o_pc),.o_instruction(raw_o_instruction),.o_cpsr(raw_o_cpsr),.o_cpsr_next(raw_o_cpsr_next),.o_kind(raw_o_kind),.o_thumb(raw_o_thumb),.o_fault(raw_o_fault),.o_first(raw_o_first),.o_last(raw_o_last),.o_condition_pass(raw_o_condition_pass),.o_dest(raw_o_dest),.o_result(raw_o_result),.o_write(raw_o_write),.o_write_flags(raw_o_write_flags),.o_pc_write(raw_o_pc_write),.o_memory(raw_o_memory),.o_store(raw_o_store),.o_address(raw_o_address),.o_store_data(raw_o_store_data),.o_psr_source(raw_o_psr_source),.o_saved_psr(raw_o_saved_psr),.o_original_base(raw_o_original_base),.o_next_pc(raw_o_next_pc),.o_prediction_target(raw_o_prediction_target),.o_spsr_tag(raw_o_spsr_tag),.o_predicted(raw_o_predicted),.*);
+    wire unused=&{1'b0,o_lookup_address,o_ready_payload,o_btb_pc,o_btb_thumb,o_record_pointer,o_record_count,o_record_pred_hit,o_record_thumb,o_record_pred_state,i_mw_tag[1],i_mw_value[1],o_a_load,o_predicted,o_psr_source,o_saved_psr,o_original_base,o_next_pc,o_prediction_target,o_spsr_tag,o_btb_update,o_btb_taken,o_btb_hit,o_btb_target,o_btb_state,o_btb_kind,o_a_can_finish,o_a_can_finish_nohit,o_s_write,o_ready,o_valid,o_pc,o_instruction,o_cpsr,o_cpsr_next,o_kind,o_thumb,o_fault,o_first,o_last,o_condition_pass,o_dest,o_result,o_write,o_write_flags,o_pc_write,o_memory,o_store,o_address,o_store_data,o_flags,o_redirect,o_redirect_thumb,o_redirect_target,o_redirect_link,o_redirect_pointer,o_redirect_count,o_redirect_action,o_a_valid,o_a_dest,o_a_write,o_shift_wait,o_multiply_wait};
     int checks=0,cycles=0;
     logic [31:0] random_state=32'h315d97af;
     function automatic logic [31:0] rnd;

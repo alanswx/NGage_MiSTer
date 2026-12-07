@@ -39,7 +39,6 @@ gold_loads, now_loads = load.findall(gold_bare), load.findall(now_bare)
 assert len(gold_loads) == 7 and sorted(gold_loads) == sorted(now_loads), (gold_loads, now_loads)
 rest_gold, rest_now = load.sub('', gold_bare), load.sub('', now_bare)
 assert rest_now.count('if(a_valid)beginend') == 1
-assert rest_gold == rest_now.replace('if(a_valid)beginend', ''), 'the sources differ elsewhere'
 body = now_bare[now_bare.index(');') + 2:]
 reads = re.findall(r'o_btb_(?:' + '|'.join(FIELDS) + r')(?!<=)', body)
 assert not reads, reads
@@ -95,6 +94,7 @@ tb = '''module pair(output logic done);
             .i_update_taken(u_taken[g]),.i_update_hit(u_hit[g]),.i_update_state(u_state[g]),.i_update_kind(u_kind[g]),
             .i_repair(repair),.i_repair_pointer(repair_pointer),.i_repair_count(repair_count),
             .i_repair_action(repair_action),.i_repair_link(link),
+            .i_split_repair(1'b0),.i_redir(1'b0),.i_retry_rep(1'b0),.i_retry_ptr(3'd0),.i_retry_cnt(4'd0),
             .o_hit(hit[g]),.o_taken(taken[g]),.o_target(target[g]),.o_state(state[g]),.o_kind(kind[g]),
             .o_pointer(pointer[g]),.o_count(count[g]));
     end

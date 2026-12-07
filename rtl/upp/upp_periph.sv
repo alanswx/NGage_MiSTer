@@ -234,11 +234,15 @@ module upp_periph #(
 	// ------------------------------------------------------------------
 	logic [1:0]  cnt;                   // clocks of the access so far
 	logic        rdy_q;
-	logic        dma_hit_q;             // the DMA select and the offset, registered in the
-	logic [11:0] off_q;                 // access's first clock (an access completes a clock
-	                                    // later at the earliest), so the page and range
-	                                    // decode is not in the same clock as the DMA's
-	                                    // register writes (timing)
+	(* preserve, dont_retime *) logic        dma_hit_q;             // the DMA select and the offset, registered in the
+	(* preserve, dont_retime *) logic [11:0] off_q;                 // access's first clock (an access completes a clock
+	                                                                // later at the earliest), so the page and range
+	                                                                // decode is not in the same clock as the DMA's
+	                                                                // register writes (timing)
+	(* preserve, dont_retime *) logic        store_we_q;
+	(* preserve, dont_retime *) logic [3:0]  store_be_q;
+	(* preserve, dont_retime *) logic [12:0] store_idx_q;
+	(* preserve, dont_retime *) logic [31:0] store_wdata_q;
 	logic [31:0] rd_q;
 	logic        init_busy;
 	logic        blk_busy;
@@ -277,13 +281,18 @@ module upp_periph #(
 
 	bram32 #(.AW(13)) storage (
 		.clk(clk),
-		.we(init_busy || (wr && in_c1 && !s_mdi && !s_genio && !simif_claim && !euart_claim)),
-		.be(init_busy ? 4'b1111 : st_be),
-		.waddr(init_busy ? clr : st_idx),
-		.wdata(init_busy ? 32'd0 : p_wdata),
+		.we(init_busy || (p_sel && rdy_q && cnt != 2'd0 && store_we_q)),
+		.be(init_busy ? 4'b1111 : store_be_q),
+		.waddr(init_busy ? clr : store_idx_q),
+		.wdata(init_busy ? 32'd0 : store_wdata_q),
 		.raddr(st_idx),
 		.rdata(st_q)
 	);
+`ifndef SYNTHESIS
+	always_ff @(posedge clk) if (!reset && !init_busy)
+		assert (!(p_sel && rdy_q && cnt != 2'd0 && store_we_q && !euart_ready))
+			else $fatal(1, "upp_periph: store_we_q asserted while !euart_ready");
+`endif
 
 	always_ff @(posedge clk) begin
 		if (init_busy) begin
@@ -732,8 +741,12 @@ module upp_periph #(
 	always_ff @(posedge clk) begin
 		cnt   <= p_sel ? (cnt == 2'd3 ? 2'd3 : cnt + 2'd1) : 2'd0;
 		rdy_q <= !init_busy && !(size_ok && blk_busy);
-		dma_hit_q <= s_dma && size_ok;
-		off_q     <= off;
+		dma_hit_q     <= s_dma && size_ok;
+		store_we_q    <= p_we && in_c1 && size_ok && !s_mdi && !s_genio && !simif_claim && !euart_claim;
+		store_be_q    <= st_be;
+		store_idx_q   <= st_idx;
+		store_wdata_q <= p_wdata;
+		off_q         <= off;
 		rd_q  <= (in_c1 && size_ok) ? ((st_q & ~rmask) | rbits) : 32'd0;
 		if (reset) begin
 			cnt   <= 2'd0;

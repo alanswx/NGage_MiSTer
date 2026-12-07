@@ -118,17 +118,19 @@ assign o_wb_dat_nxt = 32'd0;
 `include "arm925t_localparams.svh"
 `include "arm925t_defines.svh"
 
-logic [`ARM925T_SECTION_TLB_WDT-1:0]     setlb_wdata, setlb_rdata, setlb_rdata_pre;
-logic [`ARM925T_LPAGE_TLB_WDT-1:0]       lptlb_wdata, lptlb_rdata, lptlb_rdata_pre;
+logic [`ARM925T_SECTION_TLB_WDT-1:0]     setlb_wdata, setlb_rdata, setlb_rdata_pre, setlb_rdata_raw, setlb_wdata_q;
+logic [`ARM925T_LPAGE_TLB_WDT-1:0]       lptlb_wdata, lptlb_rdata, lptlb_rdata_pre, lptlb_rdata_raw, lptlb_wdata_q;
 logic [`ARM925T_SPAGE_TLB_WDT-1:0]       sptlb_wdata;
-logic [SPAGE_TLB_WAYS-1:0][`ARM925T_SPAGE_TLB_WDT-1:0] sptlb_rdata, sptlb_rdata_pre;
-logic [`ARM925T_FPAGE_TLB_WDT-1:0]       fptlb_wdata, fptlb_rdata, fptlb_rdata_pre;
+logic [SPAGE_TLB_WAYS-1:0][`ARM925T_SPAGE_TLB_WDT-1:0] sptlb_rdata, sptlb_rdata_pre, sptlb_rdata_raw, sptlb_wdata_q;
+logic [`ARM925T_FPAGE_TLB_WDT-1:0]       fptlb_wdata, fptlb_rdata, fptlb_rdata_pre, fptlb_rdata_raw, fptlb_wdata_q;
 
 logic                            sptlb_wen, lptlb_wen, setlb_wen;
 logic                            lptlb_ren, setlb_ren;
-logic                            lptlb_ren_pre, setlb_ren_pre;
-logic [SPAGE_TLB_WAYS-1:0]       sptlb_ren, sptlb_ren_pre, sptlb_wen_way;
-logic                            fptlb_ren, fptlb_ren_pre, fptlb_wen;
+logic                            lptlb_ren_pre, setlb_ren_pre, lptlb_ren_raw, setlb_ren_raw;
+logic                            lptlb_fwd, setlb_fwd, fptlb_fwd;
+logic                            lptlb_fwd_ok, setlb_fwd_ok, fptlb_fwd_ok;
+logic [SPAGE_TLB_WAYS-1:0]       sptlb_ren, sptlb_ren_pre, sptlb_ren_raw, sptlb_wen_way, sptlb_fwd, sptlb_fwd_ok;
+logic                            fptlb_ren, fptlb_ren_pre, fptlb_ren_raw, fptlb_wen;
 logic                            walk;
 logic [31:0]                     walk_va;
 logic                            fsm_busy, check_stale;
@@ -279,7 +281,12 @@ u_section_tlb (
 .o_rdav         (setlb_ren),
 
 .o_rdata_pre    (setlb_rdata_pre),
-.o_rdav_pre     (setlb_ren_pre)
+.o_rdav_pre     (setlb_ren_pre),
+.o_rdata_raw    (setlb_rdata_raw),
+.o_rdav_raw     (setlb_ren_raw),
+.o_wdata_q      (setlb_wdata_q),
+.o_fwd          (setlb_fwd),
+.o_fwd_ok       (setlb_fwd_ok)
 );
 
 // ----------------------------------------------------------------------------
@@ -302,7 +309,12 @@ u_lpage_tlb   (
 .o_rdav         (lptlb_ren),
 
 .o_rdata_pre    (lptlb_rdata_pre),
-.o_rdav_pre     (lptlb_ren_pre)
+.o_rdav_pre     (lptlb_ren_pre),
+.o_rdata_raw    (lptlb_rdata_raw),
+.o_rdav_raw     (lptlb_ren_raw),
+.o_wdata_q      (lptlb_wdata_q),
+.o_fwd          (lptlb_fwd),
+.o_fwd_ok       (lptlb_fwd_ok)
 );
 
 // ----------------------------------------------------------------------------
@@ -403,7 +415,12 @@ u_spage_tlb   (
 .o_rdav         (sptlb_ren[w]),
 
 .o_rdata_pre    (sptlb_rdata_pre[w]),
-.o_rdav_pre     (sptlb_ren_pre[w])
+.o_rdav_pre     (sptlb_ren_pre[w]),
+.o_rdata_raw    (sptlb_rdata_raw[w]),
+.o_rdav_raw     (sptlb_ren_raw[w]),
+.o_wdata_q      (sptlb_wdata_q[w]),
+.o_fwd          (sptlb_fwd[w]),
+.o_fwd_ok       (sptlb_fwd_ok[w])
 );
 
 end: l_spage_way
@@ -428,7 +445,12 @@ u_fpage_tlb (
 .o_rdav         (fptlb_ren),
 
 .o_rdata_pre    (fptlb_rdata_pre),
-.o_rdav_pre     (fptlb_ren_pre)
+.o_rdav_pre     (fptlb_ren_pre),
+.o_rdata_raw    (fptlb_rdata_raw),
+.o_rdav_raw     (fptlb_ren_raw),
+.o_wdata_q      (fptlb_wdata_q),
+.o_fwd          (fptlb_fwd),
+.o_fwd_ok       (fptlb_fwd_ok)
 );
 
 // ----------------------------------------------------------------------------
@@ -457,15 +479,35 @@ u_tlb_check (
 
 .i_sptlb_rdata  (sptlb_rdata_pre),
 .i_sptlb_rdav   (sptlb_ren_pre),
+.i_sptlb_raw    (sptlb_rdata_raw),
+.i_sptlb_rdav_raw(sptlb_ren_raw),
+.i_sptlb_wdata  (sptlb_wdata_q),
+.i_sptlb_fwd    (sptlb_fwd),
+.i_sptlb_fwd_ok (sptlb_fwd_ok),
 
 .i_lptlb_rdata  (lptlb_rdata_pre),
 .i_lptlb_rdav   (lptlb_ren_pre),
+.i_lptlb_raw    (lptlb_rdata_raw),
+.i_lptlb_rdav_raw(lptlb_ren_raw),
+.i_lptlb_wdata  (lptlb_wdata_q),
+.i_lptlb_fwd    (lptlb_fwd),
+.i_lptlb_fwd_ok (lptlb_fwd_ok),
 
 .i_setlb_rdata  (setlb_rdata_pre),
 .i_setlb_rdav   (setlb_ren_pre),
+.i_setlb_raw    (setlb_rdata_raw),
+.i_setlb_rdav_raw(setlb_ren_raw),
+.i_setlb_wdata  (setlb_wdata_q),
+.i_setlb_fwd    (setlb_fwd),
+.i_setlb_fwd_ok (setlb_fwd_ok),
 
 .i_fptlb_rdata  (fptlb_rdata_pre),
 .i_fptlb_rdav   (fptlb_ren_pre),
+.i_fptlb_raw    (fptlb_rdata_raw),
+.i_fptlb_rdav_raw(fptlb_ren_raw),
+.i_fptlb_wdata  (fptlb_wdata_q),
+.i_fptlb_fwd    (fptlb_fwd),
+.i_fptlb_fwd_ok (fptlb_fwd_ok),
 
 .o_walk         (walk),
 .o_walk_va      (walk_va),
@@ -496,6 +538,8 @@ arm925t_tlb_fsm #(
 .i_walk         (walk && !check_stale),
 .i_fsr          (fsr),
 .i_far          (far),
+.i_va_check     (i_address_check),
+.i_check_clken  (!i_hold),
 .i_cacheable    (cacheable),
 .i_phy_addr     (phy_addr),
 

@@ -177,8 +177,16 @@ module ngage_mem #(
 	logic [31:0] dev_adr, dev_wdata;
 	logic [3:0]  dev_sel;
 
-	// The device grant may change while the CPU owns the outer arbiter.
-	// While a device owns the bus, wait for the same beat boundary as the CPU.
+	// Classic single-beat register slice between device_arb (DMA + MDI) and
+	// the outer CPU/device arbiter: breaks combinational paths from upp_mdi
+	// and upp_dma through two arbiters into upp_bus with zero CPU latency cost.
+	(* preserve, dont_retime *) logic        dev_r_cyc = 1'b0;
+	(* preserve, dont_retime *) logic        dev_r_we  = 1'b0;
+	(* preserve, dont_retime *) logic [31:0] dev_r_adr = 32'd0;
+	(* preserve, dont_retime *) logic [31:0] dev_r_wdata = 32'd0;
+	(* preserve, dont_retime *) logic [3:0]  dev_r_sel = 4'd0;
+	logic dev_r_ack, dev_r_err;
+
 	wb_arb2 device_arb (
 		.clk(clk), .reset(reset), .dbg_m1_owner(),
 		.m0_cyc(dma_cyc), .m0_stb(dma_stb), .m0_we(dma_we),
@@ -189,8 +197,28 @@ module ngage_mem #(
 		.m1_ack(mdi_ack), .m1_err(mdi_err),
 		.s_cyc(dev_cyc), .s_stb(dev_stb), .s_we(dev_we),
 		.s_adr(dev_adr), .s_dat(dev_wdata), .s_sel(dev_sel), .s_cti(), .s_bte(),
-		.s_ack(dev_ack), .s_err(dev_err), .s_idle(!dbg_dma_owner || b_idle)
+		.s_ack(dev_ack), .s_err(dev_err), .s_idle(!dev_r_cyc)
 	);
+
+	assign dev_ack = dev_r_cyc && dev_r_ack;
+	assign dev_err = dev_r_cyc && dev_r_err;
+
+	always_ff @(posedge clk) begin
+		if (!dev_r_cyc) begin
+			if (dev_cyc && dev_stb) begin
+				dev_r_cyc   <= 1'b1;
+				dev_r_we    <= dev_we;
+				dev_r_adr   <= dev_adr;
+				dev_r_wdata <= dev_wdata;
+				dev_r_sel   <= dev_sel;
+			end
+		end else if (dev_r_ack || dev_r_err || !dev_cyc) begin
+			dev_r_cyc <= 1'b0;
+		end
+		if (reset) begin
+			dev_r_cyc <= 1'b0;
+		end
+	end
 
 	wb_arb2 arb (
 		.dbg_m1_owner(dbg_dma_owner),
@@ -198,8 +226,8 @@ module ngage_mem #(
 		.reset(reset),
 		.m0_cyc(wb_cyc), .m0_stb(wb_stb), .m0_we(wb_we), .m0_adr(wb_adr), .m0_dat(wb_dat_i),
 		.m0_sel(wb_sel), .m0_cti(wb_cti), .m0_bte(wb_bte), .m0_ack(wb_ack), .m0_err(wb_err),
-		.m1_cyc(dev_cyc), .m1_stb(dev_stb), .m1_we(dev_we), .m1_adr(dev_adr), .m1_dat(dev_wdata),
-		.m1_sel(dev_sel), .m1_ack(dev_ack), .m1_err(dev_err),
+		.m1_cyc(dev_r_cyc), .m1_stb(dev_r_cyc), .m1_we(dev_r_we), .m1_adr(dev_r_adr), .m1_dat(dev_r_wdata),
+		.m1_sel(dev_r_sel), .m1_ack(dev_r_ack), .m1_err(dev_r_err),
 		.s_cyc(b_cyc), .s_stb(b_stb), .s_we(b_we), .s_adr(b_adr), .s_dat(b_dat_w), .s_sel(b_sel),
 		.s_cti(b_cti), .s_bte(b_bte), .s_ack(b_ack), .s_err(b_err), .s_idle(b_idle)
 	);
@@ -215,7 +243,7 @@ module ngage_mem #(
 		.wb_cyc(b_cyc), .wb_stb(b_stb), .wb_we(b_we), .wb_adr(b_adr), .wb_dat_i(b_dat_w),
 		.wb_sel(b_sel), .wb_cti(b_cti), .wb_bte(b_bte), .wb_ack(b_ack), .wb_err(b_err), .wb_dat_o(b_dat_r),
 		.wb_no_late_error(wb_no_late_error),
-        .decode_cpu_adr(wb_adr), .decode_dma_adr(dev_adr),
+        .decode_cpu_adr(wb_adr), .decode_dma_adr(dev_r_adr),
         .decode_dma_owner(dbg_dma_owner),
 		.fl0_req(fl0_req), .fl0_we(fl0_we), .fl0_addr(fl0_addr), .fl0_wdata(fl0_wdata), .fl0_rdata(fl0_rdata), .fl0_ack(fl0_ack),
 		.fl0_array(fl0_array), .fl0_lreq(fl0_lreq), .fl0_laddr(fl0_laddr), .fl0_ltaken(fl0_ltaken),

@@ -74,12 +74,11 @@ module arm925t_register_file
 
 if (1) begin : g_write_ff
 
-// Each write port owns a bank; a small table names the latest writer
-// of each architectural register. Each read port has a physical replica
-// of all three banks, allowing five asynchronous reads without a mux over
-// forty 32-bit flip-flop words. Reset invalidates the words, not the RAM.
-(* dont_retime, ramstyle="logic" *) logic [39:0][1:0] latest;
-(* dont_retime *) logic [39:0] initialized;
+// Each write port owns a bank; a replicated 2-bit table per read port
+// (00 = uninitialized 0, 01 = bank A, 10 = bank B, 11 = bank C) keeps the
+// bank-select FFs colocated with each port's MLABs instead of routing a
+// single shared table across the core.
+(* preserve, dont_retime, ramstyle="logic" *) logic [39:0][1:0] port_bank_sel [0:4];
 logic [4:0][5:0] read_index;
 logic [4:0][31:0] bank_value, read_value;
 assign read_index={i_rd_addr_e,i_rd_addr_d,i_rd_addr_c,i_rd_addr_b,i_rd_addr_a};
@@ -108,12 +107,12 @@ end
 (* dont_retime *) logic [2:0][5:0] committed_index;
 (* dont_retime *) logic [2:0][31:0] committed_data;
 always_ff @(posedge i_clk)begin
-        if(i_reset)begin committed_any<=0;committed_index<=0;committed_data<=0;end
+        if(i_reset)begin committed_any<=0;committed_index<=0;end
         else begin
                 committed_any<={held_any_c,held_any_b,held_any_a};
                 committed_index<={held_index_c,held_index_b,held_index_a};
-                committed_data<={held_data_c,held_data_b,held_data_a};
         end
+        committed_data<={held_data_c,held_data_b,held_data_a};
 end
 
 function automatic [5:0] onehot_index (input logic [39:0] m);
@@ -123,23 +122,22 @@ endfunction
 
 always_ff @ ( posedge i_clk )
 begin
+        held_data_a <= i_wr_data_a; held_data_b <= i_wr_data_b; held_data_c <= i_wr_data_c;
         if ( i_reset )
         begin
-                initialized <= 0; latest <= 0;
+                for (int p = 0; p < 5; p++) port_bank_sel[p] <= '0;
                 held_any_a <= 0; held_any_b <= 0; held_any_c <= 0;
                 held_index_a <= 0; held_index_b <= 0; held_index_c <= 0;
-                held_data_a <= 0; held_data_b <= 0; held_data_c <= 0;
         end
         else
         begin
-                held_data_a <= i_wr_data_a; held_data_b <= i_wr_data_b; held_data_c <= i_wr_data_c;
                 held_any_a <= i_wen && (i_wr_index_a < 40); held_any_b <= i_wen && (i_wr_index_b < 40); held_any_c <= |i_wr_addr_c;
                 held_index_a <= i_wr_index_a; held_index_b <= i_wr_index_b;
                 held_index_c <= onehot_index(i_wr_addr_c);
                 for (int r = 0; r < 40; r++)
                         if (held_a[r] || held_b[r] || held_c[r]) begin
-                                initialized[r] <= 1'b1;
-                                latest[r] <= held_c[r] ? 2'd2 : held_b[r] ? 2'd1 : 2'd0;
+                                for (int p = 0; p < 5; p++)
+                                        port_bank_sel[p][r] <= held_c[r] ? 2'd3 : held_b[r] ? 2'd2 : 2'd1;
                         end
         end
 end
@@ -179,22 +177,41 @@ for(genvar port=0;port<5;port++)begin : g_read
                 .aclr(1'b0),.sclr(1'b0),.wren(held_any_c),.rden(1'b1),.byteena(1'b1),
                 .wraddressstall(1'b0),.rdaddressstall(1'b0),
                 .wraddress(held_index_c),.data(held_data_c),.rdaddress(read_index[port]),.q(bank_c_q));
+        (* keep, maxfan = 16 *) logic [1:0] h_sel, c_sel;
+        (* keep, maxfan = 16 *) logic held_hit, comm_hit;
+        (* keep *) logic [31:0] held_byp_val, comm_byp_val;
         always_comb begin
-                case(latest[read_index[port]])
-                        0:bank_value[port]=bank_a_q;
-                        1:bank_value[port]=bank_b_q;
-                        default:bank_value[port]=bank_c_q;
+                logic h_a, h_b, h_c, c_0, c_1, c_2;
+                case(port_bank_sel[port][read_index[port]])
+                        2'd0: bank_value[port] = 32'd0;
+                        2'd1: bank_value[port] = bank_a_q;
+                        2'd2: bank_value[port] = bank_b_q;
+                        default: bank_value[port] = bank_c_q;
                 endcase
-                if(!initialized[read_index[port]])bank_value[port]=0;
-                read_value[port]=bank_value[port];
-                for(int writer=0;writer<3;writer++)
-                        if(committed_any[writer]&&committed_index[writer]==read_index[port])read_value[port]=committed_data[writer];
-                if(held_any_a&&held_index_a==read_index[port])read_value[port]=held_data_a;
-                if(held_any_b&&held_index_b==read_index[port])read_value[port]=held_data_b;
-                if(held_any_c&&held_index_c==read_index[port])read_value[port]=held_data_c;
+                h_a = held_any_a && held_index_a == read_index[port];
+                h_b = held_any_b && held_index_b == read_index[port];
+                h_c = held_any_c && held_index_c == read_index[port];
+                c_0 = committed_any[0] && committed_index[0] == read_index[port];
+                c_1 = committed_any[1] && committed_index[1] == read_index[port];
+                c_2 = committed_any[2] && committed_index[2] == read_index[port];
+                held_hit = h_c || h_b || h_a;
+                comm_hit = c_2 || c_1 || c_0;
+                h_sel = h_c ? 2'd2 : (h_b ? 2'd1 : 2'd0);
+                c_sel = c_2 ? 2'd2 : (c_1 ? 2'd1 : 2'd0);
+                held_byp_val = (h_sel == 2'd2) ? held_data_c : ((h_sel == 2'd1) ? held_data_b : held_data_a);
+                comm_byp_val = (c_sel == 2'd2) ? committed_data[2] : ((c_sel == 2'd1) ? committed_data[1] : committed_data[0]);
+                read_value[port] = held_hit ? held_byp_val : (comm_hit ? comm_byp_val : bank_value[port]);
         end
 end
 // Architectural view used by the existing test-bench taps only.
+logic [39:0] initialized;
+logic [39:0][1:0] latest;
+always_comb for (int r = 0; r < 40; r++) begin
+        initialized[r] = port_bank_sel[0][r] != 2'd0;
+        latest[r]      = port_bank_sel[0][r] == 2'd3 ? 2'd2 :
+                         port_bank_sel[0][r] == 2'd2 ? 2'd1 : 2'd0;
+end
+wire unused_tap = &{1'b0, initialized, latest};
 assign {o_rd_data_e,o_rd_data_d,o_rd_data_c,o_rd_data_b,o_rd_data_a}=read_value;
 
 end

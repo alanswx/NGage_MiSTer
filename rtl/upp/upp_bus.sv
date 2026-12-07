@@ -196,7 +196,8 @@ module upp_bus #(
 			3'd4: return T_EMIF;
 			3'd5: return T_SDRAM;
 			3'd6: begin
-				if (a[24:10] == 15'h0400 && a[9:0] < 10'h3E8) return T_ONCHIP;
+				// 0x3E8 = 10'b11_1110_1000: bits [2:0] are zero, so 7 bits decide < 0x3E8.
+				if (a[24:10] == 15'h0400 && !(&a[9:5] && (a[4] || a[3]))) return T_ONCHIP;
 				if (a[24:20] != 5'd0) return T_PERIPH;
 				return (a[19:12] == 8'd0) ? T_ASIC_ROM : T_ONCHIP;
 			end
@@ -308,6 +309,7 @@ module upp_bus #(
 	logic [3:0]  lb_v;
 	logic [27:0] blk;                    // the block (bus address 31:4) being read or gathered
 	logic        blk_oc;                 // ... in the on-chip RAM's SDRAM copy
+	logic        wr_cross_q = 1'b0;      // next write-burst beat starts a new block
 	logic [3:0]  rd_pend = 4'd0;         // read words still to come
 	wire         sdr_free = !sdr_req;
 
@@ -368,15 +370,19 @@ module upp_bus #(
 	logic [15:0] fl_wdata;
 	logic        fe_we_op;               // the flash transaction is a write
 	logic [31:0] fe_adr;                 // the beat the engine works on
-	logic [31:0] fe_prev;                // the beat before it in its burst
 	logic [15:0] fe_wd_hi;               // its high write halfword
 	logic        fe_hi;                  // the access out is the high halfword
 	logic        fe_need_hi;             // the high halfword follows the low
 	logic [15:0] fe_lo;
 	logic [31:0] fe_next;                // the next beat of the burst to read
 	logic        fw_v = 1'b0, fq_v = 1'b0;   // queue: fw (head), fq
-	logic [31:0] fw_dat, fw_adr, fq_dat, fq_adr;
-	logic [31:0] fw_prev, fq_prev;       // the beat before each in its burst
+	logic [31:0] fw_dat, fq_dat;
+	// Beat counters (modulo 8; the 2-entry queue never leads the bus by > 2)
+	// replace 32-bit wb_adr comparators on fl_pop and fe_allowed.
+	logic [2:0]  bus_idx = 3'd0, fe_idx = 3'd0, fw_idx = 3'd0, fq_idx = 3'd0;
+`ifndef SYNTHESIS
+	logic [31:0] fe_prev, fw_adr, fq_adr, fw_prev, fq_prev;
+`endif
 
 	wire [15:0] fl_rdata = fl_chip == 2'd2 ? fl2_rdata : fl_chip == 2'd1 ? fl1_rdata : fl0_rdata;
 	wire        fl_ack   = fl_req && (fl_chip == 2'd2 ? fl2_ack : fl_chip == 2'd1 ? fl1_ack : fl0_ack);
@@ -402,21 +408,25 @@ module upp_bus #(
 	// that is "the beat before the head is wb_adr": no adder on this path.
 	// (The head has a beat before it then: the first beat of a transaction
 	// is popped in a clock with ack low.)
-	wire fl_pop  = state == S_FLASH && !fe_we_op && tb_ok && fw_v && (ack_q ? fw_prev : fw_adr) == wb_adr;
+	wire [2:0] bus_want_idx = bus_idx + {2'd0, ack_q};
+	wire fl_pop  = state == S_FLASH && !fe_we_op && tb_ok && fw_v && (fw_idx == bus_want_idx);
 	wire fl_push = fe_last && !fl_we;
 	// fq is in use after this edge
 	wire fq_next = fl_push ? (fl_pop ? fq_v : fw_v) : (fl_pop ? 1'b0 : fq_v);
-	// the engine reads ahead the beat that is on the bus or promised by it,
-	// when it is free (or frees now) and the queue will have room
-	// (fe_next is nxt(fe_adr) with the burst's BTE, and nxt is one-to-one, so
-	// "fe_next is the beat after the bus's" is fe_adr == wb_adr: no adder on
-	// this path)
-	wire fe_allowed = wb_cyc && (fe_next == wb_adr || (fe_adr == wb_adr && burst)) &&
+	wire fe_allowed = wb_cyc && ((fe_idx + 3'd1 == bus_idx) || (fe_idx == bus_idx && burst)) &&
 	                  fe_next[31:27] == 5'd0 && fe_next[26:25] == fl_chip;
 	wire fe_ahead   = state == S_FLASH && !fe_we_op && fe_allowed && (!fl_req || fe_last) && !fq_next;
+`ifndef SYNTHESIS
+	always_ff @(posedge clk) if (!reset && state == S_FLASH && !fe_we_op) begin
+		if (tb_ok && fw_v)
+			assert ((fw_idx == bus_want_idx) == ((ack_q ? fw_prev : fw_adr) == wb_adr))
+				else $fatal(1, "upp_bus: fl_pop idx mismatch");
+	end
+`endif
 
 	// Flash wide line read (16-byte line = two 64-bit beats in read-array mode)
 	logic              fl_lreq = 1'b0;
+	(* preserve, dont_retime *) logic fl0_lreq_q = 1'b0, fl1_lreq_q = 1'b0, fl2_lreq_q = 1'b0;
 	logic [1:0]        fl_lchip;
 	logic [FL_AW-1:2]  fl_laddr;
 	logic [31:0]       fl_lb [4];
@@ -432,11 +442,11 @@ module upp_bus #(
 	wire               fl_lrbeat  = fl_lchip == 2'd2 ? fl2_lrbeat : fl_lchip == 2'd1 ? fl1_lrbeat : fl0_lrbeat;
 	wire [63:0]        fl_lrdata  = fl_lchip == 2'd2 ? fl2_lrdata : fl_lchip == 2'd1 ? fl1_lrdata : fl0_lrdata;
 
-	assign fl0_lreq  = fl_lreq && fl_lchip == 2'd0;
-	assign fl1_lreq  = fl_lreq && fl_lchip == 2'd1;
+	assign fl0_lreq  = fl0_lreq_q;
+	assign fl1_lreq  = fl1_lreq_q;
 	assign fl0_laddr = fl_laddr[CS0_AW-1:2];
 	assign fl1_laddr = fl_laddr[CS1_AW-1:2];
-	assign fl2_lreq  = fl_lreq && fl_lchip == 2'd2;
+	assign fl2_lreq  = fl2_lreq_q;
 	assign fl2_laddr = fl_laddr[CS1_AW-1:2];
 
 	wire        fl_hit_live = fl_lrvalid && fl_lrbeat == fl_widx[1];
@@ -486,11 +496,19 @@ module upp_bus #(
 		if (lb_in) begin
 			lb[sdr_rword]   <= sdr_rdata;
 			lb_v[sdr_rword] <= 1'b1;
+		end else if (state == S_IDLE && rd_pend == 4'd0) begin
+			// Keep lb preloaded from pb while idle so pb_hit stays off lb's 128 FFs.
+			for (int i = 0; i < 4; i++) lb[i] <= pb[i];
 		end
 		if (sdr_rvalid && !lb_in) pb[sdr_rword] <= sdr_rdata;
 
 		// flash: wide line read in read-array mode
-		if (fl_ltaken) fl_lreq <= 1'b0;
+		if (fl_ltaken) begin
+			fl_lreq    <= 1'b0;
+			fl0_lreq_q <= 1'b0;
+			fl1_lreq_q <= 1'b0;
+			fl2_lreq_q <= 1'b0;
+		end
 		if (!fl_lreq)  fl_laddr <= wb_adr[FL_AW:3];
 		fl_lpend <= fl_lpend + ((state == S_IDLE && wb_cyc && wb_stb &&
 		                         is_flash && fl_lfree && fl_line_ok) ? 2'd2 : 2'd0)
@@ -519,42 +537,65 @@ module upp_bus #(
 		end
 		case ({fl_push, fl_pop})
 			2'b10: begin
-				if (!fw_v) begin fw_v <= 1'b1; fw_dat <= fe_word; fw_adr <= fe_adr; fw_prev <= fe_prev; end
-				else begin fq_v <= 1'b1; fq_dat <= fe_word; fq_adr <= fe_adr; fq_prev <= fe_prev; end
+				if (!fw_v) begin
+					fw_v <= 1'b1; fw_dat <= fe_word; fw_idx <= fe_idx;
+`ifndef SYNTHESIS
+					fw_adr <= fe_adr; fw_prev <= fe_prev;
+`endif
+				end else begin
+					fq_v <= 1'b1; fq_dat <= fe_word; fq_idx <= fe_idx;
+`ifndef SYNTHESIS
+					fq_adr <= fe_adr; fq_prev <= fe_prev;
+`endif
+				end
 			end
 			2'b01: begin
 				fw_v   <= fq_v;
 				fw_dat <= fq_dat;
-				fw_adr <= fq_adr;
-				fw_prev <= fq_prev;
+				fw_idx <= fq_idx;
+`ifndef SYNTHESIS
+				fw_adr <= fq_adr; fw_prev <= fq_prev;
+`endif
 				fq_v   <= 1'b0;
 			end
 			2'b11: begin
 				if (fq_v) begin
-					fw_dat <= fq_dat; fw_adr <= fq_adr; fw_prev <= fq_prev;
-					fq_dat <= fe_word; fq_adr <= fe_adr; fq_prev <= fe_prev;
+					fw_dat <= fq_dat; fw_idx <= fq_idx;
+					fq_dat <= fe_word; fq_idx <= fe_idx;
+`ifndef SYNTHESIS
+					fw_adr <= fq_adr; fw_prev <= fq_prev;
+					fq_adr <= fe_adr; fq_prev <= fe_prev;
+`endif
 				end else begin
-					fw_dat <= fe_word; fw_adr <= fe_adr; fw_prev <= fe_prev;
+					fw_dat <= fe_word; fw_idx <= fe_idx;
+`ifndef SYNTHESIS
+					fw_adr <= fe_adr; fw_prev <= fe_prev;
+`endif
 				end
 			end
 			default: ;
 		endcase
-		// SDRAM write data: the controller latches it when it takes the
-		// request, so with none waiting the bus's word is taken in every idle
-		// clock, whatever the target (off the decode's path)
-		if (state == S_IDLE && sdr_free) sdr_wdata[32 * wb_adr[3:2] +: 32] <= wb_dat_i;
+		// SDRAM write data: sdram.sv selects the word by addr[3:2] on single
+		// writes and masks unwritten lanes with ~wbe on line writes, so all
+		// four lanes load wb_dat_i in idle without wb_adr[3:2] decode.
+		if (state == S_IDLE && sdr_free) sdr_wdata <= {4{wb_dat_i}};
 		// write data: only a transaction's first beat (from S_IDLE) can be a
 		// write, so it is taken from the bus in every idle clock with no
 		// halfword access out, whatever the target (off the decode's path)
 		if (state == S_IDLE && !fl_req) begin
 			fe_wd_hi <= wb_dat_i[31:16];
 			fl_wdata <= (wb_sel[1:0] != 2'b00 || wb_sel == 4'b0000) ? wb_dat_i[15:0] : wb_dat_i[31:16];
+			fe_adr   <= wb_adr;
+			fe_next  <= nxt(wb_adr, wb_bte);
 		end
 		if (fs_go) begin
 			fl_req     <= 1'b1;
 			fl_we      <= fs_we;
 			fe_adr     <= fs_adr;
-			fe_prev    <= fe_adr;            // fs_adr = nxt(fe_adr) when it matters
+			fe_idx     <= (state == S_IDLE) ? 3'd0 : (fe_idx + 3'd1);
+`ifndef SYNTHESIS
+			fe_prev    <= fe_adr;
+`endif
 			fe_hi      <= !fs_h[0];
 			fe_need_hi <= fs_h[0] && fs_h[1];
 			fe_next    <= nxt(fs_adr, wb_bte);
@@ -562,6 +603,7 @@ module upp_bus #(
 
 		case (state)
 			S_IDLE: begin
+				fl_widx <= wb_adr[3:2];
 				if (wb_cyc && wb_stb) begin
 					// Registered with target acceptance, ahead of its first ACK.
 					// A wrap-4 fill cannot cross a decode boundary. RAM and
@@ -589,14 +631,17 @@ module upp_bus #(
 								fl_chip  <= flash_chip;
 								fl_lchip <= flash_chip;
 								if (fl_line_ok) begin
-									fl_lreq   <= 1'b1;
-									fl_lb_v   <= 4'b0000;
-									fl_widx   <= wb_adr[3:2];
-									fl_in_blk <= 1'b1;
-									fl_wrap4  <= wb_bte == 2'b01;
-									state     <= S_FLASH_LINE;
+									fl_lreq    <= 1'b1;
+									fl0_lreq_q <= flash_chip == 2'd0;
+									fl1_lreq_q <= flash_chip == 2'd1;
+									fl2_lreq_q <= flash_chip == 2'd2;
+									fl_lb_v    <= 4'b0000;
+									fl_in_blk  <= 1'b1;
+									fl_wrap4   <= wb_bte == 2'b01;
+									state      <= S_FLASH_LINE;
 								end else begin
 									fe_we_op <= wb_we;
+									bus_idx  <= 3'd0;
 									fw_v     <= 1'b0;
 									fq_v     <= 1'b0;
 									state    <= S_FLASH;
@@ -635,8 +680,9 @@ module upp_bus #(
 									sdr_wbe  <= 16'(wb_sel) << (4 * wb_adr[3:2]);
 									ack_q    <= 1'b1;
 									if (burst) begin
-										sdr_line <= 1'b1;
-										state    <= S_SDR_WR;
+										sdr_line   <= 1'b1;
+										wr_cross_q <= 1'b0;
+										state      <= S_SDR_WR;
 									end else begin
 										sdr_line <= 1'b0;
 										sdr_req  <= 1'b1;
@@ -650,8 +696,7 @@ module upp_bus #(
 									sdr_we   <= 1'b0;
 									state    <= S_SDR_RD;
 									if (pb_hit) begin
-										// the read-ahead line is this fill
-										for (int i = 0; i < 4; i++) lb[i] <= pb[i];
+										// lb was already preloaded from pb in S_IDLE
 										lb_v <= 4'b1111;
 									end else begin
 										lb_v     <= 4'b0000;
@@ -716,17 +761,27 @@ module upp_bus #(
 					// the bus shows the beat just taken
 					ack_q <= 1'b0;
 					if (!wb_cyc || !burst) begin
-						sdr_req <= 1'b1;
-						state   <= S_IDLE;
-					end else if (adr_n[31:4] != blk) begin
-						sdr_req <= 1'b1;            // this block is done; the next follows
+						sdr_req    <= 1'b1;
+						wr_cross_q <= 1'b0;
+						state      <= S_IDLE;
+					end else begin
+						wr_cross_q <= tb_cross;
+						if (tb_cross) sdr_req <= 1'b1;    // this block is done; the next follows
+`ifndef SYNTHESIS
+						assert (tb_cross == (adr_n[31:4] != blk)) else $fatal(1, "upp_bus: S_SDR_WR tb_cross");
+`endif
 					end
 				end else if (!wb_cyc) begin
 					if (sdr_wbe != 16'd0 && !sdr_req) sdr_req <= 1'b1;
+					wr_cross_q <= 1'b0;
 					state <= S_IDLE;
 				end else if (wb_stb && sdr_free) begin
-					// the next beat
-					if (wb_adr[31:4] != blk) begin
+					// the next beat (wr_cross_q was registered on the preceding ack_q)
+`ifndef SYNTHESIS
+					assert (wr_cross_q == (wb_adr[31:4] != blk)) else $fatal(1, "upp_bus: wr_cross_q");
+`endif
+					wr_cross_q <= 1'b0;
+					if (wr_cross_q) begin
 						blk      <= wb_adr[31:4];
 						sdr_addr <= sdr_word(wb_adr, blk_oc);
 						sdr_wbe  <= 16'(wb_sel) << (4 * wb_adr[3:2]);
@@ -734,7 +789,7 @@ module upp_bus #(
 						sdr_wbe  <= sdr_wbe | (16'(wb_sel) << (4 * wb_adr[3:2]));
 					end
 					for (int i = 0; i < 4; i++)
-						if (wb_sel[i] || wb_adr[31:4] != blk) sdr_wdata[32 * wb_adr[3:2] + 8 * i +: 8] <= wb_dat_i[8 * i +: 8];
+						if (wb_sel[i]) sdr_wdata[32 * wb_adr[3:2] + 8 * i +: 8] <= wb_dat_i[8 * i +: 8];
 					ack_q <= 1'b1;
 				end
 			end
@@ -748,6 +803,7 @@ module upp_bus #(
 					end
 				end else begin
 					ack_q <= 1'b0;
+					if (ack_q) bus_idx <= bus_idx + 3'd1;
 					if (!tb_ok || (!fl_req && !fw_v)) begin
 						// the burst is over (or left this chip); let a halfword access in flight finish
 						if (!fl_req || fl_ack) state <= S_IDLE;
@@ -794,9 +850,15 @@ module upp_bus #(
 			// a write that has been answered is still carried out: the SDRAM may
 			// be busy with a pair read's second block, which a write waits for
 			if (!sdr_we) sdr_req <= 1'b0;
-			fl_req   <= 1'b0;
-			fl_lreq  <= 1'b0;
-			fl_lpend <= 2'd0;
+			fl_req     <= 1'b0;
+			fl_lreq    <= 1'b0;
+			fl0_lreq_q <= 1'b0;
+			fl1_lreq_q <= 1'b0;
+			fl2_lreq_q <= 1'b0;
+			fl_lpend   <= 2'd0;
+			wr_cross_q <= 1'b0;
+			bus_idx    <= 3'd0;
+			fe_idx     <= 3'd0;
 			fw_v     <= 1'b0;
 			fq_v     <= 1'b0;
 			p_sel_q  <= 1'b0;

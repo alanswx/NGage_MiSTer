@@ -143,6 +143,7 @@ module upp_cbus #(
 	logic [HW-1:0] hold;
 	logic          read_1f;            // UEMK 0x1F has been read since reset
 	logic [7:0]    day_off;            // day counter = day_off + rtc_days
+	logic [7:0]    day_cnt_q;          // pre-registered day_off + rtc_days (timing)
 	logic          rtc_vq;
 	logic [4:0]    adsp_controls;
 	logic [1:0]    adsp_controls_written;
@@ -217,12 +218,15 @@ module upp_cbus #(
 	end
 
 	always_ff @(posedge clk) begin
-		rf_we    <= 1'b0;
-		rd_q     <= rd_pend || rd_hold;
-		rd_pend  <= 1'b0;
+		rf_we     <= 1'b0;
+		rd_q      <= rd_pend || rd_hold;
+		rd_pend   <= 1'b0;
+		day_cnt_q <= day_off + rtc_days;
 		bt_wr_q    <= start_wr && bt_present && w_dev == 3'd5 && !rd_bt;
-		bt_wreg_q  <= w_reg;
-		bt_wdata_q <= w_val[15:0];
+		if (start_wr) begin
+			bt_wreg_q  <= w_reg;
+			bt_wdata_q <= w_val[15:0];
+		end
 		if (hold != '0) hold <= hold - 1'd1;
 		if (alarm_irq_clear) alarm_irq <= 1'b0;
 		if (alarm_left != '0) begin
@@ -262,7 +266,7 @@ module upp_cbus #(
 					5'h12: v = {26'd0, rtc_min};
 					5'h13: v = {27'd0, rtc_hour};
 					5'h15: v = {27'd0, power_key || (!key_released && power), alarm_status, 3'd0};
-					5'h01: v = {24'd0, day_off + rtc_days};
+					5'h01: v = {24'd0, day_cnt_q};
 					default: ;
 				endcase
 			end
@@ -280,7 +284,10 @@ module upp_cbus #(
 			rf_wdata <= w_val;
 			if (w_dev == 3'd1) begin
 				case (w_reg)
-					5'h01: day_off <= w_val[7:0] - rtc_days;
+					5'h01: begin
+						day_off   <= w_val[7:0] - rtc_days;
+						day_cnt_q <= w_val[7:0];
+					end
 					5'h0A: ear_route <= w_val[3];
 					5'h0C: sim_route <= w_val[5];
 					5'h0F: begin
@@ -310,8 +317,9 @@ module upp_cbus #(
 		// the wall clock's first time from the HPS: the counter starts again
 		rtc_vq <= rtc_valid;
 		if (rtc_valid && !rtc_vq) begin
-			day_off  <= 8'd0 - rtc_days;
-			rtc_base <= rtc_date;
+			day_off   <= 8'd0 - rtc_days;
+			day_cnt_q <= 8'd0;
+			rtc_base  <= rtc_date;
 		end
 
 		if (clearing) begin
@@ -347,6 +355,7 @@ module upp_cbus #(
 			alarm_div <= '0;
 			key_released <= 1'b0;
 			day_off <= 8'd0 - rtc_days;
+			day_cnt_q <= 8'd0;
 			rtc_vq  <= rtc_valid;
 			rtc_base <= rtc_valid ? rtc_date : 32'd0;
 		end

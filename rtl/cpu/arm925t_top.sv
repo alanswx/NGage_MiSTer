@@ -199,7 +199,7 @@ logic [31:0]     ic_data, dc_data, cpu_dc_dat;
 logic [31:0] dc_short_data;
 logic dc_short_hit, dc_short_trust;
 logic            cpu_instr_stb;
-logic            cpu_dc_we, cpu_dc_stb, cpu_dc_swp;
+logic            cpu_dc_we, cpu_dc_stb, cpu_dc_re_stb, cpu_dc_we_stb, cpu_dc_swp;
 logic [3:0]      cpu_dc_sel;
 logic [1:0]     dbg_fetch;
 logic [3:0]     dbg_icache;
@@ -234,7 +234,8 @@ logic [1:0]      d_wb_bte;
 logic            d_wb_ack;
 logic            d_wb_err;
 logic [63:0]     dc_rreg_idx, dc_wreg_idx;
-logic [5:0]      dc_rreg_idx_bin;
+logic            dc_wreg_idx_valid;
+logic [5:0]      dc_rreg_idx_bin, dc_wreg_idx_bin;
 logic [63:0]     dc_lock;
 logic dc_lock_any, dc_lock_owner;
 logic dc_lock_return, dc_ack_fast, dc_err_fast, data_fill_busy_nxt;
@@ -338,6 +339,8 @@ arm925t_core #(
 .o_pid                  (),
 /* verilator lint_on PINCONNECTEMPTY */
 .o_data_wb_stb          (cpu_dc_stb),
+.o_data_wb_re_stb       (cpu_dc_re_stb),
+.o_data_wb_we_stb       (cpu_dc_we_stb),
 .i_data_short_data(dc_short_data),.i_data_short_hit(dc_short_hit),.i_data_short_trust(dc_short_trust),
 .i_data_wb_dat          (dc_data),
 
@@ -392,6 +395,8 @@ arm925t_core #(
 .o_dc_reg_idx_bin       (dc_rreg_idx_bin),
 
 .i_dc_reg_idx           (dc_wreg_idx),
+.i_dc_reg_idx_valid     (dc_wreg_idx_valid),
+.i_dc_reg_idx_bin       (dc_wreg_idx_bin),
 .i_dc_lock              (dc_lock),
 .i_dc_lock_any          (dc_lock_any),
 .i_dc_lock_owner        (dc_lock_owner),
@@ -494,8 +499,8 @@ u_data_cache (
 .i_address_check        (cpu_daddr_check),
 .i_wr_check             (cpu_dwe_check),
 .i_rd_check             (cpu_dre_check),
-.i_rd                   (!cpu_dc_we && cpu_dc_stb),
-.i_wr                   ( cpu_dc_we && cpu_dc_stb),
+.i_rd                   (cpu_dc_re_stb),
+.i_wr                   (cpu_dc_we_stb),
 .i_ben                  (cpu_dc_sel),
 .i_dat                  (cpu_dc_dat),
 .i_align_fault          (cpu_align_fault),
@@ -530,6 +535,8 @@ u_data_cache (
 .o_fill_kept            (data_fill_kept),
 .o_reg_dat              (dc_reg_data),
 .o_reg_idx              (dc_wreg_idx),
+.o_reg_idx_valid        (dc_wreg_idx_valid),
+.o_reg_idx_bin          (dc_wreg_idx_bin),
 .o_fsr                  (dc_fsr),
 .o_far                  (dc_far),
 .o_cache_inv_done       (dc_inv_done),

@@ -32,7 +32,8 @@ module arm925t_ram #(
         parameter logic [31:0] WIDTH = 32'd32,
         parameter logic [31:0] DEPTH = 32'd32,
         // Cache-level descriptor owns the short-port collision bypass.
-        parameter logic SHORT_RAW = 1'b0
+        parameter logic SHORT_RAW = 1'b0,
+        parameter logic MLAB = 1'b0
 )
 (
         // Clock.
@@ -60,7 +61,21 @@ module arm925t_ram #(
 // ARM925T: one enabled RAM edge. Capture the colliding write on that edge;
 // the next edge belongs to the caller's compare/select/format register.
 // Data and enables hold together, including across cache/core stalls.
-if (1) begin : g_short
+if (MLAB) begin : g_mlab
+    (* ramstyle = "MLAB, no_rw_check" *) logic [WIDTH-1:0] mem [DEPTH-1:0];
+    (* preserve, dont_retime *) logic [WIDTH-1:0] read_data;
+    (* dont_retime *) logic [WIDTH-1:0] write_data;
+    (* dont_retime *) logic forward_write;
+    always_ff @(posedge i_clk) if (i_clken) begin
+        if (i_wr_en) mem[i_wr_addr] <= i_wr_data;
+        read_data <= mem[i_rd_addr];
+        write_data <= i_wr_data;
+        forward_write <= i_wr_en && i_wr_addr == i_rd_addr;
+    end
+    assign o_rd_data = SHORT_RAW ? read_data : forward_write ? write_data : read_data;
+    assign o_rd_data_pre = o_rd_data;
+end : g_mlab
+else begin : g_short
     logic [WIDTH-1:0] mem [DEPTH-1:0];
     logic [WIDTH-1:0] read_data, write_data;
     logic forward_write;
@@ -97,6 +112,26 @@ module arm925t_ram_bytes #(
         input logic [$clog2(DEPTH)-1:0]      i_rd_addr,
         output logic [8*BYTES-1:0]           o_rd_data
 );
+        arm925t_ram_bytes_wren #(.BYTES(BYTES), .DEPTH(DEPTH)) u_inner (
+                .i_clk(i_clk), .i_clken(i_clken), .i_wren(|i_wr_en),
+                .i_wr_en(i_wr_en), .i_wr_data(i_wr_data),
+                .i_wr_addr(i_wr_addr), .i_rd_addr(i_rd_addr), .o_rd_data(o_rd_data)
+        );
+endmodule
+
+module arm925t_ram_bytes_wren #(
+        parameter integer BYTES = 16,
+        parameter integer DEPTH = 256
+) (
+        input logic                          i_clk,
+        input logic                          i_clken,
+        input logic                          i_wren,
+        input logic [BYTES-1:0]              i_wr_en,
+        input logic [8*BYTES-1:0]            i_wr_data,
+        input logic [$clog2(DEPTH)-1:0]      i_wr_addr,
+        input logic [$clog2(DEPTH)-1:0]      i_rd_addr,
+        output logic [8*BYTES-1:0]           o_rd_data
+);
         // Intel's primitive directly: Quartus 17 does not infer byte enables
         // from sv2v's form of an array written a byte at a time (it became
         // flip-flops).
@@ -113,7 +148,7 @@ module arm925t_ram_bytes #(
                 .read_during_write_mode_mixed_ports("OLD_DATA"),
                 .address_aclr_b("NONE"), .outdata_aclr_b("NONE")
         ) u_ram (
-                .clock0(i_clk), .clocken0(i_clken), .wren_a(|i_wr_en), .address_a(i_wr_addr), .data_a(i_wr_data),
+                .clock0(i_clk), .clocken0(i_clken), .wren_a(i_wren), .address_a(i_wr_addr), .data_a(i_wr_data),
                 .byteena_a(i_wr_en), .address_b(i_rd_addr), .rden_b(1'b1), .q_b(o_rd_data)
         );
 endmodule

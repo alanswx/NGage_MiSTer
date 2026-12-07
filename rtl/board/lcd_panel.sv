@@ -166,7 +166,10 @@ module lcd_panel #(
 	logic  [1:0] gamma;
 	logic  [7:0] madctl, colmod;
 	logic [15:0] xs, xe, ys, ye;
-	logic [15:0] sr, er, tfa, vsa, bfa, ssa;
+	(* dont_retime *) logic [15:0] sr, er, tfa, vsa, ssa;
+	logic [15:0] bfa;
+	(* preserve, dont_retime *) logic [16:0] scroll_end_q;
+	(* preserve, dont_retime *) logic [15:0] ssa_minus_tfa_q;
 	logic  [4:0] lut_r [0:15];
 	logic  [5:0] lut_g [0:15];
 	logic  [4:0] lut_b [0:15];
@@ -548,9 +551,11 @@ module lcd_panel #(
 
 	// S1: viewer to native panel coordinates
 	always_ff @(posedge clk) begin
-		s1_v <= scan_en;
-		s1_x <= PANEL_ROT180 && !nem4 ? 8'(W - 1) - scan_x : scan_x;
-		s1_y <= PANEL_ROT180 && !nem4 ? 8'(H - 1) - scan_y : scan_y;
+		s1_v            <= scan_en;
+		s1_x            <= PANEL_ROT180 && !nem4 ? 8'(W - 1) - scan_x : scan_x;
+		s1_y            <= PANEL_ROT180 && !nem4 ? 8'(H - 1) - scan_y : scan_y;
+		scroll_end_q    <= {1'b0, tfa} + {1'b0, vsa};
+		ssa_minus_tfa_q <= ssa - tfa;
 	end
 
 	// S2: display line to memory line (vertical scroll), partial area
@@ -559,9 +564,9 @@ module lcd_panel #(
 	always_comb begin
 		line = {8'd0, s1_y};
 		mrow = line;
-		sum  = ssa + (line - tfa);
-		if (!nem4 && scroll && line >= tfa && line < tfa + vsa)
-			mrow = (sum >= tfa + vsa) ? sum - vsa : sum;
+		sum  = line + ssa_minus_tfa_q;
+		if (!nem4 && scroll && line >= tfa && {1'b0, line} < scroll_end_q)
+			mrow = ({1'b0, sum} >= scroll_end_q) ? sum - vsa : sum;
 		prow   = ml ? 16'(H - 1) - mrow : mrow;
 		in_ptl = (sr <= er) ? (prow >= sr && prow <= er) : (prow >= sr || prow <= er);
 	end

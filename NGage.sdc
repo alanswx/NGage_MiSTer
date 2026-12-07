@@ -34,16 +34,17 @@ derive_clock_uncertainty
 # The UPP peripheral bus (rtl/upp/upp_bus.sv header): p_addr, p_be, p_wdata
 # and p_we change only on the edge an access starts, with p_sel, and hold
 # until it completes. upp_periph completes a write no earlier than the second
-# clock (done needs cnt != 0) and a read no earlier than the third (cnt[1]),
-# and the timers and the MMC FIFO change state only on its wr/rd strobes, so
-# these payload registers into the read data and those registers have two
-# clocks. So have the interrupt controller's enable banks (upp_intc: en is
-# written under wr alone). Not included: upp_periph's first-clock
-# registers (rdy_q, dma_hit_q, off_q), which an access uses in its second
-# clock, and every other register.
+# clock (done needs cnt != 0) and a read no earlier than the third (cnt[1]).
+# All registers listed in periph_slow sample p_addr/p_be/p_wdata/p_we only
+# under done/wr/rd (never in clock 0 when cnt == 0); first-clock registers
+# (cnt, rdy_q, dma_hit_q, store_we_q, store_be_q, store_idx_q, store_wdata_q,
+# storage's raddr, off_q, and lcdif's want_read state) are excluded.
 set periph_payload [get_registers {*upp_bus:bus|p_addr[*] *upp_bus:bus|p_be[*] *upp_bus:bus|p_wdata[*] *upp_bus:bus|p_we}]
-set periph_slow [get_registers {*upp_periph:upp_periph|rd_q[*] *upp_timers:timers|* \
-    *upp_mmc:mmc|nfifo[*] *upp_mmc:mmc|fmem* *upp_mmc:mmc|fwp[*] *upp_mmc:mmc|frp[*] *upp_mmc:mmc|fcnt[*] \
-    *upp_intc:intc|en*}]
+set periph_slow [get_registers {*upp_periph:upp_periph|rd_q[*] *upp_periph:upp_periph|clock_control[*] \
+    *upp_timers:timers|* *upp_mmc:mmc|* *upp_intc:intc|* *upp_dma:dma|* \
+    *upp_uif:uif|* *upp_cbus:cbus|* *upp_gpio:genio|* *upp_nem4_keypad:nem4_keypad|* \
+    *upp_simif:simif|* *upp_test_sim:test_sim|* *upp_euart:euart1|* \
+    *upp_mdi:mdi|control[*] *upp_mdi:mdi|running_q *upp_mdi:mdi|pointers* *upp_mdi:mdi|receive* \
+    *upp_mdi:mdi|ptr*_ok_q *upp_mdi:mdi|rcv*_ok_q}]
 set_multicycle_path -setup -end 2 -from $periph_payload -to $periph_slow
 set_multicycle_path -hold -end 1 -from $periph_payload -to $periph_slow

@@ -164,9 +164,13 @@ module ddram_flash #(
 	// ------------------------------------------------------------------
 	// Requests as {chip, word}
 	// ------------------------------------------------------------------
-	wire [CS0_AW-1:0] a0 = cs0_lreq ? {cs0_laddr, 2'b00} : cs0_addr;
-	wire [CS1_AW-1:0] a1 = cs1_lreq ? {cs1_laddr, 2'b00} : cs1_addr;
-	wire [CS1_AW-1:0] a2 = cs2_lreq ? {cs2_laddr, 2'b00} : cs2_addr;
+	// A chip never asserts cs*_req and cs*_lreq in the same clock (!m_active
+	// gates mem_lreq in nor_flash), so cs*_req — a register — selects between
+	// the two registered addresses without putting nor_flash's array_idle
+	// decode onto the cache RAM read address path.
+	wire [CS0_AW-1:0] a0 = cs0_req ? cs0_addr : {cs0_laddr, 2'b00};
+	wire [CS1_AW-1:0] a1 = cs1_req ? cs1_addr : {cs1_laddr, 2'b00};
+	wire [CS1_AW-1:0] a2 = cs2_req ? cs2_addr : {cs2_laddr, 2'b00};
 	wire [GW-1:0] g0 = {2'd0, AW'(a0)};
 	wire [GW-1:0] g1 = {2'd1, AW'(a1)};
 	wire [GW-1:0] g2 = {2'd2, AW'(a2)};
@@ -262,13 +266,20 @@ module ddram_flash #(
 	state_t state = S_SWEEP;
 	logic   sweep_req = 1'b1;
 	// the header's two words are read again after every sweep
-	logic   hdr_req = 1'b1;
+	logic   hdr_req = 1'b1, hdr_settle_q = 1'b0;
 
+	wire [GW-1:0] g0_req = {2'd0, AW'(cs0_addr)};
+	wire [GW-1:0] g1_req = {2'd1, AW'(cs1_addr)};
+	wire [GW-1:0] g2_req = {2'd2, AW'(cs2_addr)};
+	wire [BW-1:0] g0_req_beat = g0_req[GW-1:2];
+	wire [BW-1:0] g1_req_beat = g1_req[GW-1:2];
+	wire [BW-1:0] g2_req_beat = g2_req[GW-1:2];
+	wire unused_g_req_lo = |{g0_req[1:0], g1_req[1:0], g2_req[1:0]};
 	wire can_hit = !reset && state != S_SWEEP && !sweep_req;
 	wire [2:0] bb_hit = {
-		can_hit && cs2_req && !cs2_lreq && !cs2_we && !ack_q[2] && bb_v[2] && bb_beat[2] == g2[GW-1:2],
-		can_hit && cs1_req && !cs1_lreq && !cs1_we && !ack_q[1] && bb_v[1] && bb_beat[1] == g1[GW-1:2],
-		can_hit && cs0_req && !cs0_lreq && !cs0_we && !ack_q[0] && bb_v[0] && bb_beat[0] == g0[GW-1:2]
+		can_hit && cs2_req && !cs2_lreq && !cs2_we && !ack_q[2] && bb_v[2] && bb_beat[2] == g2_req_beat,
+		can_hit && cs1_req && !cs1_lreq && !cs1_we && !ack_q[1] && bb_v[1] && bb_beat[1] == g1_req_beat,
+		can_hit && cs0_req && !cs0_lreq && !cs0_we && !ack_q[0] && bb_v[0] && bb_beat[0] == g0_req_beat
 	};
 
 	assign cs0_ack     = !reset && (ack_q[0] || bb_hit[0]);
@@ -295,7 +306,7 @@ module ddram_flash #(
 	wire [2:0] wants = {cs2_req && !ack_q[2] && !bb_hit[2] || cs2_lreq,
 	                    cs1_req && !ack_q[1] && !bb_hit[1] || cs1_lreq,
 	                    cs0_req && !ack_q[0] && !bb_hit[0] || cs0_lreq};
-	logic [1:0] pick;
+	(* keep, maxfan = 12 *) logic [1:0] pick;
 	always_comb begin
 		case (last_port)
 			2'd0: pick = requests[1] ? 2'd1 : requests[2] ? 2'd2 : 2'd0;
@@ -305,6 +316,15 @@ module ddram_flash #(
 	end
 	wire take = wants[pick];
 	wire [GW-1:0] pick_g = pick == 2'd2 ? g2 : pick == 2'd1 ? g1 : g0;
+	// Precompute XOR-hashed RAM indices per port ahead of late `pick` arbitration,
+	// and decode a local 2-bit `lane_sel` inside each byte-lane M10K wrapper.
+	(* keep *) wire [DAW-1:0] raddr_g0 = {index_of(g0), g0[2 +: LINE_LOG2]};
+	(* keep *) wire [DAW-1:0] raddr_g1 = {index_of(g1), g1[2 +: LINE_LOG2]};
+	(* keep *) wire [DAW-1:0] raddr_g2 = {index_of(g2), g2[2 +: LINE_LOG2]};
+	wire [DAW-1:0] pick_raddr_sub1 =
+		pick == 2'd2 ? {raddr_g2[DAW-1:LINE_LOG2], raddr_g2[LINE_LOG2-1:0] ^ LINE_LOG2'(1)} :
+		pick == 2'd1 ? {raddr_g1[DAW-1:LINE_LOG2], raddr_g1[LINE_LOG2-1:0] ^ LINE_LOG2'(1)} :
+		               {raddr_g0[DAW-1:LINE_LOG2], raddr_g0[LINE_LOG2-1:0] ^ LINE_LOG2'(1)};
 	wire take_go = state == S_IDLE && !sweep_req && !hdr_req && !reset && take &&
 	               !(bk_req && bk_turn) && !ld_pending && !ld_rd;
 
@@ -324,8 +344,9 @@ module ddram_flash #(
 	logic [3:0]           dat_we;
 	logic [DAW-1:0]       dat_waddr;
 	logic [63:0]          dat_wdata;
-	logic [DAW-1:0]       dat_raddr;
 	logic [63:0]          dat_q;
+	(* preserve, dont_retime *) logic [7:0]     look_sub_q = '0;
+	(* preserve, dont_retime *) logic [DAW-1:0] cur_raddr_sub [8];
 
 	sdp_ram #(.AW(LINES_LOG2), .DW(TAGW + 1)) tags (
 		.clk(clk), .we(tag_we), .waddr(tag_waddr), .wdata(tag_wdata), .raddr(tag_raddr), .rdata(tag_q)
@@ -333,10 +354,28 @@ module ddram_flash #(
 
 	genvar i;
 	generate
-		for (i = 0; i < 4; i++) begin : g_lane
-			sdp_ram #(.AW(DAW), .DW(16)) data (
-				.clk(clk), .we(dat_we[i]), .waddr(dat_waddr), .wdata(dat_wdata[16 * i +: 16]),
-				.raddr(dat_raddr), .rdata(dat_q[16 * i +: 16])
+		for (i = 0; i < 8; i++) begin : g_lane
+			(* keep *) logic [1:0] lane_sel;
+			always_comb begin
+				if (look_sub_q[i]) lane_sel = 2'd3;
+				else case (last_port)
+					2'd0:    lane_sel = requests[1] ? 2'd1 : requests[2] ? 2'd2 : 2'd0;
+					2'd1:    lane_sel = requests[2] ? 2'd2 : requests[0] ? 2'd0 : 2'd1;
+					default: lane_sel = requests[0] ? 2'd0 : requests[1] ? 2'd1 : 2'd2;
+				endcase
+			end
+			(* keep *) logic [DAW-1:0] sub_raddr;
+			always_comb begin
+				case (lane_sel)
+					2'd0:    sub_raddr = raddr_g0;
+					2'd1:    sub_raddr = raddr_g1;
+					2'd2:    sub_raddr = raddr_g2;
+					default: sub_raddr = cur_raddr_sub[i];
+				endcase
+			end
+			sdp_ram #(.AW(DAW), .DW(8)) data (
+				.clk(clk), .we(dat_we[i[2:1]]), .waddr(dat_waddr), .wdata(dat_wdata[8 * i +: 8]),
+				.raddr(sub_raddr), .rdata(dat_q[8 * i +: 8])
 			);
 		end
 	endgenerate
@@ -404,8 +443,9 @@ module ddram_flash #(
 	logic [1:0]            cur_port;
 	logic                  cur_we;
 	logic                  cur_line;
-	logic [GW-1:0]         cur_g;
+	(* maxfan = 24 *) logic [GW-1:0] cur_g;
 	logic [15:0]           cur_wdata;
+	logic                  cur_scr_q = 1'b0;
 	logic                  abandon;
 	logic [LINE_LOG2-1:0]  fill_cnt;
 	logic [LINES_LOG2-1:0] sweep_ptr = '0;
@@ -418,12 +458,18 @@ module ddram_flash #(
 	assign bk_taken = bk_go;
 	assign bk_valid = state == S_BULK && ddram_dout_ready;
 	assign bk_data  = ddram_dout;
-	wire write_committed = state == S_WRITE && own_taken;
 	wire [28:0] pmm_first_beat = beat_of({2'd0, {CS0_AW-15{1'b1}}, 15'd0});
-	assign mark         = write_committed && cur_port == 2'd1;
-	assign mark_blk     = cur_g[CS1_AW-1:8];
-	assign pmm_mark     = write_committed && is_pmm(cur_g);
-	assign pmm_mark_blk = cur_g[14:8];
+	// A write accepted in S_LOOK always completes on DDR3 before S_IDLE can
+	// issue the next bk_taken; pulsing mark from S_LOOK into registers keeps
+	// ddram_busy off flash_save's bitmap and queue RAM write-enable paths, while
+	// staying disjoint from bk_taken (state is S_WRITE when mark_q is high).
+	(* preserve, dont_retime *) logic              mark_q = 1'b0, pmm_mark_q = 1'b0;
+	(* preserve, dont_retime *) logic [CS1_AW-9:0] mark_blk_q = '0;
+	(* preserve, dont_retime *) logic [6:0]        pmm_mark_blk_q = '0;
+	assign mark         = mark_q;
+	assign mark_blk     = mark_blk_q;
+	assign pmm_mark     = pmm_mark_q;
+	assign pmm_mark_blk = pmm_mark_blk_q;
 
 	wire                  cur_hit  = tag_q[TAGW] && tag_q[TAGW-1:0] == tag_of(cur_g);
 	wire [LINE_LOG2-1:0]  cur_beat = cur_g[2 +: LINE_LOG2];
@@ -450,9 +496,10 @@ module ddram_flash #(
 		scr_hi <= hdr_end[12 +: PGW + 1];
 	end
 
-	// is the current request's line in the area? (a line never crosses a page)
-	wire [PGW-1:0] cur_page = {cur_g[CS0_AW-1] && !nem4, cur_g[CS0_AW-2:11]};
-	wire           cur_scr  = scr_on && cur_port == 2'd0 && cur_page >= scr_lo && {1'b0, cur_page} < scr_hi;
+	// is the picked / current request's line in the area? (a line never crosses a page)
+	wire [PGW-1:0] pick_page = {pick_g[CS0_AW-1] && !nem4, pick_g[CS0_AW-2:11]};
+	wire           pick_scr  = scr_on && pick == 2'd0 && pick_page >= scr_lo && {1'b0, pick_page} < scr_hi;
+	wire           cur_scr   = cur_scr_q;
 
 	// The address part for the beat that arrives next is kept in registers,
 	// so that a beat from DDR3 passes one XOR on its way to the cache RAM
@@ -468,9 +515,9 @@ module ddram_flash #(
 	wire [63:0] fill_dout = (fill_scr ? mix_of_beat(ddram_dout) : ddram_dout) ^ fill_pad;
 
 	always_comb begin
-		tag_raddr = index_of(pick_g);
-		dat_raddr = (state == S_LOOK) ? {index_of(cur_g), cur_beat ^ LINE_LOG2'(1)}
-		                              : {index_of(pick_g), pick_g[2 +: LINE_LOG2]};
+		tag_raddr = pick == 2'd2 ? raddr_g2[DAW-1:LINE_LOG2] :
+		            pick == 2'd1 ? raddr_g1[DAW-1:LINE_LOG2] :
+		                           raddr_g0[DAW-1:LINE_LOG2];
 
 		tag_we    = 1'b0;
 		tag_waddr = index_of(cur_g);
@@ -509,8 +556,11 @@ module ddram_flash #(
 	end
 
 	always_ff @(posedge clk) begin
-		ack_q     <= '0;
-		lrvalid_q <= '0;
+		ack_q      <= '0;
+		lrvalid_q  <= '0;
+		look_sub_q <= '0;
+		mark_q     <= 1'b0;
+		pmm_mark_q <= 1'b0;
 		if (own_taken) begin
 			own_rd <= 1'b0;
 			own_we <= 1'b0;
@@ -529,11 +579,16 @@ module ddram_flash #(
 			abandon   <= 1'b1;
 		end
 
+		if (hdr_settle_q) begin
+			hdr_settle_q <= 1'b0;
+			hdr_req      <= 1'b0;
+		end
 		case (state)
 			S_SWEEP: begin
-				sweep_ptr <= sweep_ptr + 1'd1;
-				bb_v      <= '0;
-				hdr_req   <= 1'b1;
+				sweep_ptr    <= sweep_ptr + 1'd1;
+				bb_v         <= '0;
+				hdr_req      <= 1'b1;
+				hdr_settle_q <= 1'b0;
 				if (&sweep_ptr && !reset && !sweep_req) state <= S_IDLE;
 				if (&sweep_ptr) sweep_req <= reset || ld_flash;
 			end
@@ -546,7 +601,7 @@ module ddram_flash #(
 				end else if (hdr_req) begin
 					// the area's two words, as one line read; like a request,
 					// not while a loader read is waiting or in flight
-					if (!ld_pending && !ld_rd) begin
+					if (!hdr_settle_q && !ld_pending && !ld_rd) begin
 						own_rd   <= 1'b1;
 						own_bulk <= 1'b0;
 						own_addr <= HDR_LINE;
@@ -571,6 +626,10 @@ module ddram_flash #(
 					              pick == 2'd1 ? (!cs1_lreq && cs1_we) : (!cs0_lreq && cs0_we);
 					cur_g     <= pick_g;
 					cur_wdata <= pick == 2'd2 ? cs2_wdata : pick == 2'd1 ? cs1_wdata : cs0_wdata;
+					cur_scr_q <= pick_scr;
+					look_sub_q <= 8'hFF;
+					for (int k = 0; k < 8; k++)
+						cur_raddr_sub[k] <= pick_raddr_sub1;
 					abandon   <= 1'b0;
 					state     <= S_LOOK;
 				end
@@ -580,10 +639,14 @@ module ddram_flash #(
 				if (abandon || reset) begin
 					state <= S_IDLE;
 				end else if (cur_we) begin
-					own_we   <= 1'b1;
-					own_addr <= beat_of(cur_g);
-					own_din  <= {4{cur_wdata}};
-					own_be   <= 8'b11 << {cur_g[1:0], 1'b0};
+					own_we         <= 1'b1;
+					own_addr       <= beat_of(cur_g);
+					own_din        <= {4{cur_wdata}};
+					own_be         <= 8'b11 << {cur_g[1:0], 1'b0};
+					mark_q         <= (cur_port == 2'd1);
+					mark_blk_q     <= cur_g[CS1_AW-1:8];
+					pmm_mark_q     <= is_pmm(cur_g);
+					pmm_mark_blk_q <= cur_g[14:8];
 					if (bb_v[cur_port] && bb_beat[cur_port] == cur_g[GW-1:2]) begin
 						if (cur_scr) bb_v[cur_port] <= 1'b0;
 						else bb_data[cur_port][16 * cur_g[1:0] +: 16] <= cur_wdata;
@@ -670,8 +733,9 @@ module ddram_flash #(
 					if (fill_cnt == HDR_FIRST) hdr_first <= ddram_dout[63:32];
 					if (fill_cnt == HDR_END)   hdr_end   <= ddram_dout[31:0];
 					if (fill_cnt == LINE_LOG2'(BEATS - 1)) begin
-						hdr_req <= 1'b0;
-						state   <= S_IDLE;
+						// Wait one S_IDLE clock while scr_on/scr_lo/scr_hi latch.
+						hdr_settle_q <= 1'b1;
+						state        <= S_IDLE;
 					end
 				end
 			end

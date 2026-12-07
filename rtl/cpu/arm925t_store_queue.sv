@@ -10,16 +10,18 @@ module arm925t_store_queue #(
     input logic i_clk, i_reset, i_push, i_take,
     input logic [31:0] i_address, i_data,
     input logic [3:0] i_ben,
-    output logic o_full, o_busy, o_cyc_nxt,
+    (* dont_retime, maxfan = 4 *) output logic o_full,
+    output logic o_busy, o_cyc_nxt,
     output logic [31:0] o_address_nxt, o_data_nxt,
     output logic [3:0] o_ben_nxt
 );
     localparam integer DEPTH = 1 << AW;
-    logic [67:0] entries [0:DEPTH-1];
-    logic [AW-1:0] head, tail, read_index;
+    (* ramstyle = "logic" *) logic [67:0] entries [0:DEPTH-1];
+    logic [AW-1:0] head, tail;
     logic [AW:0] count, count_nxt;
-    assign read_index = head + {{(AW-1){1'b0}}, i_take};
-    assign {o_address_nxt, o_data_nxt, o_ben_nxt} = entries[read_index];
+    (* keep *) wire [67:0] cur_entry  = entries[head];
+    (* keep *) wire [67:0] next_entry = entries[head + {{(AW-1){1'b0}}, 1'b1}];
+    assign {o_address_nxt, o_data_nxt, o_ben_nxt} = i_take ? next_entry : cur_entry;
     // Do not forward the CPU's live tag/address/data cone to the bus mux.
     // A newly enqueued first entry launches on the following clock.
     assign o_cyc_nxt = count > {{AW{1'b0}}, i_take};

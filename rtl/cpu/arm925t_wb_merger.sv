@@ -60,14 +60,14 @@ output logic            o_d_wb_ack,
 output logic            o_d_wb_err,
 
 // Common bus
-output logic            o_wb_cyc,
-output logic            o_wb_stb,
-output logic            o_wb_wen,
-output logic [3:0]      o_wb_sel,
-output logic [31:0]     o_wb_dat,
-(* dont_retime *) output logic [31:0] o_wb_adr,
-output logic [2:0]      o_wb_cti,
-output logic [1:0]      o_wb_bte,
+(* dont_retime *) output logic            o_wb_cyc,
+(* dont_retime *) output logic            o_wb_stb,
+(* dont_retime *) output logic            o_wb_wen,
+(* dont_retime *) output logic [3:0]      o_wb_sel,
+output logic [31:0]                       o_wb_dat,
+(* dont_retime *) output logic [31:0]     o_wb_adr,
+(* dont_retime *) output logic [2:0]      o_wb_cti,
+(* dont_retime *) output logic [1:0]      o_wb_bte,
 input logic             i_wb_ack,
 input logic             i_wb_err,
 input logic             i_wb_no_late_error
@@ -189,21 +189,31 @@ begin: l_genblk1
         (* preserve, dont_retime *) owner_t data_owner_ff;
         always_ff @(posedge i_clk) begin
                 if (i_reset) begin
-                        code_data_ff <= 32'b0;
-                        data_data_ff <= 32'b0;
                         data_owner_ff <= CODE;
                 end else begin
-                        code_data_ff <= i_c_wb_dat;
-                        data_data_ff <= i_d_wb_dat;
                         data_owner_ff <= state_nxt;
                 end
+                code_data_ff <= i_c_wb_dat;
+                data_data_ff <= i_d_wb_dat;
         end
         assign o_wb_dat = data_owner_ff == CODE ? code_data_ff : data_data_ff;
 
-        //
-        // We can flop these, because we're using NXT ports.
-        // Use state_nxt since we are using wishbone NXT ports.
-        //
+        // Replicate 1-LUT (4-input: state_ff==CODE, switch, i_c_wb_stb, i_d_wb_stb)
+        // owner select into 4 local 8-bit address slices + 1 control slice so neither
+        // i_c_wb_stb nor i_d_wb_stb traverses a 36-fanout cross-chip mux net.
+        (* keep, maxfan = 10 *) logic [3:0] sel_code_adr;
+        (* keep, maxfan = 12 *) logic       sel_code_ctrl;
+        always_comb begin
+                logic sc;
+                sc = i_d_wb_stb ? (i_c_wb_stb && ((state_ff == CODE) ? !switch : switch))
+                                : ((state_ff == CODE) || i_c_wb_stb);
+                sel_code_ctrl = sc;
+                for (int g = 0; g < 4; g++) sel_code_adr[g] = sc;
+        end
+        (* keep *) logic [31:0] wb_adr_d;
+        always_comb for (int g = 0; g < 4; g++)
+                wb_adr_d[g*8 +: 8] = sel_code_adr[g] ? i_c_wb_adr[g*8 +: 8] : i_d_wb_adr[g*8 +: 8];
+
         always_ff @ (posedge i_clk)
         begin
                 if ( i_reset )
@@ -212,30 +222,19 @@ begin: l_genblk1
                         o_wb_stb <= 0;
                         o_wb_wen <= 0;
                         o_wb_sel <= 0;
-                        o_wb_adr <= 0;
                         o_wb_cti <= CTI_EOB;
                         o_wb_bte <= 2'b00;
                 end
-                else if ( state_nxt == CODE )
-                begin
-                        o_wb_cyc <= i_c_wb_cyc;
-                        o_wb_stb <= i_c_wb_stb;
-                        o_wb_wen <= i_c_wb_wen;
-                        o_wb_sel <= i_c_wb_sel;
-                        o_wb_adr <= i_c_wb_adr;
-                        o_wb_cti <= i_c_wb_cti;
-                        o_wb_bte <= i_c_wb_bte;
-                end
                 else
                 begin
-                        o_wb_cyc <= i_d_wb_cyc;
-                        o_wb_stb <= i_d_wb_stb;
-                        o_wb_wen <= i_d_wb_wen;
-                        o_wb_sel <= i_d_wb_sel;
-                        o_wb_adr <= i_d_wb_adr;
-                        o_wb_cti <= i_d_wb_cti;
-                        o_wb_bte <= i_d_wb_bte;
+                        o_wb_cyc <= sel_code_ctrl ? i_c_wb_cyc : i_d_wb_cyc;
+                        o_wb_stb <= sel_code_ctrl ? i_c_wb_stb : i_d_wb_stb;
+                        o_wb_wen <= sel_code_ctrl ? i_c_wb_wen : i_d_wb_wen;
+                        o_wb_sel <= sel_code_ctrl ? i_c_wb_sel : i_d_wb_sel;
+                        o_wb_cti <= sel_code_ctrl ? i_c_wb_cti : i_d_wb_cti;
+                        o_wb_bte <= sel_code_ctrl ? i_c_wb_bte : i_d_wb_bte;
                 end
+                o_wb_adr <= wb_adr_d;
         end
 
 end: l_genblk1
