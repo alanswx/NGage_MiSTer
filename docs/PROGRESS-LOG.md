@@ -14058,3 +14058,16 @@ as fast as it goes, the phone's caches): closed.
   request to the tag RAM -0.4 ns at worst, the mode bits into the
   register CP15 asks for -0.25, in the seeds looked at. Kept in
   `build/ck-20261205`.
+
+## 2026-12-07
+
+**Master is the release again.** At the user's word ("move the unpushed
+changes to the accuracy branch") local master went back from c95832d to
+8cfb23d, the pushed release commit; master and origin/master are the
+same. The six commits it held only locally are the first six of
+`accuracy` and went to origin with it on 2026-12-04: the scaler's switch
+(66fb728), the timing reports (6a72619), the write buffer of sixteen
+(eda25ee) with its tests and log (9997913, 344a73f) and the note on the
+plan (c95832d). No history was rewritten. Where the entries of
+2026-12-03 and after say "master" for the baseline, that tree is
+c95832d, the branch's start.

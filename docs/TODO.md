@@ -25,8 +25,9 @@ needs looking at again under the original NOS before it is worked on.
   now (games load fast; the user's choice). Order: the places where the
   core is slower than the phone (so that nothing falls under it), then
   the flash and SDRAM bus timing, then the TLBs, then the cycle counts.
-  Baseline every step is measured against: master with the scaler's
-  switch and the sixteen-entry write buffer, seed 40 built 261203
+  Baseline every step is measured against: the branch's start (c95832d:
+  the release with the scaler's switch and the sixteen-entry write
+  buffer; local master until 2026-12-07), seed 40 built 261203
   (-1.764 / -1.543 ns, md5 2894af02, kept in `build/write-buffer-20261203`,
   not released), its SPMark04 figures in the log of 2026-12-03 and its
   QDProbe run `tools/phoneprobe/results/core-wb16-eda25ee-real-20261203.txt`.
