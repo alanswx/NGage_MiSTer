@@ -87,9 +87,6 @@ module arm925t_decode  (
     // still write it.
     input logic [3:0] i_flags,
     input logic i_a_may_flag,
-    // ACCOUNT (arm925t_execute): the S record reads the register the
-    // instruction ahead of it loaded: 1 a word, 2 a byte or a halfword.
-    output logic [1:0] o_use_load,
     output logic o_link_call,   // LINK_CALL: the instruction ahead was "mov lr, pc"
     output logic o_late_shift,  // LATE_SHIFT: a plain shift, done in A
     input logic i_ready,
@@ -625,19 +622,6 @@ module arm925t_decode  (
     wire trim=d2.kind==K_BLOCK&&!d2.p.ins[22]&&!d2.p.fault&&!s_may_flag&&!i_a_may_flag&&
         !cond_pass(d2.condition,i_flags);
     wire d2_last=d2.last||trim;
-    // ACCOUNT: the load-use interlock is the ARM9's, charged in execute to
-    // the instruction that reads the load ahead of it. The instruction
-    // that left D2 last, if it was a load, and its register.
-    (* dont_retime *) logic [1:0] prev_load, use_load;
-    (* dont_retime *) logic [5:0] prev_dest;
-    logic [1:0] d2_use_load;
-    always_comb begin
-        d2_use_load=0;
-        if(d2.first&&prev_load!=0)
-            for(int src=0;src<4;src++)
-                if(d2.used[src]&&d2.tag[src]==prev_dest)d2_use_load=prev_load;
-    end
-    assign o_use_load=use_load;
     // LINK_CALL. ARMv4 code calls through a pointer with "mov lr, pc" and a
     // write of the PC behind it (mov pc, register; bx; ldr pc): there is no
     // BLX. The predictor knew BL alone for a call, so the return from such a
@@ -773,7 +757,7 @@ module arm925t_decode  (
     end
     // The S-entry payload loaded on payload_en (PAYLOAD_NORESET: in reset too).
 `define S_ENTRY_PAYLOAD \
-                issued<=d2;issued.last<=d2_last;values<=raw_values;self_dep<=d2_self_dep;waw<=d2_waw;use_load<=d2_use_load;link_call<=d2.first&&prev_link&&!(d2.kind==K_DP&&d2.p.ins[20])&&!(d2.kind==K_BLOCK&&d2.p.ins[22]);late_shift<=d2.kind==K_DP&&!d2.p.fault&&late_shift_ins(d2.p.ins); \
+                issued<=d2;issued.last<=d2_last;values<=raw_values;self_dep<=d2_self_dep;waw<=d2_waw;link_call<=d2.first&&prev_link&&!(d2.kind==K_DP&&d2.p.ins[20])&&!(d2.kind==K_BLOCK&&d2.p.ins[22]);late_shift<=d2.kind==K_DP&&!d2.p.fault&&late_shift_ins(d2.p.ins); \
                 for(int n=0;n<4;n++)tag_class_ff[n]<={d2.tag[n]==17,d2.tag[n]==15}; \
                 shift_pre_ff<={op1_class(d2),shift_controls(d2)}; \
                 write_through_data<={i_wr_data_c,i_wr_data_b,i_wr_data_a}; \
@@ -783,7 +767,7 @@ module arm925t_decode  (
     always_ff @(posedge i_clk) begin
         if(i_reset) begin
             fenced<=0;count<=0;head_select<=2'b01;tail<=0;d2_valid<=0;out_valid<=0;redirect_ff.valid<=0;redirect_in_d2<=0;
-            prev_load<=0;prev_link<=0;
+            prev_link<=0;
             d2_owner<=0;
             previous_prefix<=0;prefix_valid<=0;previous_next_pc<=0;prefix_target<=0;
             o_pending<=0;
@@ -828,10 +812,6 @@ module arm925t_decode  (
                 else prefix_valid<=0;
                 if(d2_last)begin
                     prev_link<=!d2.p.thumb&&!d2.p.fault&&(d2.p.ins&32'h0fffffff)==32'h01a0e00f;
-                    prev_dest<=d2.dest[0];
-                    prev_load<=d2.p.fault||!d2.p.ins[20]?2'd0:
-                        d2.kind==K_MEM?((d2.p.ins[27:26]==2'b01&&!d2.p.ins[22])?2'd1:2'd2):
-                        d2.kind==K_BLOCK?2'd1:2'd0;
                 end
                 if(d2_last)d2_valid<=0;
                 else begin
@@ -866,7 +846,6 @@ module arm925t_decode  (
                 if(i_flush||!redirect_in_d2)d2_valid<=0;
             end
             if(i_flush)begin fenced<=0;out_valid<=0;redirect_ff.valid<=0;end
-            if(kill_younger)prev_load<=0;
             if(kill_younger)prev_link<=0;
             // A valid redirect is set only by the late (step) or the admit
             // (new_d2) branch; d2_late chooses between them without step.

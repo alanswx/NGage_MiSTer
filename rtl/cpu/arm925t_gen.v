@@ -19,7 +19,6 @@
 module arm925t (
 	clk,
 	reset,
-	real_caches,
 	irq,
 	fiq,
 	bus_req,
@@ -61,7 +60,6 @@ module arm925t (
 	parameter signed [31:0] DCACHE_SIZE = 32768;
 	input wire clk;
 	input wire reset;
-	input wire real_caches;
 	input wire irq;
 	input wire fiq;
 	output wire bus_req;
@@ -101,8 +99,6 @@ module arm925t (
 	localparam signed [31:0] ICACHE_WAYS = 2;
 	localparam signed [31:0] DCACHE_WAYS = 2;
 	localparam signed [31:0] CACHE_LINE = 16;
-	localparam signed [31:0] ICACHE_REAL = 16384;
-	localparam signed [31:0] DCACHE_REAL = 8192;
 	localparam signed [31:0] DTLB_SPAGE_WAYS = 2;
 	localparam signed [31:0] DTLB_SPAGE_SETS = 256;
 	localparam signed [31:0] ITLB_SPAGE_WAYS = 2;
@@ -119,11 +115,9 @@ module arm925t (
 		.CP15_CTYPE(32'h05109149),
 		.RESET_VECTOR(RESET_VECTOR),
 		.CODE_CACHE_SIZE(ICACHE_SIZE),
-		.CODE_CACHE_SMALL((ICACHE_SIZE > ICACHE_REAL ? ICACHE_REAL : ICACHE_SIZE)),
 		.CODE_CACHE_LINE(CACHE_LINE),
 		.CODE_CACHE_WAYS(ICACHE_WAYS),
 		.DATA_CACHE_SIZE(DCACHE_SIZE),
-		.DATA_CACHE_SMALL((DCACHE_SIZE > DCACHE_REAL ? DCACHE_REAL : DCACHE_SIZE)),
 		.DATA_CACHE_LINE(CACHE_LINE),
 		.DATA_CACHE_WAYS(DCACHE_WAYS),
 		.DATA_SPAGE_TLB_ENTRIES(DTLB_SPAGE_SETS),
@@ -139,7 +133,6 @@ module arm925t (
 	) u_top(
 		.i_clk(clk),
 		.i_reset(reset),
-		.i_small_caches(real_caches),
 		.i_irq(irq),
 		.i_fiq(fiq),
 		.o_dbg_pc(dbg_pc),
@@ -258,7 +251,6 @@ endmodule
 module arm925t_cache_tag_ram (
 	i_clk,
 	i_reset,
-	i_small,
 	i_address_nxt,
 	i_address,
 	i_hold,
@@ -325,12 +317,10 @@ module arm925t_cache_tag_ram (
 	parameter [31:0] CACHE_LINE = 32'd16;
 	parameter [31:0] WAYS = 32'd2;
 	parameter [31:0] INDEX_SIZE = CACHE_SIZE;
-	parameter [31:0] SMALL_SIZE = CACHE_SIZE;
 	parameter [31:0] VALID_GROUP = 32'd4;
 	localparam [0:0] DATA_PACK = TRACK_DIRTY;
 	input wire i_clk;
 	input wire i_reset;
-	input wire i_small;
 	input wire [31:0] i_address_nxt;
 	input wire [31:0] i_address;
 	input wire i_hold;
@@ -341,12 +331,12 @@ module arm925t_cache_tag_ram (
 	output reg [(WAYS * 32) - 1:0] o_cache_words;
 	output wire o_cache_word_sel;
 	output wire [(WAYS * (CACHE_LINE * 8)) - 1:0] o_cache_way_line;
-	output wire [((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? (WAYS * (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1)) - 1 : (WAYS * (1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))) + (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) - 1)):((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? 0 : ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0)] o_cache_way_tag;
+	output wire [((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? (WAYS * (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1)) - 1 : (WAYS * (1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))) + (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) - 1)):((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? 0 : ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0)] o_cache_way_tag;
 	output wire [(WAYS > 1 ? $clog2(WAYS) : 1) - 1:0] o_cache_victim;
 	input wire i_cache_tag_wr_en;
-	input wire [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] i_cache_tag;
+	input wire [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] i_cache_tag;
 	input wire i_cache_tag_dirty;
-	output wire [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] o_cache_tag;
+	output wire [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] o_cache_tag;
 	output wire o_cache_tag_valid;
 	output wire o_cache_tag_dirty;
 	input wire [31:0] i_lookup_address;
@@ -572,10 +562,6 @@ module arm925t_cache_tag_ram (
 	localparam [31:0] FLAT_W = $clog2(LINES_ALL);
 	localparam [31:0] VG_W = $clog2(VALID_GROUP);
 	localparam [31:0] NUMBER_OF_DIRTY_BLOCKS = LINES_ALL / 16;
-	localparam [31:0] SMALL_LINES = (SMALL_SIZE / WAYS) / CACHE_LINE;
-	localparam [31:0] SMALL_SET_W = $clog2(SMALL_LINES);
-	localparam [31:0] SMALL_FLAT_W = $clog2(SMALL_SIZE / CACHE_LINE);
-	localparam [31:0] SMALL_BLOCKS = (SMALL_SIZE / CACHE_LINE) / 16;
 	localparam [31:0] BLK_CTR_PAD = (32 - $clog2(NUMBER_OF_DIRTY_BLOCKS)) - 1;
 	localparam [31:0] ADR_CTR_PAD = (32 - $clog2(CACHE_LINE / 4)) - 1;
 	localparam [31:0] ZERO_WDT = $clog2(CACHE_LINE / 4) + 1;
@@ -592,7 +578,7 @@ module arm925t_cache_tag_ram (
 	wire [WAYS - 1:0] valid_s1_raw;
 	wire [SET_W - 1:0] hit_upd_set;
 	wire [WAY_W - 1:0] hit_upd_way;
-	reg [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] tag_ram_wr_data;
+	reg [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] tag_ram_wr_data;
 	reg tag_ram_wr_en;
 	reg [SET_W - 1:0] tag_ram_wr_addr;
 	reg [WAYS - 1:0] wr_sel;
@@ -624,9 +610,9 @@ module arm925t_cache_tag_ram (
 	reg [WAYS - 1:0] hit;
 	wire [WAY_W - 1:0] sel;
 	wire [WAY_W - 1:0] victim;
-	wire [((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? (WAYS * (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1)) - 1 : (WAYS * (1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))) + (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) - 1)):((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? 0 : ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0)] tag_q;
+	wire [((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? (WAYS * (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1)) - 1 : (WAYS * (1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))) + (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) - 1)):((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? 0 : ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0)] tag_q;
 	wire [(WAYS * (CACHE_LINE * 8)) - 1:0] line_q;
-	wire [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] walk_tag;
+	wire [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] walk_tag;
 	wire [$clog2(CACHE_LINE) - 3:0] lk_word;
 	wire [(CACHE_LINE * 8) - 1:0] walk_line;
 	wire lru_q;
@@ -647,22 +633,7 @@ module arm925t_cache_tag_ram (
 	reg pend_dirty;
 	reg [SET_W - 1:0] pend_addr;
 	reg [WAYS - 1:0] pend_sel;
-	wire in_small;
-	wire [SET_W - 1:0] set_mask;
-	wire [SMALL_FLAT_W - 1:0] small_flat;
-	assign in_small = (SMALL_SIZE < CACHE_SIZE) && i_small;
-	function automatic [SET_W - 1:0] sv2v_cast_18E2F;
-		input reg [SET_W - 1:0] inp;
-		sv2v_cast_18E2F = inp;
-	endfunction
-	assign set_mask = (in_small ? sv2v_cast_18E2F(SMALL_LINES - 32'd1) : sv2v_cast_18E2F(LINES - 32'd1));
-	localparam [31:0] TAG_W = (32 - $clog2(CACHE_LINE)) - SMALL_SET_W;
-	wire [TAG_W - 1:0] tag_mask;
-	function automatic [TAG_W - 1:0] sv2v_cast_FA9FA;
-		input reg [TAG_W - 1:0] inp;
-		sv2v_cast_FA9FA = inp;
-	endfunction
-	assign tag_mask = (in_small ? {TAG_W {1'b1}} : ~sv2v_cast_FA9FA((LINES / SMALL_LINES) - 32'd1));
+	localparam [31:0] TAG_W = (32 - $clog2(CACHE_LINE)) - SET_W;
 	reg [(WAYS * TAG_W) - 1:0] tag_va;
 	wire [TAG_W - 1:0] lk_tag;
 	wire [TAG_W - 1:0] line_tag;
@@ -674,7 +645,7 @@ module arm925t_cache_tag_ram (
 	wire cache_unused0;
 	wire cache_unused1;
 	wire [(WAYS * (CACHE_LINE * 8)) - 1:0] w_dummy;
-	wire [((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? (WAYS * (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1)) - 1 : (WAYS * (1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))) + (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) - 1)):((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? 0 : ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0)] w_dummy_1;
+	wire [((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? (WAYS * (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1)) - 1 : (WAYS * (1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))) + (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) - 1)):((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? 0 : ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0)] w_dummy_1;
 	assign cache_unused0 = |{i_address[31:$clog2(CACHE_LINE) + SET_W], i_address[$clog2(CACHE_LINE) - 1:0], i_lookup_address[$clog2(CACHE_LINE) - 1:0]};
 	assign cache_unused1 = |{i_address_nxt[31:$clog2(CACHE_LINE) + SET_W], i_address_nxt[$clog2(CACHE_LINE) - 1:0]};
 	assign unused = |{dummy, line_dummy, i_wb_dat, cache_unused0, cache_unused1, w_dummy, w_dummy_1, pend_dirty};
@@ -693,7 +664,7 @@ module arm925t_cache_tag_ram (
 			(* dont_retime *) reg [SET_W - 1:0] wr_addr_q;
 			reg [WAYS - 1:0] tag_en_q;
 			reg [(WAYS * CACHE_LINE) - 1:0] byte_en_q;
-			reg [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] tag_data_q;
+			reg [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] tag_data_q;
 			reg [(CACHE_LINE * 8) - 1:0] line_data_q;
 			(* dont_retime *) reg collision_q;
 			wire collision = (REG_COLLISION ? collision_q : rd_addr_q == wr_addr_q);
@@ -716,9 +687,9 @@ module arm925t_cache_tag_ram (
 			genvar _gv_w_1;
 			for (_gv_w_1 = 0; _gv_w_1 < WAYS; _gv_w_1 = _gv_w_1 + 1) begin : g_way
 				localparam w = _gv_w_1;
-				wire [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] tag_read;
+				wire [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] tag_read;
 				arm925t_ram #(
-					.WIDTH(((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1),
+					.WIDTH(((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1),
 					.DEPTH(LINES),
 					.SHORT_RAW(1'b1)
 				) u_tag(
@@ -731,7 +702,7 @@ module arm925t_cache_tag_ram (
 					.o_rd_data(tag_read),
 					.o_rd_data_pre()
 				);
-				assign tag_q[((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? 0 : ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) + (w * ((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0)))+:((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))] = (collision && tag_en_q[w] ? tag_data_q : tag_read);
+				assign tag_q[((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? 0 : ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) + (w * ((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0)))+:((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))] = (collision && tag_en_q[w] ? tag_data_q : tag_read);
 				wire [(CACHE_LINE * 8) - 1:0] packed_read;
 				if (DATA_PACK) begin : g_packed_data
 					arm925t_ram_bytes #(
@@ -776,11 +747,11 @@ module arm925t_cache_tag_ram (
 					assign line_q[(w * (CACHE_LINE * 8)) + (8 * b)+:8] = (collision && byte_en_q[(w * CACHE_LINE) + b] ? line_data_q[8 * b+:8] : data_read);
 				end
 				assign w_dummy[w * (CACHE_LINE * 8)+:CACHE_LINE * 8] = line_q[w * (CACHE_LINE * 8)+:CACHE_LINE * 8];
-				assign w_dummy_1[((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? 0 : ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) + (w * ((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0)))+:((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))] = tag_q[((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? 0 : ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) + (w * ((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0)))+:((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))];
+				assign w_dummy_1[((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? 0 : ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) + (w * ((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0)))+:((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))] = tag_q[((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? 0 : ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) + (w * ((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0)))+:((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))];
 			end
 		end
 	endgenerate
-	assign lk_set = i_lookup_address[($clog2(CACHE_LINE) + $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) - 1:$clog2(CACHE_LINE)] & set_mask;
+	assign lk_set = i_lookup_address[($clog2(CACHE_LINE) + $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) - 1:$clog2(CACHE_LINE)];
 	assign lk_word = i_lookup_address[$clog2(CACHE_LINE) - 1:2];
 	always @(*) begin
 		if (_sv2v_0)
@@ -798,8 +769,8 @@ module arm925t_cache_tag_ram (
 			reg signed [31:0] w;
 			for (w = 0; w < WAYS; w = w + 1)
 				begin
-					tag_va[w * TAG_W+:TAG_W] = tag_q[((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? (w * ((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))) + ((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? TAG_W - 1 : (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) - (TAG_W - 1)) : (((w * ((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))) + ((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? TAG_W - 1 : (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) - (TAG_W - 1))) + TAG_W) - 1)-:TAG_W];
-					hit[w] = valid_q[w] && !(|((tag_va[w * TAG_W+:TAG_W] ^ lk_tag) & tag_mask));
+					tag_va[w * TAG_W+:TAG_W] = tag_q[((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? (w * ((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))) + ((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? TAG_W - 1 : (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) - (TAG_W - 1)) : (((w * ((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))) + ((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? TAG_W - 1 : (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) - (TAG_W - 1))) + TAG_W) - 1)-:TAG_W];
+					hit[w] = valid_q[w] && (tag_va[w * TAG_W+:TAG_W] == lk_tag);
 				end
 		end
 	end
@@ -825,13 +796,13 @@ module arm925t_cache_tag_ram (
 			wire [SET_W:1] sv2v_tmp_0017A;
 			assign sv2v_tmp_0017A = 1'sb0;
 			always @(*) hit_pend_set = sv2v_tmp_0017A;
-			assign o_cache_tag = tag_q[((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? 0 : ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) + 0+:((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))];
+			assign o_cache_tag = tag_q[((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? 0 : ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) + 0+:((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))];
 			assign o_cache_line = line_q[0+:CACHE_LINE * 8];
 			assign o_cache_word_sel = 1'd0;
 			assign o_cache_tag_valid = valid_q[0];
 			assign o_cache_tag_dirty = dirty_q[0];
 			assign o_cache_hit_dirty = dirty_q[0];
-			assign walk_tag = tag_q[((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? 0 : ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) + 0+:((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))];
+			assign walk_tag = tag_q[((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? 0 : ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) + 0+:((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))];
 			assign walk_line = line_q[0+:CACHE_LINE * 8];
 		end
 		else begin : g_lru
@@ -844,15 +815,15 @@ module arm925t_cache_tag_ram (
 			assign victim = (!valid_q[0] ? 1'd0 : (!valid_q[1] ? 1'd1 : (VICTIM_RANDOM ? victim_lfsr[0] : ((ACCEPTED_HIT_UPDATE && i_accepted_hit) && (hit_upd_set == lk_set) ? ~i_accepted_way : lru_q))));
 			assign sel = (hit[1] ? 1'd1 : (hit[0] ? 1'd0 : victim));
 			assign hit_upd_en = (ACCEPTED_HIT_UPDATE ? i_accepted_hit : i_access && o_cache_hit);
-			assign hit_upd_set = (ACCEPTED_HIT_UPDATE ? i_accepted_address[($clog2(CACHE_LINE) + $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) - 1:$clog2(CACHE_LINE)] & set_mask : lk_set);
+			assign hit_upd_set = (ACCEPTED_HIT_UPDATE ? i_accepted_address[($clog2(CACHE_LINE) + $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) - 1:$clog2(CACHE_LINE)] : lk_set);
 			assign hit_upd_way = (ACCEPTED_HIT_UPDATE ? i_accepted_way : sel);
-			assign o_cache_tag = (victim ? tag_q[((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? 0 : ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) + ((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))+:((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))] : tag_q[((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? 0 : ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) + 0+:((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))]);
+			assign o_cache_tag = (victim ? tag_q[((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? 0 : ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) + ((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))+:((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))] : tag_q[((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? 0 : ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) + 0+:((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))]);
 			assign o_cache_line = (victim ? line_q[CACHE_LINE * 8+:CACHE_LINE * 8] : line_q[0+:CACHE_LINE * 8]);
 			assign o_cache_word_sel = hit[1];
 			assign o_cache_tag_valid = (victim ? valid_q[1] : valid_q[0]);
 			assign o_cache_tag_dirty = (victim ? dirty_q[1] : dirty_q[0]);
 			assign o_cache_hit_dirty = (hit[1] ? dirty_q[1] : dirty_q[0]);
-			assign walk_tag = (rd_way ? tag_q[((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? 0 : ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) + ((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))+:((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))] : tag_q[((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? 0 : ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) + 0+:((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))]);
+			assign walk_tag = (rd_way ? tag_q[((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? 0 : ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) + ((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))+:((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))] : tag_q[((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? 0 : ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) + 0+:((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))]);
 			assign walk_line = (rd_way ? line_q[CACHE_LINE * 8+:CACHE_LINE * 8] : line_q[0+:CACHE_LINE * 8]);
 			function automatic lru_fwd;
 				input [SET_W - 1:0] set;
@@ -981,40 +952,13 @@ module arm925t_cache_tag_ram (
 		if ((state_ff == 13'b0000000000001) && i_cache_clean_req)
 			dirty_read_group = 1'sb0;
 		else if ((!line_mode_ff && (state_ff != 13'b0000000000001)) && (state_ff != 13'b0000001000000))
-			dirty_read_group = blk_ctr_nxt[SET_W - 5:0] & set_mask[SET_W - 1:4];
+			dirty_read_group = blk_ctr_nxt[SET_W - 5:0];
 	end
 	function automatic [WAY_W - 1:0] sv2v_cast_4BDF2;
 		input reg [WAY_W - 1:0] inp;
 		sv2v_cast_4BDF2 = inp;
 	endfunction
-	assign dirty_scan = dirty_group_q[(in_small ? sv2v_cast_4BDF2(blk_ctr_ff >> (SMALL_SET_W - 4)) : sv2v_cast_4BDF2(blk_ctr_ff >> (SET_W - 4))) * 16+:16];
-	function automatic [4:0] pri_enc;
-		input [15:0] in;
-		casez (in)
-			16'bzzzzzzzzzzzzzzz1: pri_enc = 5'd0;
-			16'bzzzzzzzzzzzzzz10: pri_enc = 5'd1;
-			16'bzzzzzzzzzzzzz100: pri_enc = 5'd2;
-			16'bzzzzzzzzzzzz1000: pri_enc = 5'd3;
-			16'bzzzzzzzzzzz10000: pri_enc = 5'd4;
-			16'bzzzzzzzzzz100000: pri_enc = 5'd5;
-			16'bzzzzzzzzz1000000: pri_enc = 5'd6;
-			16'bzzzzzzzz10000000: pri_enc = 5'd7;
-			16'bzzzzzzz100000000: pri_enc = 5'd8;
-			16'bzzzzzz1000000000: pri_enc = 5'd9;
-			16'bzzzzz10000000000: pri_enc = 5'd10;
-			16'bzzzz100000000000: pri_enc = 5'd11;
-			16'bzzz1000000000000: pri_enc = 5'd12;
-			16'bzz10000000000000: pri_enc = 5'd13;
-			16'bz100000000000000: pri_enc = 5'd14;
-			16'b1000000000000000: pri_enc = 5'd15;
-			default: pri_enc = 5'b11111;
-		endcase
-	endfunction
-	function automatic [SMALL_FLAT_W - 1:0] sv2v_cast_86DCA;
-		input reg [SMALL_FLAT_W - 1:0] inp;
-		sv2v_cast_86DCA = inp;
-	endfunction
-	assign small_flat = {blk_ctr_ff[$clog2(SMALL_BLOCKS) - 1:0], 4'b0000} + sv2v_cast_86DCA(pri_enc(dirty_scan));
+	assign dirty_scan = dirty_group_q[sv2v_cast_4BDF2(blk_ctr_ff >> (SET_W - 4)) * 16+:16];
 	always @(posedge i_clk)
 		if ((!i_hold || tag_ram_clean) || line_clear)
 			dirty_read_bit_ff <= rd_set[3:0];
@@ -1232,7 +1176,7 @@ module arm925t_cache_tag_ram (
 			line_done_ff <= line_done_nxt;
 			state_ff <= state_nxt;
 		end
-	assign rd_set = (state_ff == 13'b0000000000001 ? i_address_nxt[($clog2(CACHE_LINE) + $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) - 1:$clog2(CACHE_LINE)] & set_mask : rd_flat_ff[SET_W - 1:0]);
+	assign rd_set = (state_ff == 13'b0000000000001 ? i_address_nxt[($clog2(CACHE_LINE) + $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) - 1:$clog2(CACHE_LINE)] : rd_flat_ff[SET_W - 1:0]);
 	assign rd_way = sv2v_cast_4BDF2(rd_flat_ff >> SET_W);
 	assign take = i_wb_ack && o_wb_stb_ff;
 	assign adr_ctr_inc = adr_ctr_ff + {{ZERO_WDT - 1 {1'd0}}, 1'd1};
@@ -1240,10 +1184,36 @@ module arm925t_cache_tag_ram (
 	assign beat_inc_ok = {{ADR_CTR_PAD {1'd0}}, adr_ctr_inc} <= ((CACHE_LINE / 4) - 1);
 	assign cti_cur = ({{ADR_CTR_PAD {1'd0}}, adr_ctr_ff} != ((CACHE_LINE / 4) - 1) ? CTI_BURST : CTI_EOB);
 	assign cti_inc = ({{ADR_CTR_PAD {1'd0}}, adr_ctr_inc} != ((CACHE_LINE / 4) - 1) ? CTI_BURST : CTI_EOB);
-	assign wb_adr_cur = {walk_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1], {$clog2(CACHE_LINE) {1'd0}}} + {{ADR_CTR_PAD - 2 {1'd0}}, adr_ctr_ff, 2'd0};
-	assign wb_adr_inc = {walk_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1], {$clog2(CACHE_LINE) {1'd0}}} + {{ADR_CTR_PAD - 2 {1'd0}}, adr_ctr_inc, 2'd0};
+	assign wb_adr_cur = {walk_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1], {$clog2(CACHE_LINE) {1'd0}}} + {{ADR_CTR_PAD - 2 {1'd0}}, adr_ctr_ff, 2'd0};
+	assign wb_adr_inc = {walk_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1], {$clog2(CACHE_LINE) {1'd0}}} + {{ADR_CTR_PAD - 2 {1'd0}}, adr_ctr_inc, 2'd0};
 	assign wb_word_cur = walk_line[32 * adr_ctr_ff[$clog2(CACHE_LINE / 4) - 1:0]+:32];
 	assign wb_word_inc = walk_line[32 * adr_ctr_inc[$clog2(CACHE_LINE / 4) - 1:0]+:32];
+	function automatic [4:0] pri_enc;
+		input [15:0] in;
+		casez (in)
+			16'bzzzzzzzzzzzzzzz1: pri_enc = 5'd0;
+			16'bzzzzzzzzzzzzzz10: pri_enc = 5'd1;
+			16'bzzzzzzzzzzzzz100: pri_enc = 5'd2;
+			16'bzzzzzzzzzzzz1000: pri_enc = 5'd3;
+			16'bzzzzzzzzzzz10000: pri_enc = 5'd4;
+			16'bzzzzzzzzzz100000: pri_enc = 5'd5;
+			16'bzzzzzzzzz1000000: pri_enc = 5'd6;
+			16'bzzzzzzzz10000000: pri_enc = 5'd7;
+			16'bzzzzzzz100000000: pri_enc = 5'd8;
+			16'bzzzzzz1000000000: pri_enc = 5'd9;
+			16'bzzzzz10000000000: pri_enc = 5'd10;
+			16'bzzzz100000000000: pri_enc = 5'd11;
+			16'bzzz1000000000000: pri_enc = 5'd12;
+			16'bzz10000000000000: pri_enc = 5'd13;
+			16'bz100000000000000: pri_enc = 5'd14;
+			16'b1000000000000000: pri_enc = 5'd15;
+			default: pri_enc = 5'b11111;
+		endcase
+	endfunction
+	function automatic [SET_W - 1:0] sv2v_cast_18E2F;
+		input reg [SET_W - 1:0] inp;
+		sv2v_cast_18E2F = inp;
+	endfunction
 	always @(*) begin : blk1
 		reg [31:0] data;
 		if (_sv2v_0)
@@ -1253,9 +1223,7 @@ module arm925t_cache_tag_ram (
 		dummy = 1'sb0;
 		state_nxt = state_ff;
 		rd_flat_nxt = {blk_ctr_ff[$clog2(NUMBER_OF_DIRTY_BLOCKS) - 1:0], 4'b0000} + sv2v_cast_50C4F(pri_enc(dirty_scan));
-		if (in_small)
-			rd_flat_nxt = flat(sv2v_cast_4BDF2(small_flat >> SMALL_SET_W), sv2v_cast_18E2F(small_flat[SMALL_SET_W - 1:0]));
-		tag_ram_wr_addr = i_address[($clog2(CACHE_LINE) + $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) - 1:$clog2(CACHE_LINE)] & set_mask;
+		tag_ram_wr_addr = i_address[($clog2(CACHE_LINE) + $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) - 1:$clog2(CACHE_LINE)];
 		tag_ram_wr_en = 0;
 		tag_ram_clear = 0;
 		tag_ram_clean = 0;
@@ -1286,7 +1254,7 @@ module arm925t_cache_tag_ram (
 				o_wb_dat_nxt = 0;
 				o_wb_sel_nxt = 0;
 				o_wb_cti_nxt = CTI_EOB;
-				tag_ram_wr_addr = i_address[($clog2(CACHE_LINE) + $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) - 1:$clog2(CACHE_LINE)] & set_mask;
+				tag_ram_wr_addr = i_address[($clog2(CACHE_LINE) + $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) - 1:$clog2(CACHE_LINE)];
 				tag_ram_wr_en = i_cache_tag_wr_en;
 				tag_ram_wr_data = i_cache_tag;
 				cache_clean_done_nxt = 1'd0;
@@ -1301,9 +1269,9 @@ module arm925t_cache_tag_ram (
 				end
 				else if (i_line_req && !line_done_ff) begin
 					tag_ram_wr_en = 0;
-					rd_flat_nxt = flat(i_line_way, i_line_addr[($clog2(CACHE_LINE) + $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) - 1:$clog2(CACHE_LINE)] & set_mask);
+					rd_flat_nxt = flat(i_line_way, i_line_addr[($clog2(CACHE_LINE) + $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) - 1:$clog2(CACHE_LINE)]);
 					if (!i_line_va && (INDEX_SIZE < CACHE_SIZE))
-						rd_flat_nxt = flat(i_line_way, (i_line_addr[($clog2(CACHE_LINE) + $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) - 1:$clog2(CACHE_LINE)] & set_mask) & INDEX_MASK[SET_W - 1:0]);
+						rd_flat_nxt = flat(i_line_way, i_line_addr[($clog2(CACHE_LINE) + $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) - 1:$clog2(CACHE_LINE)] & INDEX_MASK[SET_W - 1:0]);
 					line_mode_nxt = 1'd1;
 					state_nxt = 13'b0000010000000;
 				end
@@ -1318,7 +1286,7 @@ module arm925t_cache_tag_ram (
 				begin : sv2v_autoblock_6
 					reg signed [31:0] w;
 					for (w = 0; w < WAYS; w = w + 1)
-						if (valid_q[w] && (i_line_va ? !(|((tag_va[w * TAG_W+:TAG_W] ^ line_tag) & tag_mask)) : sv2v_cast_4BDF2_signed(w) == rd_way)) begin
+						if (valid_q[w] && (i_line_va ? tag_va[w * TAG_W+:TAG_W] == line_tag : sv2v_cast_4BDF2_signed(w) == rd_way)) begin
 							line_hit_nxt = 1'd1;
 							rd_flat_nxt = flat(sv2v_cast_4BDF2_signed(w), rd_flat_ff[SET_W - 1:0]);
 						end
@@ -1342,7 +1310,7 @@ module arm925t_cache_tag_ram (
 					line_hit_nxt = valid_q[rd_way + sv2v_cast_4BDF2_signed(1)];
 					state_nxt = ((i_line_op[0] && valid_q[rd_way + sv2v_cast_4BDF2_signed(1)]) && dirty_q[rd_way + sv2v_cast_4BDF2_signed(1)] ? 13'b0100000000000 : 13'b1000000000000);
 				end
-				else if (((!i_line_va && (INDEX_SIZE < CACHE_SIZE)) && !in_small) && ((rd_flat_ff[SET_W - 1:0] & sv2v_cast_18E2F(LINES - INDEX_LINES)) != sv2v_cast_18E2F(LINES - INDEX_LINES))) begin
+				else if ((!i_line_va && (INDEX_SIZE < CACHE_SIZE)) && ((rd_flat_ff[SET_W - 1:0] & sv2v_cast_18E2F(LINES - INDEX_LINES)) != sv2v_cast_18E2F(LINES - INDEX_LINES))) begin
 					rd_flat_nxt = (i_line_all ? flat(i_line_way, rd_flat_ff[SET_W - 1:0] + sv2v_cast_18E2F(INDEX_LINES)) : rd_flat_ff + sv2v_cast_50C4F(INDEX_LINES));
 					line_mode_nxt = 1'd1;
 					line_done_nxt = 1'd0;
@@ -1352,7 +1320,7 @@ module arm925t_cache_tag_ram (
 			13'b0000000000010: begin
 				if (&pri_enc(dirty_scan)) begin
 					{dummy, blk_ctr_nxt} = {dummy, blk_ctr_ff} + 32'd1;
-					if ({{BLK_CTR_PAD {1'd0}}, blk_ctr_ff} == ((in_small ? SMALL_BLOCKS : NUMBER_OF_DIRTY_BLOCKS) - 1)) begin
+					if ({{BLK_CTR_PAD {1'd0}}, blk_ctr_ff} == (NUMBER_OF_DIRTY_BLOCKS - 1)) begin
 						state_nxt = 13'b0000000000001;
 						cache_clean_done_nxt = 1'd1;
 					end
@@ -1535,7 +1503,6 @@ module arm925t_core (
 	i_dcache_writeback_busy,
 	i_fiq,
 	i_irq,
-	i_account,
 	o_instr_wb_adr,
 	o_instr_wb_cyc,
 	o_instr_wb_stb,
@@ -1553,7 +1520,6 @@ module arm925t_core (
 	o_code_stall,
 	o_data_stall,
 	i_data_fill_busy,
-	i_data_post_full,
 	i_data_fill_busy_nxt,
 	i_data_fill_keep_nxt,
 	i_data_fill_kept,
@@ -1609,8 +1575,6 @@ module arm925t_core (
 	o_dbg_wb_cpsr_nxt,
 	o_dbg_stall,
 	o_dbg_fetch,
-	o_instr_fill_ok,
-	i_icache_gate,
 	o_instr_walk_ok
 );
 	reg _sv2v_0;
@@ -1663,7 +1627,6 @@ module arm925t_core (
 	input wire i_dcache_writeback_busy;
 	input wire i_fiq;
 	input wire i_irq;
-	input wire i_account;
 	output wire [31:0] o_instr_wb_adr;
 	output wire o_instr_wb_cyc;
 	output wire o_instr_wb_stb;
@@ -1681,7 +1644,6 @@ module arm925t_core (
 	output wire o_code_stall;
 	output wire o_data_stall;
 	input wire i_data_fill_busy;
-	input wire i_data_post_full;
 	input wire i_data_fill_busy_nxt;
 	input wire i_data_fill_keep_nxt;
 	input wire i_data_fill_kept;
@@ -1737,8 +1699,6 @@ module arm925t_core (
 	output wire [31:0] o_dbg_wb_cpsr_nxt;
 	output wire [7:0] o_dbg_stall;
 	output wire [1:0] o_dbg_fetch;
-	output wire o_instr_fill_ok;
-	input wire i_icache_gate;
 	output wire o_instr_walk_ok;
 	wire d_ready;
 	wire d_valid;
@@ -1765,23 +1725,7 @@ module arm925t_core (
 	wire d_link_call;
 	wire a_link_call;
 	wire d_late_shift;
-	wire [1:0] d_use_load;
-	(* dont_retime *) reg mem_wait;
-	wire reload_store;
 	wire [3:0] f_ahead;
-	reg [7:0] gate_wait;
-	wire a_a_valid;
-	wire few_ahead = ({1'b0, f_ahead} + {4'd0, a_a_valid}) <= 5'd2;
-	assign o_instr_fill_ok = (!i_account || few_ahead) || (gate_wait == 8'hff);
-	wire fill_gated = i_icache_gate && !o_instr_fill_ok;
-	always @(posedge i_clk)
-		if ((i_reset || o_instr_fill_ok) || !o_dbg_fetch[1])
-			gate_wait <= 0;
-		else
-			gate_wait <= gate_wait + 1'b1;
-	wire request;
-	wire request_done;
-	always @(posedge i_clk) mem_wait <= !i_reset && ((((request && !request_done) || i_data_fill_busy) || (o_dbg_fetch[1] && !fill_gated)) || (i_data_post_full && reload_store));
 	wire [15:0] d_forward_match;
 	wire [19:0] d_forward_grant;
 	reg [3:0] forward_write;
@@ -1852,6 +1796,7 @@ module arm925t_core (
 	wire [31:0] a_btb_target;
 	wire [1:0] a_btb_state;
 	wire [1:0] a_btb_kind;
+	wire a_a_valid;
 	wire a_a_can_finish;
 	wire [1:0] a_s_write;
 	wire [11:0] a_a_dest;
@@ -2005,6 +1950,8 @@ module arm925t_core (
 	reg wb_und;
 	wire w_exception;
 	wire w_serial;
+	wire request;
+	wire request_done;
 	wire retry;
 	wire defer_load;
 	wire backend_ready;
@@ -2406,7 +2353,6 @@ module arm925t_core (
 	assign w_exception = w_cls[6];
 	assign cp_request = (((w[544] && w_cp) && !w_exception) && (cp_read || (!i_dc_lock_any && !i_data_fill_busy))) && !wb_flush;
 	assign request = request_live && !late_done;
-	assign reload_store = ((((memory_state == 4'd2) || (memory_state == 4'd3)) && m[544]) && m[538]) && m[537];
 	wire ack_now = request && i_data_ack_fast;
 	assign request_done = ack_now || late_done;
 	assign resp_err = (late_done ? late_err : ack_now && i_data_err_fast);
@@ -2644,7 +2590,6 @@ module arm925t_core (
 		.o_waw(d_waw),
 		.i_flags(a_flags),
 		.i_a_may_flag(a_may_flag),
-		.o_use_load(d_use_load),
 		.o_link_call(d_link_call),
 		.o_late_shift(d_late_shift),
 		.o_pending(d_pending),
@@ -2776,9 +2721,6 @@ module arm925t_core (
 		.o_a_link_call(a_link_call),
 		.i_late_shift(d_late_shift),
 		.o_a_may_flag(a_may_flag),
-		.i_account(i_account),
-		.i_mem_wait(mem_wait),
-		.i_use_load(d_use_load),
 		.i_return_select(i_dc_reg_idx),
 		.i_return_data(operand_return_data),
 		.i_return_next_valid(return_next_valid),
@@ -4024,7 +3966,6 @@ module arm925t_dcache_fsm (
 );
 	reg _sv2v_0;
 	parameter [31:0] CACHE_SIZE = 32'd8192;
-	parameter [31:0] SMALL_SIZE = CACHE_SIZE;
 	parameter [31:0] CACHE_LINE = 32'd16;
 	parameter [3:0] EXT_ABORT_FS = 4'b1000;
 	parameter [31:0] WAYS = 32'd2;
@@ -4081,13 +4022,13 @@ module arm925t_dcache_fsm (
 	input wire [(CACHE_LINE * 8) - 1:0] i_cache_line;
 	input wire [31:0] i_cache_word;
 	input wire i_cache_tag_dirty;
-	input wire [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] i_cache_tag;
+	input wire [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] i_cache_tag;
 	input wire i_cache_tag_valid;
 	input wire i_cache_hit;
 	input wire i_cache_hit_dirty;
 	input wire [(WAYS > 1 ? $clog2(WAYS) : 1) - 1:0] i_cache_way;
 	output wire [(WAYS > 1 ? $clog2(WAYS) : 1) - 1:0] o_cache_way;
-	output wire [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] o_cache_tag;
+	output wire [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] o_cache_tag;
 	output wire o_cache_tag_dirty;
 	output wire o_cache_tag_wr_en;
 	output wire [(CACHE_LINE * 8) - 1:0] o_cache_line;
@@ -4489,7 +4430,7 @@ module arm925t_dcache_fsm (
 	reg [31:0] din;
 	reg [3:0] ben;
 	reg [(CACHE_LINE * 8) - 1:0] cache_line;
-	reg [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] cache_tag;
+	reg [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] cache_tag;
 	reg [31:0] phy_addr;
 	wire take;
 	wire [$clog2(CACHE_LINE / 4):0] adr_ctr_inc;
@@ -4509,8 +4450,8 @@ module arm925t_dcache_fsm (
 	assign beat_inc_ok = {{ADR_PAD {1'd0}}, adr_ctr_inc} <= ((CACHE_LINE / 4) - 1);
 	assign cti_cur = ({{ADR_PAD {1'd0}}, adr_ctr_ff} != ((CACHE_LINE / 4) - 1) ? CTI_BURST : CTI_EOB);
 	assign cti_inc = ({{ADR_PAD {1'd0}}, adr_ctr_inc} != ((CACHE_LINE / 4) - 1) ? CTI_BURST : CTI_EOB);
-	assign wb_adr_cur = {cache_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1], {$clog2(CACHE_LINE) {1'd0}}} + {{ADR_PAD_MINUS_2 {1'd0}}, adr_ctr_ff, 2'd0};
-	assign wb_adr_inc = {cache_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1], {$clog2(CACHE_LINE) {1'd0}}} + {{ADR_PAD_MINUS_2 {1'd0}}, adr_ctr_inc, 2'd0};
+	assign wb_adr_cur = {cache_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1], {$clog2(CACHE_LINE) {1'd0}}} + {{ADR_PAD_MINUS_2 {1'd0}}, adr_ctr_ff, 2'd0};
+	assign wb_adr_inc = {cache_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1], {$clog2(CACHE_LINE) {1'd0}}} + {{ADR_PAD_MINUS_2 {1'd0}}, adr_ctr_inc, 2'd0};
 	assign fetch_word_cur = adr_ctr_ff[$clog2(CACHE_LINE / 4) - 1:0] + (CACHE_LINE == 16 ? address[$clog2(CACHE_LINE) - 1:2] : {$clog2(CACHE_LINE / 4) {1'sb0}});
 	assign fetch_word_inc = adr_ctr_inc[$clog2(CACHE_LINE / 4) - 1:0] + (CACHE_LINE == 16 ? address[$clog2(CACHE_LINE) - 1:2] : {$clog2(CACHE_LINE / 4) {1'sb0}});
 	assign fetch_adr_cur = {phy_addr[31:$clog2(CACHE_LINE)], fetch_word_cur, 2'b00};
@@ -4576,7 +4517,7 @@ module arm925t_dcache_fsm (
 	wire post_writeback = ((((i_writebuffer_en && i_cache_en) && i_cacheable) && !i_wt) && !i_cache_hit) && !((i_cache_tag_valid && cache_dirty) && victim_alias);
 	wire post_eligible = i_wr && (post_stream || post_writeback);
 	assign o_post_push = ((((state_ff[IDLE] && post_eligible) && !i_post_full) && !i_align_fault) && !i_fault) && !i_busy;
-	assign victim_alias = i_phy_addr[31:$clog2(CACHE_LINE)] == i_cache_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1];
+	assign victim_alias = i_phy_addr[31:$clog2(CACHE_LINE)] == i_cache_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1];
 	always @(posedge i_clk)
 		if (state_ff[IDLE])
 			defer_writeback <= !victim_alias;
@@ -4687,7 +4628,7 @@ module arm925t_dcache_fsm (
 		end
 	endgenerate
 	localparam integer LINE_W = $clog2(CACHE_LINE);
-	localparam integer SET_W = $clog2((SMALL_SIZE / WAYS) / CACHE_LINE);
+	localparam integer SET_W = $clog2((CACHE_SIZE / WAYS) / CACHE_LINE);
 	reg line_safe_ff;
 	reg line_safe_nxt;
 	reg victim_safe_ff;
@@ -4736,11 +4677,11 @@ module arm925t_dcache_fsm (
 		victim_safe_nxt = victim_safe_ff;
 		if (!cpu_wait) begin
 			if (o_idle) begin
-				victim_safe_nxt = !i_cache_tag_valid || (i_address_check[31:LINE_W] != {i_cache_tag[((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0:0], i_address[LINE_W+:SET_W]});
+				victim_safe_nxt = !i_cache_tag_valid || (i_address_check[31:LINE_W] != {i_cache_tag[((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0:0], i_address[LINE_W+:SET_W]});
 				line_safe_nxt = victim_safe_nxt && (i_address_check[31:LINE_W] != i_address[31:LINE_W]);
 			end
 			else begin
-				victim_safe_nxt = !victim_valid || (i_address_check[31:LINE_W] != {cache_tag[((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0:0], address[LINE_W+:SET_W]});
+				victim_safe_nxt = !victim_valid || (i_address_check[31:LINE_W] != {cache_tag[((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0:0], address[LINE_W+:SET_W]});
 				line_safe_nxt = victim_safe_nxt && (i_address_check[31:LINE_W] != address[31:LINE_W]);
 			end
 		end
@@ -4809,8 +4750,8 @@ module arm925t_dcache_fsm (
 	assign o_cache_tag_dirty = ((live_write && (!i_wt || cache_dirty)) || (fill_write && wr)) || (saved_write && wt_dirty);
 	assign o_address = (o_live_lookup ? i_address : address);
 	assign o_cache_way = way;
-	assign o_cache_tag[((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0:0] = (o_live_lookup ? i_address[31:$clog2(CACHE_LINE) + $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)] : address[31:$clog2(CACHE_LINE) + $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)]);
-	assign o_cache_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1] = (o_live_lookup ? i_phy_addr[31:$clog2(CACHE_LINE)] : phy_addr[31:$clog2(CACHE_LINE)]);
+	assign o_cache_tag[((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0:0] = (o_live_lookup ? i_address[31:$clog2(CACHE_LINE) + $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)] : address[31:$clog2(CACHE_LINE) + $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)]);
+	assign o_cache_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1] = (o_live_lookup ? i_phy_addr[31:$clog2(CACHE_LINE)] : phy_addr[31:$clog2(CACHE_LINE)]);
 	genvar _gv_k_2;
 	generate
 		for (_gv_k_2 = 0; _gv_k_2 < (CACHE_LINE / 4); _gv_k_2 = _gv_k_2 + 1) begin : g_fill_line
@@ -5038,7 +4979,7 @@ module arm925t_dcache_fsm (
 					state_nxt[CLEAN_SINGLE] = 1'b1;
 					o_wb_wen_nxt = 1'b1;
 					o_wb_dat_nxt = cache_line[31:0];
-					o_wb_adr_nxt = {cache_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1], {$clog2(CACHE_LINE) {1'b0}}};
+					o_wb_adr_nxt = {cache_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1], {$clog2(CACHE_LINE) {1'b0}}};
 					o_wb_sel_nxt = 4'b1111;
 					o_wb_cti_nxt = CTI_BURST;
 				end
@@ -5123,10 +5064,8 @@ endmodule
 module arm925t_dcache (
 	i_clk,
 	i_reset,
-	i_small,
 	i_stall,
 	o_fill_busy,
-	o_post_full,
 	i_address_check,
 	i_wr_check,
 	i_rd_check,
@@ -5210,7 +5149,6 @@ module arm925t_dcache (
 );
 	reg _sv2v_0;
 	parameter [31:0] CACHE_SIZE = 32'd8192;
-	parameter [31:0] SMALL_SIZE = CACHE_SIZE;
 	parameter [31:0] SPAGE_TLB_ENTRIES = 32'd256;
 	parameter [31:0] SPAGE_TLB_WAYS = 32'd2;
 	parameter [31:0] LPAGE_TLB_ENTRIES = 32'd32;
@@ -5222,10 +5160,8 @@ module arm925t_dcache (
 	parameter [31:0] CPSR_MODE = 32'd4;
 	input wire i_clk;
 	input wire i_reset;
-	input wire i_small;
 	input wire i_stall;
 	output wire o_fill_busy;
-	output wire o_post_full;
 	input wire [31:0] i_address_check;
 	input wire i_wr_check;
 	input wire i_rd_check;
@@ -5511,8 +5447,8 @@ module arm925t_dcache (
 	wire [(CACHE_LINE * 8) - 1:0] cf_cache_line;
 	wire [CACHE_LINE - 1:0] cf_cache_line_ben;
 	wire cf_cache_tag_wr_en;
-	reg [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] tr_cache_tag;
-	wire [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] cf_cache_tag;
+	reg [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] tr_cache_tag;
+	wire [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] cf_cache_tag;
 	reg tr_cache_tag_valid;
 	wire tr_cache_hit_early;
 	reg tr_cache_hit;
@@ -5528,7 +5464,7 @@ module arm925t_dcache (
 	reg [CACHE_LINE - 1:0] fwd_ben_ff;
 	reg [31:0] fwd_dat_ff;
 	reg [(CACHE_LINE * 8) - 1:0] victim_line;
-	wire [((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? (WAYS * (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1)) - 1 : (WAYS * (1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))) + (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) - 1)):((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? 0 : ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0)] raw_way_tag;
+	wire [((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? (WAYS * (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1)) - 1 : (WAYS * (1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))) + (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) - 1)):((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? 0 : ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0)] raw_way_tag;
 	wire [(WAYS > 1 ? $clog2(WAYS) : 1) - 1:0] raw_victim;
 	reg [(WAYS > 1 ? $clog2(WAYS) : 1) - 1:0] victim_ff;
 	wire [(WAYS * 32) - 1:0] raw_cache_words;
@@ -5537,7 +5473,7 @@ module arm925t_dcache (
 	wire raw_cache_hit;
 	wire raw_cache_tag_dirty;
 	wire raw_cache_hit_dirty;
-	wire [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] raw_cache_tag;
+	wire [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] raw_cache_tag;
 	wire [(WAYS > 1 ? $clog2(WAYS) : 1) - 1:0] raw_cache_way;
 	wire [(WAYS > 1 ? $clog2(WAYS) : 1) - 1:0] cache_write_way;
 	wire ram_write;
@@ -5562,30 +5498,22 @@ module arm925t_dcache (
 	wire [3:0] cf_dbg_dcache;
 	reg clean_line_event;
 	assign o_fill_busy = fill_busy;
-	wire post_full;
-	assign o_post_full = post_full;
 	assign o_short_data = tr_cache_word;
 	assign o_short_hit = tr_cache_hit && tlb_hit_ok_short;
 	assign o_short_trust = live_trust;
 	localparam integer SET_W = $clog2((CACHE_SIZE / WAYS) / CACHE_LINE);
 	localparam integer LINE_W = $clog2(CACHE_LINE);
-	wire [SET_W - 1:0] set_mask;
-	function automatic [SET_W - 1:0] sv2v_cast_18E2F;
-		input reg [SET_W - 1:0] inp;
-		sv2v_cast_18E2F = inp;
-	endfunction
-	assign set_mask = ((SMALL_SIZE < CACHE_SIZE) && i_small ? sv2v_cast_18E2F(((SMALL_SIZE / WAYS) / CACHE_LINE) - 32'd1) : sv2v_cast_18E2F(((CACHE_SIZE / WAYS) / CACHE_LINE) - 32'd1));
 	wire [31:0] lookup_address;
 	assign lookup_address = i_address_nxt;
 	reg [3:0] wb_err;
 	wire unused;
 	assign wb_cti[2] = CTI_EOB;
 	assign unused = |{wb_err[1]};
+	wire post_full;
 	wire post_push;
 	wire victim_writeback_busy;
 	arm925t_dcache_fsm #(
 		.CACHE_SIZE(CACHE_SIZE),
-		.SMALL_SIZE(SMALL_SIZE),
 		.CACHE_LINE(CACHE_LINE),
 		.EXT_ABORT_FS(EXT_ABORT_FS),
 		.WAYS(WAYS)
@@ -5715,7 +5643,6 @@ module arm925t_dcache (
 	);
 	arm925t_cache_tag_ram #(
 		.CACHE_SIZE(CACHE_SIZE),
-		.SMALL_SIZE(SMALL_SIZE),
 		.CACHE_LINE(CACHE_LINE),
 		.WAYS(WAYS),
 		.REG_COLLISION(1'b1),
@@ -5725,7 +5652,6 @@ module arm925t_dcache (
 	) u_cache_tag_ram(
 		.i_clk(i_clk),
 		.i_reset(i_reset),
-		.i_small(i_small),
 		.i_address_nxt(lookup_address),
 		.i_address(cache_address),
 		.i_lookup_address(compare_address),
@@ -5786,14 +5712,14 @@ module arm925t_dcache (
 	assign compare_address = i_address_check;
 	assign cache_write_way = (live_lookup ? tr_cache_way : cf_cache_way);
 	assign ram_write = !live_lookup || tr_cache_hit;
-	assign forward_store = ((live_lookup && cf_cache_tag_wr_en) && tr_cache_hit) && !(|((compare_address[LINE_W+:SET_W] ^ cache_address[LINE_W+:SET_W]) & set_mask));
-	assign forward_victim = forward_store && (raw_cache_tag[((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0:0] == cf_cache_tag[((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0:0]);
+	assign forward_store = ((live_lookup && cf_cache_tag_wr_en) && tr_cache_hit) && (compare_address[LINE_W+:SET_W] == cache_address[LINE_W+:SET_W]);
+	assign forward_victim = forward_store && (raw_cache_tag[((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0:0] == cf_cache_tag[((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0:0]);
 	always @(*) begin : sv2v_autoblock_1
 		reg signed [31:0] w;
 		if (_sv2v_0)
 			;
 		for (w = 0; w < WAYS; w = w + 1)
-			fwd_way[w] = forward_store && (raw_way_tag[((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? (w * ((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))) + ((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0 : ((((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0) + ((((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0))) - 1) : (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) - ((((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0 : ((((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0) + ((((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0))) - 1)) : (((w * ((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))) + ((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0 : ((((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0) + ((((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0))) - 1) : (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) - ((((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0 : ((((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0) + ((((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0))) - 1))) + ((((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0))) - 1)-:((((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0))] == cf_cache_tag[((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0:0]);
+			fwd_way[w] = forward_store && (raw_way_tag[((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? (w * ((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))) + ((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0 : ((((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0) + ((((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0))) - 1) : (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) - ((((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0 : ((((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0) + ((((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0))) - 1)) : (((w * ((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0))) + ((((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) >= 0 ? ((((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0 : ((((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0) + ((((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0))) - 1) : (((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0) - ((((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0 : ((((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0) + ((((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0))) - 1))) + ((((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0))) - 1)-:((((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0) >= 0 ? ((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1 : 1 - (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0))] == cf_cache_tag[((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0:0]);
 	end
 	always @(*) begin
 		if (_sv2v_0)
@@ -5901,7 +5827,6 @@ module arm925t_dcache (
 		.i_baddr(i_baddr),
 		.i_mmu_en(i_mmu_en),
 		.i_inv(i_tlb_inv),
-		.i_limit(i_small),
 		.i_walk_ok(1'b1),
 		.o_phy_addr(tlb_phy_addr),
 		.o_fsr(tlb_fsr),
@@ -6084,7 +6009,6 @@ module arm925t_decode (
 	o_waw,
 	i_flags,
 	i_a_may_flag,
-	o_use_load,
 	o_link_call,
 	o_late_shift,
 	i_ready,
@@ -6191,7 +6115,6 @@ module arm925t_decode (
 	output wire o_waw;
 	input wire [3:0] i_flags;
 	input wire i_a_may_flag;
-	output wire [1:0] o_use_load;
 	output wire o_link_call;
 	output wire o_late_shift;
 	input wire i_ready;
@@ -6875,22 +6798,6 @@ module arm925t_decode (
 	wire s_may_flag = out_valid && (((((((issued[131-:4] == K_DP) || (issued[131-:4] == K_MUL)) || (issued[131-:4] == K_MULL)) && issued[329]) || ((issued[131-:4] == K_DP) && (issued[333:332] == 2'b10))) || (issued[131-:4] == K_MSR)) || (issued[131-:4] == K_CP));
 	wire trim = (((((d2[131-:4] == K_BLOCK) && !d2[331]) && !d2[149]) && !s_may_flag) && !i_a_may_flag) && !cond_pass(d2[127-:4], i_flags);
 	wire d2_last = d2[42] || trim;
-	(* dont_retime *) reg [1:0] prev_load;
-	(* dont_retime *) reg [1:0] use_load;
-	(* dont_retime *) reg [5:0] prev_dest;
-	reg [1:0] d2_use_load;
-	always @(*) begin
-		if (_sv2v_0)
-			;
-		d2_use_load = 0;
-		if (d2[43] && (prev_load != 0)) begin : sv2v_autoblock_19
-			reg signed [31:0] src;
-			for (src = 0; src < 4; src = src + 1)
-				if (d2[96 + src] && (d2[100 + (src * 6)+:6] == prev_dest))
-					d2_use_load = prev_load;
-		end
-	end
-	assign o_use_load = use_load;
 	(* dont_retime *) reg prev_link;
 	(* dont_retime *) reg link_call;
 	assign o_link_call = link_call;
@@ -6919,10 +6826,10 @@ module arm925t_decode (
 		if (_sv2v_0)
 			;
 		early_hazard = 0;
-		begin : sv2v_autoblock_20
+		begin : sv2v_autoblock_19
 			reg signed [31:0] src;
 			for (src = 0; src < 4; src = src + 1)
-				begin : sv2v_autoblock_21
+				begin : sv2v_autoblock_20
 					reg signed [31:0] pending;
 					for (pending = 0; pending < 4; pending = pending + 1)
 						early_hazard[src] = early_hazard[src] | ((early_used[src] && i_early_valid[pending]) && (d2[100 + (src * 6)+:6] == i_early_tag[pending * 6+:6]));
@@ -6932,22 +6839,22 @@ module arm925t_decode (
 	reg [5:0] producer_hazard;
 	reg d2_waw;
 	(* dont_retime *) reg waw;
-	always @(*) begin : sv2v_autoblock_22
+	always @(*) begin : sv2v_autoblock_21
 		reg [3:0] reads;
 		reg [1:0] writes;
 		if (_sv2v_0)
 			;
 		d2_waw = 0;
-		begin : sv2v_autoblock_23
+		begin : sv2v_autoblock_22
 			reg signed [31:0] pending;
 			for (pending = 0; pending < 6; pending = pending + 1)
 				begin
-					begin : sv2v_autoblock_24
+					begin : sv2v_autoblock_23
 						reg signed [31:0] src;
 						for (src = 0; src < 4; src = src + 1)
 							reads[src] = d2[96 + src] && (d2[100 + (src * 6)+:6] == i_load_tag[pending * 6+:6]);
 					end
-					begin : sv2v_autoblock_25
+					begin : sv2v_autoblock_24
 						reg signed [31:0] dst;
 						for (dst = 0; dst < 2; dst = dst + 1)
 							writes[dst] = d2[78 + dst] && (d2[80 + (dst * 6)+:6] == i_load_tag[pending * 6+:6]);
@@ -7006,7 +6913,7 @@ module arm925t_decode (
 	assign o_shift_pre = {shift_pre_ff[18:16], shift_pre_ff[15:0]};
 	reg [3:0] wt_hit_a;
 	reg [3:0] wt_hit_b;
-	always @(*) begin : sv2v_autoblock_26
+	always @(*) begin : sv2v_autoblock_25
 		reg signed [31:0] n;
 		if (_sv2v_0)
 			;
@@ -7020,7 +6927,7 @@ module arm925t_decode (
 		if (_sv2v_0)
 			;
 		o_value = values;
-		begin : sv2v_autoblock_27
+		begin : sv2v_autoblock_26
 			reg signed [31:0] n;
 			for (n = 0; n < 4; n = n + 1)
 				begin
@@ -7043,7 +6950,6 @@ module arm925t_decode (
 			out_valid <= 0;
 			redirect_ff[74] <= 0;
 			redirect_in_d2 <= 0;
-			prev_load <= 0;
 			prev_link <= 0;
 			d2_owner <= 0;
 			previous_prefix <= 0;
@@ -7059,17 +6965,16 @@ module arm925t_decode (
 				values <= raw_values;
 				self_dep <= d2_self_dep;
 				waw <= d2_waw;
-				use_load <= d2_use_load;
 				link_call <= ((d2[43] && prev_link) && !((d2[131-:4] == K_DP) && d2[329])) && !((d2[131-:4] == K_BLOCK) && d2[331]);
 				late_shift <= ((d2[131-:4] == K_DP) && !d2[149]) && late_shift_ins(d2[340-:32]);
-				begin : sv2v_autoblock_28
+				begin : sv2v_autoblock_27
 					reg signed [31:0] n;
 					for (n = 0; n < 4; n = n + 1)
 						tag_class_ff[n * 2+:2] <= {d2[100 + (n * 6)+:6] == 32'sd17, d2[100 + (n * 6)+:6] == 32'sd15};
 				end
 				shift_pre_ff <= {op1_class(d2), shift_controls(d2)};
 				write_through_data <= {i_wr_data_c, i_wr_data_b, i_wr_data_a};
-				begin : sv2v_autoblock_29
+				begin : sv2v_autoblock_28
 					reg signed [31:0] n;
 					for (n = 0; n < 4; n = n + 1)
 						write_through_match[n * 3+:3] <= {i_wr_addr_c[d2[100 + (n * 6)+:6]], i_wen && wt_hit_b[n], i_wen && wt_hit_a[n]};
@@ -7115,24 +7020,23 @@ module arm925t_decode (
 				values <= raw_values;
 				self_dep <= d2_self_dep;
 				waw <= d2_waw;
-				use_load <= d2_use_load;
 				link_call <= ((d2[43] && prev_link) && !((d2[131-:4] == K_DP) && d2[329])) && !((d2[131-:4] == K_BLOCK) && d2[331]);
 				late_shift <= ((d2[131-:4] == K_DP) && !d2[149]) && late_shift_ins(d2[340-:32]);
-				begin : sv2v_autoblock_30
+				begin : sv2v_autoblock_29
 					reg signed [31:0] n;
 					for (n = 0; n < 4; n = n + 1)
 						tag_class_ff[n * 2+:2] <= {d2[100 + (n * 6)+:6] == 32'sd17, d2[100 + (n * 6)+:6] == 32'sd15};
 				end
 				shift_pre_ff <= {op1_class(d2), shift_controls(d2)};
 				write_through_data <= {i_wr_data_c, i_wr_data_b, i_wr_data_a};
-				begin : sv2v_autoblock_31
+				begin : sv2v_autoblock_30
 					reg signed [31:0] n;
 					for (n = 0; n < 4; n = n + 1)
 						write_through_match[n * 3+:3] <= {i_wr_addr_c[d2[100 + (n * 6)+:6]], i_wen && wt_hit_b[n], i_wen && wt_hit_a[n]};
 				end
 				matches_taken <= taken_match;
 				matches_fallthrough <= fallthrough_match;
-				begin : sv2v_autoblock_32
+				begin : sv2v_autoblock_31
 					reg signed [31:0] src;
 					for (src = 0; src < 4; src = src + 1)
 						o_pending[src] <= ((d2[96 + src] && i_load_valid[4]) && !i_w_load_hit) && (d2[100 + (src * 6)+:6] == i_load_tag[24+:6]);
@@ -7146,11 +7050,8 @@ module arm925t_decode (
 					prefix_valid <= !d2[149];
 				else
 					prefix_valid <= 0;
-				if (d2_last) begin
+				if (d2_last)
 					prev_link <= (!d2[150] && !d2[149]) && ((d2[340-:32] & 32'h0fffffff) == 32'h01a0e00f);
-					prev_dest <= d2[80+:6];
-					prev_load <= (d2[149] || !d2[329] ? 2'd0 : (d2[131-:4] == K_MEM ? ((d2[336:335] == 2'b01) && !d2[331] ? 2'd1 : 2'd2) : (d2[131-:4] == K_BLOCK ? 2'd1 : 2'd0)));
-				end
 				if (d2_last)
 					d2_valid <= 0;
 				else begin
@@ -7208,8 +7109,6 @@ module arm925t_decode (
 				out_valid <= 0;
 				redirect_ff[74] <= 0;
 			end
-			if (kill_younger)
-				prev_load <= 0;
 			if (kill_younger)
 				prev_link <= 0;
 			redirect_ff[72-:32] <= (d2_late ? d2[77-:32] : admitted[77-:32]);
@@ -7280,9 +7179,6 @@ module arm925t_execute (
 	i_waw,
 	o_a_waw,
 	o_a_may_flag,
-	i_account,
-	i_mem_wait,
-	i_use_load,
 	i_link_call,
 	o_a_link_call,
 	i_late_shift,
@@ -7420,9 +7316,6 @@ module arm925t_execute (
 	input wire i_waw;
 	output wire o_a_waw;
 	output wire o_a_may_flag;
-	input wire i_account;
-	input wire i_mem_wait;
-	input wire [1:0] i_use_load;
 	input wire i_link_call;
 	output wire o_a_link_call;
 	input wire i_late_shift;
@@ -7557,7 +7450,7 @@ module arm925t_execute (
 	localparam [3:0] SWP = 12;
 	localparam [3:0] MUL = 13;
 	localparam [3:0] MULL = 14;
-	(* dont_retime *) reg [494:0] a;
+	(* dont_retime *) reg [491:0] a;
 	(* dont_retime *) reg a_valid;
 	(* dont_retime *) reg prepared;
 	(* dont_retime *) reg holding;
@@ -7569,9 +7462,9 @@ module arm925t_execute (
 	wire msr_same_mode;
 	reg condition_pass;
 	reg [31:0] right_a;
-	assign msr_same_mode = (!condition_pass || (a[311:307] == 5'h10)) || (right_a[4:0] == a[311:307]);
+	assign msr_same_mode = (!condition_pass || (a[308:304] == 5'h10)) || (right_a[4:0] == a[308:304]);
 	wire finish;
-	assign next_interrupt_mask = (((((((finish && (a[306-:4] == MSR)) && !a[453]) && a[447]) && condition_pass) && !a[297]) && (a[311:307] != 5'h10)) && msr_same_mode ? right_a[7:6] : interrupt_mask);
+	assign next_interrupt_mask = (((((((finish && (a[303-:4] == MSR)) && !a[450]) && a[444]) && condition_pass) && !a[294]) && (a[308:304] != 5'h10)) && msr_same_mode ? right_a[7:6] : interrupt_mask);
 	(* dont_retime *) reg [127:0] held;
 	(* dont_retime *) reg [7:0] held_amount;
 	(* dont_retime *) reg [4:0] held_rot;
@@ -7586,7 +7479,7 @@ module arm925t_execute (
 	reg [7:0] s_return_match;
 	reg [7:0] a_return_match;
 	wire s_load_hit = i_load_hit && (!i_self_dep || i_load_trust);
-	wire a_load_hit = i_load_hit && (!a[75] || i_load_trust);
+	wire a_load_hit = i_load_hit && (!a[72] || i_load_trust);
 	wire accept;
 	always @(posedge i_clk)
 		if ((i_reset || i_flush) || o_redirect)
@@ -7594,7 +7487,7 @@ module arm925t_execute (
 		else begin : sv2v_autoblock_1
 			reg signed [31:0] src;
 			for (src = 0; src < 4; src = src + 1)
-				return_a_match[src] <= i_return_next_valid && (i_return_next_tag == (accept ? i_tag[src * 6+:6] : a[84 + (src * 6)+:6]));
+				return_a_match[src] <= i_return_next_valid && (i_return_next_tag == (accept ? i_tag[src * 6+:6] : a[81 + (src * 6)+:6]));
 		end
 	always @(*) begin : sv2v_autoblock_2
 		reg signed [31:0] src;
@@ -7603,14 +7496,14 @@ module arm925t_execute (
 		for (src = 0; src < 4; src = src + 1)
 			begin
 				s_return_match[src * 2+:2] = {i_return_select[{26'd0, i_tag[src * 6+:6]}], i_return_ready && i_return_s_match[src]};
-				a_return_match[src * 2+:2] = {i_return_select[{26'd0, a[84 + (src * 6)+:6]}], i_return_ready && return_a_match[src]};
+				a_return_match[src * 2+:2] = {i_return_select[{26'd0, a[81 + (src * 6)+:6]}], i_return_ready && return_a_match[src]};
 			end
 	end
 	always @(*) begin
 		if (_sv2v_0)
 			;
 		s_wait = (holding ? s_pending : i_pending);
-		a_wait = a[79-:4];
+		a_wait = a[76-:4];
 		begin : sv2v_autoblock_3
 			reg signed [31:0] src;
 			for (src = 0; src < 4; src = src + 1)
@@ -7620,8 +7513,8 @@ module arm925t_execute (
 						begin
 							if (|i_forward_match[((src * 2) + prod) * 2+:2])
 								s_wait[src] = (i_forward_match[((src * 2) + prod) * 2] && i_load_owner[prod]) && ((prod == 0) || !s_load_hit);
-							if (|a[108 + (((src * 2) + prod) * 2)+:2])
-								a_wait[src] = (a[108 + (((src * 2) + prod) * 2)] && i_load_owner[prod]) && ((prod == 0) || !a_load_hit);
+							if (|a[105 + (((src * 2) + prod) * 2)+:2])
+								a_wait[src] = (a[105 + (((src * 2) + prod) * 2)] && i_load_owner[prod]) && ((prod == 0) || !a_load_hit);
 						end
 				end
 		end
@@ -7630,15 +7523,15 @@ module arm925t_execute (
 	always @(*) begin
 		if (_sv2v_0)
 			;
-		a_wait_nohit = a[79-:4];
+		a_wait_nohit = a[76-:4];
 		begin : sv2v_autoblock_5
 			reg signed [31:0] src;
 			for (src = 0; src < 4; src = src + 1)
 				begin : sv2v_autoblock_6
 					reg signed [31:0] prod;
 					for (prod = 1; prod >= 0; prod = prod - 1)
-						if (|a[108 + (((src * 2) + prod) * 2)+:2])
-							a_wait_nohit[src] = a[108 + (((src * 2) + prod) * 2)] && i_load_owner[prod];
+						if (|a[105 + (((src * 2) + prod) * 2)+:2])
+							a_wait_nohit[src] = a[105 + (((src * 2) + prod) * 2)] && i_load_owner[prod];
 				end
 		end
 	end
@@ -7792,7 +7685,7 @@ module arm925t_execute (
 	always @(*) begin
 		if (_sv2v_0)
 			;
-		late_own = {a[196-:32], a[164-:32], a[228-:32], a[260-:32]};
+		late_own = {a[193-:32], a[161-:32], a[225-:32], a[257-:32]};
 		begin : sv2v_autoblock_9
 			reg signed [31:0] src;
 			for (src = 0; src < 4; src = src + 1)
@@ -7806,15 +7699,15 @@ module arm925t_execute (
 		right_a = late_value[32+:32];
 		special_a = late_value[64+:32];
 		store_a = late_value[96+:32];
-		if (a[125])
+		if (a[122])
 			right_a[31] = flags[1];
 	end
 	arm925t_alu u_alu(
 		.i_a(left_a),
 		.i_b(right_a),
-		.i_op(a[132-:4]),
+		.i_op(a[129-:4]),
 		.i_flags(flags),
-		.i_shift_carry((a[126] ? flags[1] : a[127])),
+		.i_shift_carry((a[123] ? flags[1] : a[124])),
 		.o_result(alu_result),
 		.o_flags(alu_flags)
 	);
@@ -7824,8 +7717,8 @@ module arm925t_execute (
 	wire late_rrx_unused;
 	arm925t_rotate u_rotate_late(
 		.i_value(right_a),
-		.i_amount({3'd0, a[442:438]}),
-		.i_type(a[437:436]),
+		.i_amount({3'd0, a[439:435]}),
+		.i_type(a[434:433]),
 		.i_rot(a[68-:5]),
 		.i_register(1'b0),
 		.i_carry(1'b0),
@@ -7848,10 +7741,10 @@ module arm925t_execute (
 	(* multstyle = "dsp" *) reg signed [65:0] full_product;
 	always @(posedge i_clk)
 		if (product_phase)
-			full_product <= $signed({((a[306-:4] == MULL) && a[453]) && a[228], a[228-:32]}) * $signed({((a[306-:4] == MULL) && a[453]) && a[164], a[164-:32]});
+			full_product <= $signed({((a[303-:4] == MULL) && a[450]) && a[225], a[225-:32]}) * $signed({((a[303-:4] == MULL) && a[450]) && a[161], a[161-:32]});
 	assign product = full_product[63:0];
-	assign mac_result = product_saved + (a[306-:4] == MULL ? {left_a, store_a} : {32'd0, store_a});
-	assign mult_result = (a[452] ? mac_result : product);
+	assign mac_result = product_saved + (a[303-:4] == MULL ? {left_a, store_a} : {32'd0, store_a});
+	assign mult_result = (a[449] ? mac_result : product);
 	function automatic zero_sum32;
 		input reg [31:0] x;
 		input reg [31:0] y;
@@ -7862,91 +7755,35 @@ module arm925t_execute (
 		input reg [63:0] y;
 		zero_sum64 = (x ^ y) == {x[62:0] | y[62:0], 1'b0};
 	endfunction
-	wire mul_z32 = (a[452] ? zero_sum32(product_saved[31:0], store_a) : product[31:0] == 0);
-	wire mul_z64 = (a[452] ? zero_sum64(product_saved, {left_a, store_a}) : product == 0);
-	assign product_phase = (a_valid && ((a[306-:4] == MUL) || (a[306-:4] == MULL))) && !multiply_product_ready;
-	assign mac_phase = (((a_valid && ((a[306-:4] == MUL) || (a[306-:4] == MULL))) && multiply_product_ready) && a[452]) && !multiply_accumulate;
+	wire mul_z32 = (a[449] ? zero_sum32(product_saved[31:0], store_a) : product[31:0] == 0);
+	wire mul_z64 = (a[449] ? zero_sum64(product_saved, {left_a, store_a}) : product == 0);
+	assign product_phase = (a_valid && ((a[303-:4] == MUL) || (a[303-:4] == MULL))) && !multiply_product_ready;
+	assign mac_phase = (((a_valid && ((a[303-:4] == MUL) || (a[303-:4] == MULL))) && multiply_product_ready) && a[449]) && !multiply_accumulate;
 	assign space = !a_valid || finish;
 	assign o_shift_wait = (i_valid && i_reg_shift) && !prepared;
 	assign o_multiply_wait = product_phase || mac_phase;
 	assign o_ready_payload = (((i_admit && space) && !i_load_wait) && !(|(s_wait & i_early))) && !o_shift_wait;
 	assign o_ready = (o_ready_payload && !i_flush) && !o_redirect;
 	assign accept = i_valid && o_ready;
-	assign o_valid = (((((a_valid && !(|a_wait)) && !product_phase) && !mac_phase) && !i_flush) && !o_redirect) && !throttle;
+	assign o_valid = ((((a_valid && !(|a_wait)) && !product_phase) && !mac_phase) && !i_flush) && !o_redirect;
 	assign finish = o_valid && i_ready;
 	assign o_a_valid = a_valid;
-	assign o_a_waw = a[74];
+	assign o_a_waw = a[71];
 	assign o_a_link_call = a[70];
-	localparam signed [13:0] OWED_FLOOR = -14'sd4096;
-	(* dont_retime *) reg signed [13:0] owed;
-	(* dont_retime *) reg throttle;
-	reg [4:0] cost;
-	reg [2:0] mul_m;
-	(* dont_retime *) reg loaded;
-	wire mul_signed = !((a[306-:4] == MULL) && !a[453]);
-	always @(*) begin
-		if (_sv2v_0)
-			;
-		if ((special_a[31:8] == 24'd0) || (mul_signed && (special_a[31:8] == 24'hffffff)))
-			mul_m = 3'd1;
-		else if ((special_a[31:16] == 16'd0) || (mul_signed && (special_a[31:16] == 16'hffff)))
-			mul_m = 3'd2;
-		else if ((special_a[31:24] == 8'd0) || (mul_signed && (special_a[31:24] == 8'hff)))
-			mul_m = 3'd3;
-		else
-			mul_m = 3'd4;
-		cost = 5'd1;
-		if (!a[297]) begin
-			if (!condition_pass) begin
-				if ((a[306-:4] == BLOCK) && !a[295])
-					cost = 5'd0;
-			end
-			else
-				case (a[306-:4])
-					DP: cost = (5'd1 + {4'd0, a[73]}) + (a[261] && (a[269+:6] == 15) ? 5'd2 : 5'd0);
-					BR, BX, SUFFIX: cost = 5'd3;
-					MEM:
-						if (a[451] && (a[269+:6] == 15))
-							cost = 5'd5;
-					BLOCK: cost = ((5'd1 + (a[295] && a[451] ? 5'd1 : 5'd0)) + ((a[295] && a[451]) && (a[269+:6] == 15) ? 5'd3 : 5'd0)) + ((a[296] && a[295]) && !a[451] ? 5'd1 : 5'd0);
-					MUL: cost = 5'd2 + {2'd0, mul_m};
-					MULL: cost = 5'd3 + {2'd0, mul_m};
-					SWI, UND: cost = 5'd3;
-					default:
-						;
-				endcase
-			if (a[296] && loaded)
-				cost = cost + {3'd0, a[72-:2]};
-		end
-	end
-	wire signed [13:0] owed_run = (i_mem_wait || (owed == OWED_FLOOR) ? owed : owed - 14'sd1);
-	wire signed [13:0] owed_next = (finish ? owed_run + $signed({9'd0, cost}) : owed_run);
-	always @(posedge i_clk) begin
-		if (i_reset || !i_account) begin
-			owed <= 0;
-			throttle <= 0;
-		end
-		else begin
-			owed <= owed_next;
-			throttle <= owed_next > 14'sd0;
-		end
-		if (finish && a[295])
-			loaded <= ((((a[306-:4] == MEM) || (a[306-:4] == BLOCK)) && a[451]) && condition_pass) && !a[297];
-	end
-	assign o_a_may_flag = a_valid && ((((((a[306-:4] == DP) || (a[306-:4] == MUL)) || (a[306-:4] == MULL)) && a[128]) || (a[306-:4] == MSR)) || (a[306-:4] == CP));
+	assign o_a_may_flag = a_valid && ((((((a[303-:4] == DP) || (a[303-:4] == MUL)) || (a[303-:4] == MULL)) && a[125]) || (a[303-:4] == MSR)) || (a[303-:4] == CP));
 	assign o_a_can_finish = finish;
-	assign o_a_can_finish_nohit = ((((((a_valid && !(|a_wait_nohit)) && !product_phase) && !mac_phase) && !i_flush) && !o_redirect) && !throttle) && i_ready;
+	assign o_a_can_finish_nohit = (((((a_valid && !(|a_wait_nohit)) && !product_phase) && !mac_phase) && !i_flush) && !o_redirect) && i_ready;
 	wire [1:0] writes_lanes = {((i_kind == MULL) || (i_kind == MEM)) || (i_kind == BLOCK), ((((((i_kind == DP) || (i_kind == MRS)) || (i_kind == MUL)) || (i_kind == MULL)) || (i_kind == BR)) || (i_kind == PREFIX)) || (i_kind == SUFFIX)};
 	assign planned_writes = i_writes & writes_lanes;
 	assign o_s_write = planned_writes & {2 {i_valid}};
-	assign o_a_dest = a[280-:12];
-	assign o_a_write = a[262-:2];
-	assign o_a_load = (a_valid && !a[297]) && ((a[306-:4] == MEM) || (a[306-:4] == BLOCK) ? a[451] : (a[306-:4] == SWP) || (((a[306-:4] == CP) && a[451]) && (a[269+:6] != 15)));
+	assign o_a_dest = a[277-:12];
+	assign o_a_write = a[259-:2];
+	assign o_a_load = (a_valid && !a[294]) && ((a[303-:4] == MEM) || (a[303-:4] == BLOCK) ? a[448] : (a[303-:4] == SWP) || (((a[303-:4] == CP) && a[448]) && (a[266+:6] != 15)));
 	assign o_flags = flags;
 	always @(*) begin
 		if (_sv2v_0)
 			;
-		case (a[302-:4])
+		case (a[299-:4])
 			0: condition_pass = flags[2];
 			1: condition_pass = !flags[2];
 			2: condition_pass = flags[1];
@@ -7966,64 +7803,64 @@ module arm925t_execute (
 		endcase
 		next_flags = flags;
 		will_write_flags = 0;
-		if (condition_pass && !a[297])
-			case (a[306-:4])
+		if (condition_pass && !a[294])
+			case (a[303-:4])
 				DP:
-					if (a[128] && (!a[261] || (a[269+:6] != 15))) begin
+					if (a[125] && (!a[258] || (a[266+:6] != 15))) begin
 						next_flags = (a[69] ? late_flags : alu_flags);
 						will_write_flags = 1;
 					end
 				MUL:
-					if (a[128]) begin
+					if (a[125]) begin
 						next_flags = {mult_result[31], mul_z32, flags[1:0]};
 						will_write_flags = 1;
 					end
 				MULL:
-					if (a[128]) begin
+					if (a[125]) begin
 						next_flags = {mult_result[63], mul_z64, flags[1:0]};
 						will_write_flags = 1;
 					end
 				MSR:
-					if (!a[453] && a[450]) begin
+					if (!a[450] && a[447]) begin
 						next_flags = right_a[31:28];
 						will_write_flags = 1;
 					end
 				default:
 					;
 			endcase
-		actual_target = a[430-:32];
-		actual_thumb = a[298];
-		if ((a[306-:4] == BR) && condition_pass)
-			actual_target = a[398-:32];
-		wrong_prediction = (a[295] && a[293]) && !a[291];
-		if (a[306-:4] == BR)
-			wrong_prediction = (a[294] ? 1'b0 : (a[293] ? (condition_pass ? !a[292] : !a[291]) : condition_pass));
-		if (a[306-:4] == SUFFIX)
+		actual_target = a[427-:32];
+		actual_thumb = a[295];
+		if ((a[303-:4] == BR) && condition_pass)
+			actual_target = a[395-:32];
+		wrong_prediction = (a[292] && a[290]) && !a[288];
+		if (a[303-:4] == BR)
+			wrong_prediction = (a[291] ? 1'b0 : (a[290] ? (condition_pass ? !a[289] : !a[288]) : condition_pass));
+		if (a[303-:4] == SUFFIX)
 			wrong_prediction = 0;
-		if ((a[306-:4] == BX) && condition_pass) begin
+		if ((a[303-:4] == BX) && condition_pass) begin
 			actual_thumb = right_a[0];
 			actual_target = {right_a[31:2], right_a[1] & right_a[0], 1'b0};
-			wrong_prediction = !a[293] || (a[366-:32] != {right_a[31:2], right_a[1] & right_a[0], right_a[0]});
+			wrong_prediction = !a[290] || (a[363-:32] != {right_a[31:2], right_a[1] & right_a[0], right_a[0]});
 		end
-		if ((condition_pass && (a[269+:6] == 15)) && (a[261] || (((a[306-:4] == MEM) || (a[306-:4] == BLOCK)) && a[451])))
+		if ((condition_pass && (a[266+:6] == 15)) && (a[258] || (((a[303-:4] == MEM) || (a[303-:4] == BLOCK)) && a[448])))
 			wrong_prediction = 0;
-		dp_pc = (((condition_pass && (a[306-:4] == DP)) && a[261]) && (a[269+:6] == 15)) && !a[451];
+		dp_pc = (((condition_pass && (a[303-:4] == DP)) && a[258]) && (a[266+:6] == 15)) && !a[448];
 		dp_pc_alu = 0;
 		pc_resolved = 0;
 		if (dp_pc) begin
-			actual_thumb = a[312];
-			if (a[132-:4] == 4'hd) begin
-				actual_target = {right_a[31:2], right_a[1] & a[312], 1'b0};
-				wrong_prediction = !a[293] || (a[366-:32] != {right_a[31:2], right_a[1] & a[312], a[312]});
+			actual_thumb = a[309];
+			if (a[129-:4] == 4'hd) begin
+				actual_target = {right_a[31:2], right_a[1] & a[309], 1'b0};
+				wrong_prediction = !a[290] || (a[363-:32] != {right_a[31:2], right_a[1] & a[309], a[309]});
 				pc_resolved = 1;
 			end
-			else if (!a[293]) begin
+			else if (!a[290]) begin
 				wrong_prediction = 1;
 				dp_pc_alu = 1;
 				pc_resolved = 1;
 			end
 		end
-		if (a[297]) begin
+		if (a[294]) begin
 			wrong_prediction = 0;
 			pc_resolved = 0;
 		end
@@ -8031,51 +7868,51 @@ module arm925t_execute (
 	always @(*) begin
 		if (_sv2v_0)
 			;
-		o_pc = a[494-:32];
-		o_instruction = a[462-:32];
-		o_kind = a[306-:4];
-		o_thumb = a[298];
-		o_fault = a[297];
-		o_first = a[296];
-		o_last = a[295];
-		o_condition_pass = condition_pass && !a[297];
-		o_dest = a[280-:12];
+		o_pc = a[491-:32];
+		o_instruction = a[459-:32];
+		o_kind = a[303-:4];
+		o_thumb = a[295];
+		o_fault = a[294];
+		o_first = a[293];
+		o_last = a[292];
+		o_condition_pass = condition_pass && !a[294];
+		o_dest = a[277-:12];
 		o_psr_source = right_a;
-		o_saved_psr = (a[306-:4] == DP ? store_a : special_a);
+		o_saved_psr = (a[303-:4] == DP ? store_a : special_a);
 		o_original_base = left_a;
-		o_spsr_tag = a[268-:6];
-		o_next_pc = a[430-:32];
-		o_predicted = a[293];
-		o_prediction_target = a[366-:32];
-		o_cpsr = {flags, a[334-:28]};
-		o_cpsr_next = {next_flags, a[334-:28]};
+		o_spsr_tag = a[265-:6];
+		o_next_pc = a[427-:32];
+		o_predicted = a[290];
+		o_prediction_target = a[363-:32];
+		o_cpsr = {flags, a[331-:28]};
+		o_cpsr_next = {next_flags, a[331-:28]};
 		o_write_flags = will_write_flags;
-		o_write = a[262-:2] & {2 {condition_pass && !a[297]}};
+		o_write = a[259-:2] & {2 {condition_pass && !a[294]}};
 		o_result[0+:32] = (a[69] ? late_shifted : alu_result);
 		o_result[32+:32] = 0;
 		o_address = alu_result;
 		o_store_data = store_a;
-		o_memory = ((((a[306-:4] == MEM) || (a[306-:4] == BLOCK)) || (a[306-:4] == SWP)) && condition_pass) && !a[297];
-		o_store = (((a[306-:4] == SWP) || (((a[306-:4] == MEM) || (a[306-:4] == BLOCK)) && !a[451])) && condition_pass) && !a[297];
-		o_pc_write = (((a[261] && (a[269+:6] == 15)) || ((a[306-:4] == SUFFIX) && !a[294])) && condition_pass) && !a[297];
+		o_memory = ((((a[303-:4] == MEM) || (a[303-:4] == BLOCK)) || (a[303-:4] == SWP)) && condition_pass) && !a[294];
+		o_store = (((a[303-:4] == SWP) || (((a[303-:4] == MEM) || (a[303-:4] == BLOCK)) && !a[448])) && condition_pass) && !a[294];
+		o_pc_write = (((a[258] && (a[266+:6] == 15)) || ((a[303-:4] == SUFFIX) && !a[291])) && condition_pass) && !a[294];
 		o_pc_resolved = pc_resolved;
 		begin : sv2v_autoblock_10
 			reg signed [31:0] lane;
 			for (lane = 0; lane < 2; lane = lane + 1)
-				if (a[269 + (lane * 6)+:6] == 15)
+				if (a[266 + (lane * 6)+:6] == 15)
 					o_write[lane] = 0;
 		end
-		case (a[306-:4])
-			MRS: o_result[0+:32] = (a[124] ? {flags, special_a[27:0]} : special_a);
-			BR, SUFFIX: o_result[0+:32] = {a[430:400], a[298]};
-			PREFIX: o_result[0+:32] = a[398-:32];
+		case (a[303-:4])
+			MRS: o_result[0+:32] = (a[121] ? {flags, special_a[27:0]} : special_a);
+			BR, SUFFIX: o_result[0+:32] = {a[427:397], a[295]};
+			PREFIX: o_result[0+:32] = a[395-:32];
 			MUL: o_result[0+:32] = mult_result[31:0];
 			MULL: begin
 				o_result[0+:32] = mult_result[31:0];
 				o_result[32+:32] = mult_result[63:32];
 			end
 			MEM: begin
-				o_address = (a[455] ? alu_result : left_a);
+				o_address = (a[452] ? alu_result : left_a);
 				o_result[32+:32] = alu_result;
 			end
 			BLOCK: o_result[32+:32] = left_a + {{24 {a[31]}}, $signed(a[31-:8])};
@@ -8086,11 +7923,11 @@ module arm925t_execute (
 			default:
 				;
 		endcase
-		o_record_pointer = a[287-:3];
-		o_record_count = a[284-:4];
-		o_record_pred_hit = a[290];
-		o_record_pred_state = a[289-:2];
-		o_record_thumb = (a[306-:4] == BX ? right_a[0] : a[298]);
+		o_record_pointer = a[284-:3];
+		o_record_count = a[281-:4];
+		o_record_pred_hit = a[287];
+		o_record_pred_state = a[286-:2];
+		o_record_thumb = (a[303-:4] == BX ? right_a[0] : a[295]);
 	end
 	(* keep *) reg [31:0] s_candidate_match;
 	(* keep *) reg [31:0] a_candidate_match;
@@ -8107,8 +7944,8 @@ module arm925t_execute (
 					begin
 						s_new_m_match[((0 + src) * 2) + lane] = i_tag[src * 6+:6] == i_advance_a_tag[lane * 6+:6];
 						s_new_m_match[((4 + src) * 2) + lane] = i_tag[src * 6+:6] == i_advance_skid_tag[lane * 6+:6];
-						a_new_m_match[((0 + src) * 2) + lane] = a[84 + (src * 6)+:6] == i_advance_a_tag[lane * 6+:6];
-						a_new_m_match[((4 + src) * 2) + lane] = a[84 + (src * 6)+:6] == i_advance_skid_tag[lane * 6+:6];
+						a_new_m_match[((0 + src) * 2) + lane] = a[81 + (src * 6)+:6] == i_advance_a_tag[lane * 6+:6];
+						a_new_m_match[((4 + src) * 2) + lane] = a[81 + (src * 6)+:6] == i_advance_skid_tag[lane * 6+:6];
 					end
 			end
 	end
@@ -8126,7 +7963,7 @@ module arm925t_execute (
 						reg signed [31:0] lane;
 						for (lane = 0; lane < 2; lane = lane + 1)
 							begin
-								late_hold[(((src * 2) + prod) * 2) + lane] = (a[80 + src] && i_next_write_hold[(prod * 2) + lane]) && a_candidate_match[(((((i_next_advance * 4) + src) * 2) + prod) * 2) + lane];
+								late_hold[(((src * 2) + prod) * 2) + lane] = (a[77 + src] && i_next_write_hold[(prod * 2) + lane]) && a_candidate_match[(((((i_next_advance * 4) + src) * 2) + prod) * 2) + lane];
 								late_accept[(((src * 2) + prod) * 2) + lane] = ((((i_used[src] && !i_early[src]) && !tag_pc[src]) && !tag_psr[src]) && i_next_write[(prod * 2) + lane]) && s_candidate_match[(((((i_next_advance * 4) + src) * 2) + prod) * 2) + lane];
 							end
 					end
@@ -8146,8 +7983,8 @@ module arm925t_execute (
 							begin
 								s_candidate_match[((((0 + src) * 2) + prod) * 2) + lane] = i_tag[src * 6+:6] == i_next_tag[((prod * 2) + lane) * 6+:6];
 								s_candidate_match[((((4 + src) * 2) + prod) * 2) + lane] = (prod == 1 ? i_forward_match[((src * 2) * 2) + lane] : s_new_m_match[(((i_advance_skid * 4) + src) * 2) + lane]);
-								a_candidate_match[((((0 + src) * 2) + prod) * 2) + lane] = a[84 + (src * 6)+:6] == i_next_tag[((prod * 2) + lane) * 6+:6];
-								a_candidate_match[((((4 + src) * 2) + prod) * 2) + lane] = (prod == 1 ? a[84 + (src * 6)+:6] == i_advance_tag[((prod * 2) + lane) * 6+:6] : a_new_m_match[(((i_advance_skid * 4) + src) * 2) + lane]);
+								a_candidate_match[((((0 + src) * 2) + prod) * 2) + lane] = a[81 + (src * 6)+:6] == i_next_tag[((prod * 2) + lane) * 6+:6];
+								a_candidate_match[((((4 + src) * 2) + prod) * 2) + lane] = (prod == 1 ? a[81 + (src * 6)+:6] == i_advance_tag[((prod * 2) + lane) * 6+:6] : a_new_m_match[(((i_advance_skid * 4) + src) * 2) + lane]);
 							end
 					end
 			end
@@ -8172,7 +8009,7 @@ module arm925t_execute (
 			flags <= i_cpsr[31:28];
 			interrupt_mask <= i_cpsr[7:6];
 			o_serial_continue <= 0;
-			a <= 495'd0;
+			a <= 492'd0;
 			held <= 0;
 			held_amount <= 0;
 			held_rot <= 0;
@@ -8228,25 +8065,25 @@ module arm925t_execute (
 				end
 			end
 			if (a_valid) begin
-				a[260-:32] <= left_a;
-				a[228-:32] <= right_a;
-				a[196-:32] <= store_a;
-				a[164-:32] <= special_a;
-				a[79-:4] <= a_wait;
+				a[257-:32] <= left_a;
+				a[225-:32] <= right_a;
+				a[193-:32] <= store_a;
+				a[161-:32] <= special_a;
+				a[76-:4] <= a_wait;
 				begin : sv2v_autoblock_23
 					reg signed [31:0] src;
 					for (src = 0; src < 4; src = src + 1)
 						begin : sv2v_autoblock_24
 							reg signed [31:0] port;
 							for (port = 0; port < 2; port = port + 1)
-								if ((a_wait[src] && !(|a[108 + (2 * (src * 2))+:4])) && a_return_match[(src * 2) + port]) begin
+								if ((a_wait[src] && !(|a[105 + (2 * (src * 2))+:4])) && a_return_match[(src * 2) + port]) begin
 									case (src)
-										0: a[260-:32] <= i_return_data[port * 32+:32];
-										1: a[228-:32] <= i_return_data[port * 32+:32];
-										2: a[164-:32] <= i_return_data[port * 32+:32];
-										3: a[196-:32] <= i_return_data[port * 32+:32];
+										0: a[257-:32] <= i_return_data[port * 32+:32];
+										1: a[225-:32] <= i_return_data[port * 32+:32];
+										2: a[161-:32] <= i_return_data[port * 32+:32];
+										3: a[193-:32] <= i_return_data[port * 32+:32];
 									endcase
-									a[76 + src] <= 0;
+									a[73 + src] <= 0;
 								end
 						end
 				end
@@ -8259,24 +8096,24 @@ module arm925t_execute (
 								begin : sv2v_autoblock_27
 									reg signed [31:0] lane;
 									for (lane = 0; lane < 2; lane = lane + 1)
-										a[108 + ((((src * 2) + prod) * 2) + lane)] <= late_hold[(((src * 2) + prod) * 2) + lane];
+										a[105 + ((((src * 2) + prod) * 2) + lane)] <= late_hold[(((src * 2) + prod) * 2) + lane];
 								end
 						end
 				end
 				begin : sv2v_autoblock_28
 					reg signed [31:0] src;
 					for (src = 0; src < 4; src = src + 1)
-						a[0 + (src * 6)+:6] <= take_of(late_hold[2 * (src * 2)+:4], ((src == 0) && (a[306-:4] == BLOCK)) && !a[296]);
+						a[0 + (src * 6)+:6] <= take_of(late_hold[2 * (src * 2)+:4], ((src == 0) && (a[303-:4] == BLOCK)) && !a[293]);
 				end
 			end
 			if (a_valid) begin
-				o_btb_pc <= a[494-:32];
-				o_btb_thumb <= a[298];
+				o_btb_pc <= a[491-:32];
+				o_btb_thumb <= a[295];
 				o_btb_taken <= condition_pass;
-				o_btb_hit <= a[290];
-				o_btb_state <= a[289-:2];
-				o_btb_target <= (a[306-:4] == BX ? {right_a[31:2], right_a[1] & right_a[0], right_a[0]} : {a[398:368], a[298]});
-				o_btb_kind <= (((a[306-:4] == SUFFIX) || ((a[306-:4] == BR) && a[455])) || ((a[306-:4] == BX) && a[70]) ? 2'd1 : ((a[306-:4] == BX) && (a[434:431] == 14) ? 2'd2 : 2'd0));
+				o_btb_hit <= a[287];
+				o_btb_state <= a[286-:2];
+				o_btb_target <= (a[303-:4] == BX ? {right_a[31:2], right_a[1] & right_a[0], right_a[0]} : {a[395:365], a[295]});
+				o_btb_kind <= (((a[303-:4] == SUFFIX) || ((a[303-:4] == BR) && a[452])) || ((a[303-:4] == BX) && a[70]) ? 2'd1 : ((a[303-:4] == BX) && (a[431:428] == 14) ? 2'd2 : 2'd0));
 			end
 			if (product_phase)
 				multiply_product_ready <= 1;
@@ -8287,17 +8124,17 @@ module arm925t_execute (
 			if (finish) begin
 				a_valid <= 0;
 				flags <= next_flags;
-				o_serial_continue <= ((((a[306-:4] == MSR) && !a[453]) && a[447]) && msr_same_mode) && !a[297];
-				if ((a[306-:4] == BLOCK) && a[296])
+				o_serial_continue <= ((((a[303-:4] == MSR) && !a[450]) && a[444]) && msr_same_mode) && !a[294];
+				if ((a[303-:4] == BLOCK) && a[293])
 					block_base <= left_a;
-				o_btb_update <= (((a[306-:4] == BR) || (a[306-:4] == BX)) || ((a[306-:4] == SUFFIX) && a[294])) && !a[297];
+				o_btb_update <= (((a[303-:4] == BR) || (a[303-:4] == BX)) || ((a[303-:4] == SUFFIX) && a[291])) && !a[294];
 				o_redirect <= wrong_prediction;
-				o_redirect_target <= (dp_pc_alu ? {alu_result[31:2], alu_result[1] & a[312], 1'b0} : {actual_target[31:1], 1'b0});
+				o_redirect_target <= (dp_pc_alu ? {alu_result[31:2], alu_result[1] & a[309], 1'b0} : {actual_target[31:1], 1'b0});
 				o_redirect_thumb <= actual_thumb;
-				o_redirect_link <= {a[430:400], a[298]};
-				o_redirect_pointer <= a[287-:3];
-				o_redirect_count <= a[284-:4];
-				o_redirect_action <= ((condition_pass && (a[306-:4] == BR)) && a[455] ? 2'd1 : (((condition_pass && (a[306-:4] == BX)) && a[70]) || (dp_pc && a[70]) ? 2'd1 : ((condition_pass && (a[306-:4] == BX)) && (a[434:431] == 14) ? 2'd2 : (dp_pc && ((a[462-:32] & 32'h0fffffff) == 32'h01a0f00e) ? 2'd2 : 2'd0))));
+				o_redirect_link <= {a[427:397], a[295]};
+				o_redirect_pointer <= a[284-:3];
+				o_redirect_count <= a[281-:4];
+				o_redirect_action <= ((condition_pass && (a[303-:4] == BR)) && a[452] ? 2'd1 : (((condition_pass && (a[303-:4] == BX)) && a[70]) || (dp_pc && a[70]) ? 2'd1 : ((condition_pass && (a[303-:4] == BX)) && (a[431:428] == 14) ? 2'd2 : (dp_pc && ((a[459-:32] & 32'h0fffffff) == 32'h01a0f00e) ? 2'd2 : 2'd0))));
 			end
 			if (accept) begin
 				a_valid <= 1;
@@ -8306,99 +8143,97 @@ module arm925t_execute (
 				s_pending <= 0;
 				multiply_accumulate <= 0;
 				multiply_product_ready <= 0;
-				a[494-:32] <= i_pc;
-				a[462-:32] <= i_instruction;
-				a[430-:32] <= i_next_pc;
-				a[398-:32] <= i_branch_target;
-				a[366-:32] <= i_pred_target;
-				a[334-:28] <= {i_cpsr[27:8], interrupt_mask, i_cpsr[5:0]};
-				a[306-:4] <= i_kind;
-				a[302-:4] <= i_condition;
-				a[298] <= i_thumb;
-				a[297] <= i_fault;
-				a[296] <= i_first;
-				a[295] <= i_last;
-				a[294] <= i_direct;
-				a[293] <= i_predicted;
-				a[292] <= i_match_taken;
-				a[291] <= i_match_fallthrough;
-				a[290] <= i_pred_hit;
-				a[289-:2] <= i_pred_state;
-				a[287-:3] <= i_ras_pointer;
-				a[284-:4] <= i_ras_count;
-				a[268-:6] <= i_tag[12+:6];
-				a[75] <= i_self_dep;
-				a[74] <= i_waw;
-				a[73] <= i_reg_shift;
-				a[72-:2] <= i_use_load;
+				a[491-:32] <= i_pc;
+				a[459-:32] <= i_instruction;
+				a[427-:32] <= i_next_pc;
+				a[395-:32] <= i_branch_target;
+				a[363-:32] <= i_pred_target;
+				a[331-:28] <= {i_cpsr[27:8], interrupt_mask, i_cpsr[5:0]};
+				a[303-:4] <= i_kind;
+				a[299-:4] <= i_condition;
+				a[295] <= i_thumb;
+				a[294] <= i_fault;
+				a[293] <= i_first;
+				a[292] <= i_last;
+				a[291] <= i_direct;
+				a[290] <= i_predicted;
+				a[289] <= i_match_taken;
+				a[288] <= i_match_fallthrough;
+				a[287] <= i_pred_hit;
+				a[286-:2] <= i_pred_state;
+				a[284-:3] <= i_ras_pointer;
+				a[281-:4] <= i_ras_count;
+				a[265-:6] <= i_tag[12+:6];
+				a[72] <= i_self_dep;
+				a[71] <= i_waw;
 				a[70] <= i_link_call;
 				a[69] <= i_late_shift;
 				a[68-:5] <= (i_instruction[6:5] == 2'd0 ? -i_instruction[11:7] : i_instruction[11:7]);
 				a[63-:32] <= late_keep_of(i_instruction[6:5], i_instruction[11:7]);
-				a[280-:12] <= i_dest;
-				a[262-:2] <= planned_writes;
-				a[260-:32] <= operand[0+:32];
-				a[228-:32] <= shifted;
-				a[196-:32] <= operand[96+:32];
-				a[164-:32] <= operand[64+:32];
-				a[124] <= tag_psr[2];
-				a[132-:4] <= i_instruction[24:21];
-				a[128] <= i_instruction[20] || ((i_kind == DP) && (i_instruction[24:23] == 2'b10));
-				a[127] <= shift_carry;
-				a[126] <= carry_preserve;
-				a[125] <= rrx;
+				a[277-:12] <= i_dest;
+				a[259-:2] <= planned_writes;
+				a[257-:32] <= operand[0+:32];
+				a[225-:32] <= shifted;
+				a[193-:32] <= operand[96+:32];
+				a[161-:32] <= operand[64+:32];
+				a[121] <= tag_psr[2];
+				a[129-:4] <= i_instruction[24:21];
+				a[125] <= i_instruction[20] || ((i_kind == DP) && (i_instruction[24:23] == 2'b10));
+				a[124] <= shift_carry;
+				a[123] <= carry_preserve;
+				a[122] <= rrx;
 				a[31-:8] <= i_writeback_offset;
-				a[107-:24] <= i_tag;
+				a[104-:24] <= i_tag;
 				begin : sv2v_autoblock_29
 					reg signed [31:0] src;
 					for (src = 0; src < 4; src = src + 1)
 						begin
-							a[76 + src] <= (i_used[src] && !i_early[src]) && s_wait[src];
+							a[73 + src] <= (i_used[src] && !i_early[src]) && s_wait[src];
 							begin : sv2v_autoblock_30
 								reg signed [31:0] prod;
 								for (prod = 0; prod < 2; prod = prod + 1)
 									if (((i_used[src] && !i_early[src]) && i_next_load_owner[prod]) && s_candidate_match[((((i_next_advance * 4) + src) * 2) + prod) * 2])
-										a[76 + src] <= 1;
+										a[73 + src] <= 1;
 							end
-							a[80 + src] <= ((i_used[src] && !i_early[src]) && !tag_pc[src]) && !tag_psr[src];
+							a[77 + src] <= ((i_used[src] && !i_early[src]) && !tag_pc[src]) && !tag_psr[src];
 							begin : sv2v_autoblock_31
 								reg signed [31:0] prod;
 								for (prod = 0; prod < 2; prod = prod + 1)
 									begin : sv2v_autoblock_32
 										reg signed [31:0] lane;
 										for (lane = 0; lane < 2; lane = lane + 1)
-											a[108 + ((((src * 2) + prod) * 2) + lane)] <= late_accept[(((src * 2) + prod) * 2) + lane];
+											a[105 + ((((src * 2) + prod) * 2) + lane)] <= late_accept[(((src * 2) + prod) * 2) + lane];
 									end
 							end
 							a[0 + (src * 6)+:6] <= take_of(late_accept[2 * (src * 2)+:4], ((src == 0) && (i_kind == BLOCK)) && !i_first);
 						end
 				end
 				if (i_kind == MEM) begin
-					a[132-:4] <= (i_instruction[23] ? 4'd4 : 4'd2);
-					a[125] <= rrx;
+					a[129-:4] <= (i_instruction[23] ? 4'd4 : 4'd2);
+					a[122] <= rrx;
 					if ((i_instruction[27:26] == 1) && !i_instruction[25]) begin
-						a[228-:32] <= {20'd0, i_instruction[11:0]};
-						a[125] <= 0;
+						a[225-:32] <= {20'd0, i_instruction[11:0]};
+						a[122] <= 0;
 					end
 					if ((i_instruction[27:26] == 0) && i_instruction[22]) begin
-						a[228-:32] <= {24'd0, i_instruction[11:8], i_instruction[3:0]};
-						a[125] <= 0;
+						a[225-:32] <= {24'd0, i_instruction[11:8], i_instruction[3:0]};
+						a[122] <= 0;
 					end
 				end
 				if (i_kind == BLOCK) begin
-					a[132-:4] <= 4;
-					a[260-:32] <= operand[0+:32];
-					a[228-:32] <= {{24 {i_offset[7]}}, i_offset};
-					a[125] <= 0;
+					a[129-:4] <= 4;
+					a[257-:32] <= operand[0+:32];
+					a[225-:32] <= {{24 {i_offset[7]}}, i_offset};
+					a[122] <= 0;
 				end
 				if ((i_kind == BX) || (i_kind == SWP)) begin
-					a[228-:32] <= operand[32+:32];
-					a[125] <= 0;
+					a[225-:32] <= operand[32+:32];
+					a[122] <= 0;
 				end
 				if (i_kind == SUFFIX) begin
-					a[132-:4] <= 4;
-					a[228-:32] <= {20'd0, i_instruction[10:0], 1'b0};
-					a[125] <= 0;
+					a[129-:4] <= 4;
+					a[225-:32] <= {20'd0, i_instruction[10:0], 1'b0};
+					a[122] <= 0;
 				end
 				begin : sv2v_autoblock_33
 					reg signed [31:0] src;
@@ -8408,12 +8243,12 @@ module arm925t_execute (
 							for (port = 0; port < 2; port = port + 1)
 								if ((((i_used[src] && !i_early[src]) && s_wait[src]) && !(|i_forward_match[2 * (src * 2)+:4])) && s_return_match[(src * 2) + port]) begin
 									case (src)
-										0: a[260-:32] <= i_return_data[port * 32+:32];
-										1: a[228-:32] <= i_return_data[port * 32+:32];
-										2: a[164-:32] <= i_return_data[port * 32+:32];
-										3: a[196-:32] <= i_return_data[port * 32+:32];
+										0: a[257-:32] <= i_return_data[port * 32+:32];
+										1: a[225-:32] <= i_return_data[port * 32+:32];
+										2: a[161-:32] <= i_return_data[port * 32+:32];
+										3: a[193-:32] <= i_return_data[port * 32+:32];
 									endcase
-									a[76 + src] <= 0;
+									a[73 + src] <= 0;
 								end
 						end
 				end
@@ -8826,7 +8661,6 @@ module arm925t_front_decode (
 	o_waw,
 	i_flags,
 	i_a_may_flag,
-	o_use_load,
 	o_link_call,
 	o_late_shift,
 	i_ready,
@@ -8949,7 +8783,6 @@ module arm925t_front_decode (
 	output wire o_waw;
 	input wire [3:0] i_flags;
 	input wire i_a_may_flag;
-	output wire [1:0] o_use_load;
 	output wire o_link_call;
 	output wire o_late_shift;
 	input wire i_ready;
@@ -9145,7 +8978,6 @@ module arm925t_front_decode (
 		.o_waw(o_waw),
 		.i_flags(i_flags),
 		.i_a_may_flag(i_a_may_flag),
-		.o_use_load(o_use_load),
 		.o_link_call(o_link_call),
 		.o_late_shift(o_late_shift),
 		.i_ready(i_ready),
@@ -9214,7 +9046,6 @@ module arm925t_icache_fsm (
 	o_fsr,
 	o_far,
 	o_err2,
-	i_fill_ok,
 	o_fill_pending,
 	o_fill_done,
 	o_fill_fault,
@@ -9273,7 +9104,6 @@ module arm925t_icache_fsm (
 );
 	reg _sv2v_0;
 	parameter [31:0] CACHE_SIZE = 32'd16384;
-	parameter [31:0] SMALL_SIZE = CACHE_SIZE;
 	parameter [31:0] CACHE_LINE = 32'd16;
 	parameter [31:0] WAYS = 32'd2;
 	input wire i_clk;
@@ -9291,7 +9121,6 @@ module arm925t_icache_fsm (
 	output reg [7:0] o_fsr;
 	output reg [31:0] o_far;
 	output reg o_err2;
-	input wire i_fill_ok;
 	output wire o_fill_pending;
 	output wire o_fill_done;
 	output wire o_fill_fault;
@@ -9305,12 +9134,12 @@ module arm925t_icache_fsm (
 	input wire [(WAYS * 32) - 1:0] i_cache_words;
 	input wire i_cache_word_sel;
 	input wire i_cache_tag_dirty;
-	input wire [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] i_cache_tag;
+	input wire [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] i_cache_tag;
 	input wire i_cache_tag_valid;
 	input wire i_cache_hit;
 	input wire [(WAYS > 1 ? $clog2(WAYS) : 1) - 1:0] i_cache_way;
 	output reg [(WAYS > 1 ? $clog2(WAYS) : 1) - 1:0] o_cache_way;
-	output reg [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] o_cache_tag;
+	output reg [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] o_cache_tag;
 	output reg o_cache_tag_dirty;
 	output reg o_cache_tag_wr_en;
 	output reg [(CACHE_LINE * 8) - 1:0] o_cache_line;
@@ -9554,7 +9383,7 @@ module arm925t_icache_fsm (
 	reg [31:0] din;
 	reg [3:0] ben;
 	reg [(CACHE_LINE * 8) - 1:0] cache_line;
-	reg [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] cache_tag;
+	reg [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] cache_tag;
 	reg [31:0] phy_addr;
 	wire take;
 	wire [$clog2(CACHE_LINE / 4):0] adr_ctr_inc;
@@ -9572,8 +9401,8 @@ module arm925t_icache_fsm (
 	assign beat_inc_ok = {{ADR_PAD {1'd0}}, adr_ctr_inc} <= ((CACHE_LINE / 4) - 1);
 	assign cti_cur = ({{ADR_PAD {1'd0}}, adr_ctr_ff} != ((CACHE_LINE / 4) - 1) ? CTI_BURST : CTI_EOB);
 	assign cti_inc = ({{ADR_PAD {1'd0}}, adr_ctr_inc} != ((CACHE_LINE / 4) - 1) ? CTI_BURST : CTI_EOB);
-	assign wb_adr_cur = {cache_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1], {$clog2(CACHE_LINE) {1'd0}}} + {{ADR_PAD_MINUS_2 {1'd0}}, adr_ctr_ff, 2'd0};
-	assign wb_adr_inc = {cache_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1], {$clog2(CACHE_LINE) {1'd0}}} + {{ADR_PAD_MINUS_2 {1'd0}}, adr_ctr_inc, 2'd0};
+	assign wb_adr_cur = {cache_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1], {$clog2(CACHE_LINE) {1'd0}}} + {{ADR_PAD_MINUS_2 {1'd0}}, adr_ctr_ff, 2'd0};
+	assign wb_adr_inc = {cache_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1], {$clog2(CACHE_LINE) {1'd0}}} + {{ADR_PAD_MINUS_2 {1'd0}}, adr_ctr_inc, 2'd0};
 	wire [$clog2(CACHE_LINE / 4) - 1:0] fetch_word_cur;
 	assign fetch_adr_cur = {phy_addr[31:$clog2(CACHE_LINE)], fetch_word_cur, 2'b00};
 	wire [$clog2(CACHE_LINE / 4) - 1:0] fetch_word_inc;
@@ -9807,16 +9636,14 @@ module arm925t_icache_fsm (
 									o_cache_line = {CACHE_LINE / 4 {i_din}};
 									o_cache_line_ben = ben_comp(i_address[$clog2(CACHE_LINE) - 1:2], i_ben);
 									o_cache_tag_wr_en = 1'd1;
-									o_cache_tag[((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0:0] = i_address[31:$clog2(CACHE_LINE) + $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)];
+									o_cache_tag[((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0:0] = i_address[31:$clog2(CACHE_LINE) + $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)];
 									o_cache_tag_dirty = 1'd1;
-									o_cache_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1] = i_phy_addr[31:$clog2(CACHE_LINE)];
+									o_cache_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1] = i_phy_addr[31:$clog2(CACHE_LINE)];
 									o_address = i_address;
 									o_cache_way = i_cache_way;
 								end
 							default:
-								if (!i_fill_ok)
-									;
-								else if (i_cache_tag_valid && cache_dirty) begin
+								if (i_cache_tag_valid && cache_dirty) begin
 									adr_ctr_nxt = 0;
 									state_nxt = CLEAN_SINGLE;
 								end
@@ -9885,9 +9712,9 @@ module arm925t_icache_fsm (
 					o_wb_cti_nxt = CTI_EOB;
 					state_nxt = IDLE;
 					o_cache_tag_wr_en = 1'd1;
-					o_cache_tag[((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0:0] = cache_tag[((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0:0];
+					o_cache_tag[((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0:0] = cache_tag[((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0:0];
 					o_cache_tag_dirty = 1'd0;
-					o_cache_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1] = cache_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1];
+					o_cache_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1] = cache_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1];
 				end
 			end
 			FETCH_SINGLE: begin
@@ -9940,8 +9767,8 @@ module arm925t_icache_fsm (
 						end
 						o_cache_line_ben = {CACHE_LINE {1'd1}};
 						o_cache_tag_wr_en = 1'd1;
-						o_cache_tag[((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 0:0] = address[31:$clog2(CACHE_LINE) + $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)];
-						o_cache_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1] = phy_addr[31:$clog2(CACHE_LINE)];
+						o_cache_tag[((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 0:0] = address[31:$clog2(CACHE_LINE) + $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)];
+						o_cache_tag[(31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1):((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1] = phy_addr[31:$clog2(CACHE_LINE)];
 						o_cache_tag_dirty = wr;
 					end
 					state_nxt = IDLE;
@@ -10018,7 +9845,6 @@ endmodule
 module arm925t_icache (
 	i_clk,
 	i_reset,
-	i_small,
 	i_stall,
 	i_address_check,
 	i_wr_check,
@@ -10040,9 +9866,7 @@ module arm925t_icache (
 	o_fill_pending,
 	o_fill_done,
 	o_fill_fault,
-	i_fill_ok,
 	i_walk_ok,
-	o_gate,
 	o_dbg_icache,
 	i_mmu_en,
 	i_cache_en,
@@ -10078,7 +9902,6 @@ module arm925t_icache (
 );
 	reg _sv2v_0;
 	parameter [31:0] CACHE_SIZE = 32'd16384;
-	parameter [31:0] SMALL_SIZE = CACHE_SIZE;
 	parameter [31:0] SPAGE_TLB_ENTRIES = 32'd256;
 	parameter [31:0] SPAGE_TLB_WAYS = 32'd2;
 	parameter [31:0] LPAGE_TLB_ENTRIES = 32'd32;
@@ -10089,7 +9912,6 @@ module arm925t_icache (
 	parameter [31:0] CPSR_MODE = 32'd4;
 	input wire i_clk;
 	input wire i_reset;
-	input wire i_small;
 	input wire i_stall;
 	input wire [31:0] i_address_check;
 	input wire i_wr_check;
@@ -10111,9 +9933,7 @@ module arm925t_icache (
 	output wire o_fill_pending;
 	output wire o_fill_done;
 	output wire o_fill_fault;
-	input wire i_fill_ok;
 	input wire i_walk_ok;
-	output wire o_gate;
 	output wire [3:0] o_dbg_icache;
 	input wire i_mmu_en;
 	input wire i_cache_en;
@@ -10345,8 +10165,8 @@ module arm925t_icache (
 	wire [(CACHE_LINE * 8) - 1:0] cf_cache_line;
 	wire [CACHE_LINE - 1:0] cf_cache_line_ben;
 	wire cf_cache_tag_wr_en;
-	reg [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] tr_cache_tag;
-	wire [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] cf_cache_tag;
+	reg [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] tr_cache_tag;
+	wire [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] cf_cache_tag;
 	reg tr_cache_tag_valid;
 	reg tr_cache_hit;
 	reg [(WAYS > 1 ? $clog2(WAYS) : 1) - 1:0] tr_cache_way;
@@ -10359,7 +10179,7 @@ module arm925t_icache (
 	wire raw_cache_tag_valid;
 	wire raw_cache_hit;
 	wire raw_cache_tag_dirty;
-	wire [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((SMALL_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] raw_cache_tag;
+	wire [((31 - $clog2(CACHE_LINE)) + (((31 - $clog2(CACHE_LINE)) - $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) + 1)) + 0:0] raw_cache_tag;
 	wire [(WAYS > 1 ? $clog2(WAYS) : 1) - 1:0] raw_cache_way;
 	wire cf_cache_clean_req;
 	wire cf_cache_inv_req;
@@ -10379,7 +10199,6 @@ module arm925t_icache (
 	assign unused = |{wb_err[1]};
 	arm925t_icache_fsm #(
 		.CACHE_SIZE(CACHE_SIZE),
-		.SMALL_SIZE(SMALL_SIZE),
 		.CACHE_LINE(CACHE_LINE),
 		.WAYS(WAYS)
 	) u_cache_fsm(
@@ -10429,7 +10248,6 @@ module arm925t_icache (
 		.i_busy(tlb_busy),
 		.o_err2(o_err2),
 		.o_fill_pending(o_fill_pending),
-		.i_fill_ok(i_fill_ok),
 		.o_fill_done(o_fill_done),
 		.o_fill_fault(o_fill_fault),
 		.o_dbg_icache(o_dbg_icache[1:0]),
@@ -10460,7 +10278,6 @@ module arm925t_icache (
 	localparam [(sv2v_uu_u_cache_tag_ram_WAYS > 1 ? $clog2(sv2v_uu_u_cache_tag_ram_WAYS) : 1) - 1:0] sv2v_uu_u_cache_tag_ram_ext_i_line_way_0 = 1'sb0;
 	arm925t_cache_tag_ram #(
 		.CACHE_SIZE(CACHE_SIZE),
-		.SMALL_SIZE(SMALL_SIZE),
 		.CACHE_LINE(CACHE_LINE),
 		.WAYS(WAYS),
 		.TRACK_DIRTY(1'b0),
@@ -10472,7 +10289,6 @@ module arm925t_icache (
 		.i_accepted_address(32'd0),
 		.i_accepted_way(sv2v_uu_u_cache_tag_ram_ext_i_accepted_way_0),
 		.i_reset(i_reset),
-		.i_small(i_small),
 		.i_address_nxt(i_address_nxt),
 		.i_address(cache_address),
 		.i_lookup_address(i_address_check),
@@ -10528,7 +10344,6 @@ module arm925t_icache (
 		.i_wb_ack(wb_ack[1])
 	);
 	assign o_data_early = (raw_cache_word_sel ? raw_cache_words[(WAYS > 1 ? 1 : 0) * 32+:32] : raw_cache_words[0+:32]);
-	assign o_gate = (((idle && i_cache_en) && tlb_cacheable) && !i_cache_inv_req) && !i_cache_clean_req;
 	assign o_hit = ((((idle && i_cache_en) && tlb_cacheable) && tr_cache_hit) && !tlb_busy) && !tlb_fault;
 	generate
 		if (1) begin : g_short_response
@@ -10571,7 +10386,6 @@ module arm925t_icache (
 		.i_baddr(i_baddr),
 		.i_mmu_en(i_mmu_en),
 		.i_inv(i_tlb_inv),
-		.i_limit(i_small),
 		.i_walk_ok(i_walk_ok),
 		.o_phy_addr(tlb_phy_addr),
 		.o_fsr(tlb_fsr),
@@ -11992,7 +11806,6 @@ module arm925t_store_queue (
 	output wire [31:0] o_data_nxt;
 	output wire [3:0] o_ben_nxt;
 	localparam integer DEPTH = 1 << AW;
-	localparam integer FULL = 13;
 	(* ramstyle = "MLAB, no_rw_check" *) reg [67:0] entries [0:DEPTH - 1];
 	reg [AW - 1:0] head;
 	reg [AW - 1:0] tail;
@@ -12023,7 +11836,7 @@ module arm925t_store_queue (
 		end
 		else begin
 			count <= count_nxt;
-			o_full <= count_nxt >= FULL[AW:0];
+			o_full <= count_nxt == DEPTH;
 			if (i_push) begin
 				entries[tail] <= {i_address, i_data, i_ben};
 				tail <= tail + 1'b1;
@@ -12063,9 +11876,6 @@ module arm925t_tlb_buffer (
 	i_wdata,
 	i_wen,
 	i_inv,
-	i_drop,
-	i_drop_addr,
-	o_dropped,
 	i_raddr,
 	i_waddr,
 	o_rdata_pre,
@@ -12082,9 +11892,6 @@ module arm925t_tlb_buffer (
 	input wire [WIDTH - 1:0] i_wdata;
 	input wire i_wen;
 	input wire i_inv;
-	input wire i_drop;
-	input wire [$clog2(DEPTH) - 1:0] i_drop_addr;
-	output wire o_dropped;
 	input wire [$clog2(DEPTH) - 1:0] i_raddr;
 	input wire [$clog2(DEPTH) - 1:0] i_waddr;
 	output wire [WIDTH - 1:0] o_rdata_pre;
@@ -12119,14 +11926,13 @@ module arm925t_tlb_buffer (
 			) u_gen(
 				.i_clk(i_clk),
 				.i_clken(en),
-				.i_wr_en(i_wen || i_drop),
-				.i_wr_data({i_wen, gen}),
-				.i_wr_addr((i_wen ? i_waddr : i_drop_addr)),
+				.i_wr_en(i_wen),
+				.i_wr_data({1'b1, gen}),
+				.i_wr_addr(i_waddr),
 				.i_rd_addr(i_raddr),
 				.o_rd_data_pre(),
 				.o_rd_data(gen_q)
 			);
-			assign o_dropped = (en && i_drop) && !i_wen;
 			always @(posedge i_clk) begin
 				if (i_reset || i_inv)
 					gen <= gen + 1'd1;
@@ -13100,7 +12906,6 @@ module arm925t_tlb (
 	i_baddr,
 	i_mmu_en,
 	i_inv,
-	i_limit,
 	i_walk_ok,
 	o_phy_addr,
 	o_fsr,
@@ -13148,7 +12953,6 @@ module arm925t_tlb (
 	input wire [31:0] i_baddr;
 	input wire i_mmu_en;
 	input wire i_inv;
-	input wire i_limit;
 	input wire i_walk_ok;
 	output wire [31:0] o_phy_addr;
 	output wire [7:0] o_fsr;
@@ -13388,18 +13192,6 @@ module arm925t_tlb (
 		answered_q <= i_access_done;
 	end
 	wire walk_go = CHECK_WALK || (((walk_ok_q1 && walk_ok_q2) && !answered_q) && i_access);
-	wire setlb_drop;
-	wire lptlb_drop;
-	wire fptlb_drop;
-	wire setlb_dropped;
-	wire lptlb_dropped;
-	wire fptlb_dropped;
-	wire [SPAGE_TLB_WAYS - 1:0] sptlb_drop;
-	wire [SPAGE_TLB_WAYS - 1:0] sptlb_dropped;
-	wire [$clog2(SECTION_TLB_ENTRIES) - 1:0] setlb_drop_row;
-	wire [$clog2(LPAGE_TLB_ENTRIES) - 1:0] lptlb_drop_row;
-	wire [$clog2(SPAGE_TLB_ENTRIES) - 1:0] sptlb_drop_row;
-	wire [$clog2(FPAGE_TLB_ENTRIES) - 1:0] fptlb_drop_row;
 	wire [7:0] fsr;
 	wire [31:0] far;
 	wire cacheable;
@@ -13502,9 +13294,6 @@ module arm925t_tlb (
 		.i_wdata(setlb_wdata),
 		.i_wen(setlb_wen),
 		.i_inv(i_inv | !i_mmu_en),
-		.i_drop(setlb_drop),
-		.i_drop_addr(setlb_drop_row),
-		.o_dropped(setlb_dropped),
 		.i_raddr(i_address_nxt[(20 + $clog2(SECTION_TLB_ENTRIES)) - 1:20]),
 		.i_waddr(tlb_address[(20 + $clog2(SECTION_TLB_ENTRIES)) - 1:20]),
 		.o_rdata(setlb_rdata),
@@ -13523,9 +13312,6 @@ module arm925t_tlb (
 		.i_wdata(lptlb_wdata),
 		.i_wen(lptlb_wen),
 		.i_inv(i_inv | !i_mmu_en),
-		.i_drop(lptlb_drop),
-		.i_drop_addr(lptlb_drop_row),
-		.o_dropped(lptlb_dropped),
 		.i_raddr(i_address_nxt[(16 + $clog2(LPAGE_TLB_ENTRIES)) - 1:16]),
 		.i_waddr(tlb_address[(16 + $clog2(LPAGE_TLB_ENTRIES)) - 1:16]),
 		.o_rdata(lptlb_rdata),
@@ -13598,9 +13384,6 @@ module arm925t_tlb (
 				.i_wdata(sptlb_wdata),
 				.i_wen(sptlb_wen_way[w]),
 				.i_inv(i_inv | !i_mmu_en),
-				.i_drop(sptlb_drop[w]),
-				.i_drop_addr(sptlb_drop_row),
-				.o_dropped(sptlb_dropped[w]),
 				.i_raddr(i_address_nxt[(12 + $clog2(SPAGE_TLB_ENTRIES)) - 1:12]),
 				.i_waddr(tlb_address[(12 + $clog2(SPAGE_TLB_ENTRIES)) - 1:12]),
 				.o_rdata(sptlb_rdata[w * (56 - $clog2(SPAGE_TLB_ENTRIES))+:56 - $clog2(SPAGE_TLB_ENTRIES)]),
@@ -13621,9 +13404,6 @@ module arm925t_tlb (
 		.i_wdata(fptlb_wdata),
 		.i_wen(fptlb_wen),
 		.i_inv(i_inv | !i_mmu_en),
-		.i_drop(fptlb_drop),
-		.i_drop_addr(fptlb_drop_row),
-		.o_dropped(fptlb_dropped),
 		.i_raddr(i_address_nxt[(10 + $clog2(FPAGE_TLB_ENTRIES)) - 1:10]),
 		.i_waddr(tlb_address[(10 + $clog2(FPAGE_TLB_ENTRIES)) - 1:10]),
 		.o_rdata(fptlb_rdata),
@@ -13730,160 +13510,6 @@ module arm925t_tlb (
 		else if (!i_hold)
 			check_stale <= (CHECK_WALK && read_other) && (i_rd_check || i_wr_check);
 	assign o_busy = fsm_busy || (((check_stale || !walk_go) && walk) && i_mmu_en);
-	localparam [31:0] T64_IDX_W = $clog2(max(SECTION_TLB_ENTRIES, LPAGE_TLB_ENTRIES, SPAGE_TLB_ENTRIES, FPAGE_TLB_ENTRIES));
-	localparam [31:0] T64_WAY_W = (SPAGE_TLB_WAYS > 1 ? $clog2(SPAGE_TLB_WAYS) : 32'd1);
-	localparam [31:0] T64_LOC_W = (2 + T64_WAY_W) + T64_IDX_W;
-	localparam [1:0] T64_SE = 2'd0;
-	localparam [1:0] T64_LP = 2'd1;
-	localparam [1:0] T64_SP = 2'd2;
-	localparam [1:0] T64_FP = 2'd3;
-	wire t64_flush = ((i_reset || i_inv) || !i_mmu_en) || !i_limit;
-	wire t64_inst = ((setlb_wen || lptlb_wen) || sptlb_wen) || fptlb_wen;
-	wire [1:0] t64_inst_buf = (setlb_wen ? T64_SE : (lptlb_wen ? T64_LP : (sptlb_wen ? T64_SP : T64_FP)));
-	function automatic [T64_IDX_W - 1:0] sv2v_cast_063D2;
-		input reg [T64_IDX_W - 1:0] inp;
-		sv2v_cast_063D2 = inp;
-	endfunction
-	wire [T64_IDX_W - 1:0] t64_inst_row = (setlb_wen ? sv2v_cast_063D2(tlb_address[(20 + $clog2(SECTION_TLB_ENTRIES)) - 1:20]) : (lptlb_wen ? sv2v_cast_063D2(tlb_address[(16 + $clog2(LPAGE_TLB_ENTRIES)) - 1:16]) : (sptlb_wen ? sv2v_cast_063D2(tlb_address[(12 + $clog2(SPAGE_TLB_ENTRIES)) - 1:12]) : sv2v_cast_063D2(tlb_address[(10 + $clog2(FPAGE_TLB_ENTRIES)) - 1:10]))));
-	wire [T64_WAY_W - 1:0] t64_inst_way = (sptlb_wen ? sp_way[T64_WAY_W - 1:0] : {T64_WAY_W * 1 {1'sb0}});
-	reg t64_seq;
-	reg [T64_LOC_W - 1:0] t64_loc;
-	reg [5:0] t64_old;
-	reg [5:0] t64_cand;
-	reg [6:0] t64_fill;
-	reg [15:0] t64_rnd;
-	reg t64_drop;
-	reg [T64_LOC_W - 1:0] t64_drop_loc;
-	wire [5:0] t64_so_se;
-	wire [5:0] t64_so_lp;
-	wire [5:0] t64_so_fp;
-	wire [(SPAGE_TLB_WAYS * 6) - 1:0] t64_so_sp;
-	wire [5:0] t64_slot;
-	wire t64_take;
-	wire [1:0] t64_loc_buf = t64_loc[T64_LOC_W - 1-:2];
-	wire [T64_WAY_W - 1:0] t64_loc_way = t64_loc[T64_IDX_W+:T64_WAY_W];
-	wire [T64_IDX_W - 1:0] t64_loc_row = t64_loc[T64_IDX_W - 1:0];
-	arm925t_ram #(
-		.WIDTH(6),
-		.DEPTH(SECTION_TLB_ENTRIES),
-		.SHORT_RAW(1'b1)
-	) u_t64_se(
-		.i_clk(i_clk),
-		.i_clken(1'b1),
-		.i_wr_en(t64_take && (t64_loc_buf == T64_SE)),
-		.i_wr_data(t64_slot),
-		.i_wr_addr(t64_loc_row[$clog2(SECTION_TLB_ENTRIES) - 1:0]),
-		.i_rd_addr(tlb_address[(20 + $clog2(SECTION_TLB_ENTRIES)) - 1:20]),
-		.o_rd_data_pre(),
-		.o_rd_data(t64_so_se)
-	);
-	arm925t_ram #(
-		.WIDTH(6),
-		.DEPTH(LPAGE_TLB_ENTRIES),
-		.SHORT_RAW(1'b1)
-	) u_t64_lp(
-		.i_clk(i_clk),
-		.i_clken(1'b1),
-		.i_wr_en(t64_take && (t64_loc_buf == T64_LP)),
-		.i_wr_data(t64_slot),
-		.i_wr_addr(t64_loc_row[$clog2(LPAGE_TLB_ENTRIES) - 1:0]),
-		.i_rd_addr(tlb_address[(16 + $clog2(LPAGE_TLB_ENTRIES)) - 1:16]),
-		.o_rd_data_pre(),
-		.o_rd_data(t64_so_lp)
-	);
-	arm925t_ram #(
-		.WIDTH(6),
-		.DEPTH(FPAGE_TLB_ENTRIES),
-		.SHORT_RAW(1'b1)
-	) u_t64_fp(
-		.i_clk(i_clk),
-		.i_clken(1'b1),
-		.i_wr_en(t64_take && (t64_loc_buf == T64_FP)),
-		.i_wr_data(t64_slot),
-		.i_wr_addr(t64_loc_row[$clog2(FPAGE_TLB_ENTRIES) - 1:0]),
-		.i_rd_addr(tlb_address[(10 + $clog2(FPAGE_TLB_ENTRIES)) - 1:10]),
-		.o_rd_data_pre(),
-		.o_rd_data(t64_so_fp)
-	);
-	genvar _gv_w_5;
-	function automatic signed [T64_WAY_W - 1:0] sv2v_cast_95F25_signed;
-		input reg signed [T64_WAY_W - 1:0] inp;
-		sv2v_cast_95F25_signed = inp;
-	endfunction
-	generate
-		for (_gv_w_5 = 0; _gv_w_5 < SPAGE_TLB_WAYS; _gv_w_5 = _gv_w_5 + 1) begin : l_t64_sp
-			localparam w = _gv_w_5;
-			arm925t_ram #(
-				.WIDTH(6),
-				.DEPTH(SPAGE_TLB_ENTRIES),
-				.SHORT_RAW(1'b1)
-			) u_t64_sp(
-				.i_clk(i_clk),
-				.i_clken(1'b1),
-				.i_wr_en((t64_take && (t64_loc_buf == T64_SP)) && (t64_loc_way == sv2v_cast_95F25_signed(w))),
-				.i_wr_data(t64_slot),
-				.i_wr_addr(t64_loc_row[$clog2(SPAGE_TLB_ENTRIES) - 1:0]),
-				.i_rd_addr(tlb_address[(12 + $clog2(SPAGE_TLB_ENTRIES)) - 1:12]),
-				.o_rd_data_pre(),
-				.o_rd_data(t64_so_sp[w * 6+:6])
-			);
-		end
-	endgenerate
-	(* ramstyle = "MLAB, no_rw_check" *) reg [T64_LOC_W - 1:0] t64_dir_old [0:63];
-	(* ramstyle = "MLAB, no_rw_check" *) reg [T64_LOC_W - 1:0] t64_dir_cand [0:63];
-	wire [T64_LOC_W - 1:0] t64_old_loc = t64_dir_old[t64_old];
-	wire [T64_LOC_W - 1:0] t64_cand_loc = t64_dir_cand[t64_cand];
-	wire t64_live = ({1'b0, t64_old} < t64_fill) && (t64_old_loc == t64_loc);
-	wire t64_full = t64_fill[6];
-	wire t64_evict = (t64_take && t64_full) && (t64_cand_loc != t64_loc);
-	assign t64_take = t64_seq && !t64_live;
-	assign t64_slot = (t64_full ? t64_cand : t64_fill[5:0]);
-	wire t64_dropped = ((setlb_dropped || lptlb_dropped) || fptlb_dropped) || |sptlb_dropped;
-	always @(posedge i_clk) begin
-		t64_rnd <= {t64_rnd[0], t64_rnd[15:1]} ^ (t64_rnd[0] ? 16'h3400 : 16'h0000);
-		t64_seq <= t64_inst;
-		if (t64_inst) begin
-			t64_loc <= {t64_inst_buf, t64_inst_way, t64_inst_row};
-			t64_old <= (setlb_wen ? t64_so_se : (lptlb_wen ? t64_so_lp : (sptlb_wen ? t64_so_sp[sp_way[T64_WAY_W - 1:0] * 6+:6] : t64_so_fp)));
-			t64_cand <= t64_rnd[5:0];
-		end
-		if (t64_take) begin
-			t64_dir_old[t64_slot] <= t64_loc;
-			t64_dir_cand[t64_slot] <= t64_loc;
-			if (!t64_full)
-				t64_fill <= t64_fill + 7'd1;
-		end
-		if (t64_evict) begin
-			t64_drop <= 1'd1;
-			t64_drop_loc <= t64_cand_loc;
-		end
-		else if (t64_dropped)
-			t64_drop <= 1'd0;
-		if (t64_flush) begin
-			t64_seq <= 1'd0;
-			t64_fill <= 1'sb0;
-			t64_drop <= 1'd0;
-		end
-		if (i_reset)
-			t64_rnd <= 16'hace1;
-	end
-	wire [1:0] t64_drop_buf = t64_drop_loc[T64_LOC_W - 1-:2];
-	wire [T64_WAY_W - 1:0] t64_drop_way = t64_drop_loc[T64_IDX_W+:T64_WAY_W];
-	wire [T64_IDX_W - 1:0] t64_drop_row = t64_drop_loc[T64_IDX_W - 1:0];
-	assign setlb_drop = t64_drop && (t64_drop_buf == T64_SE);
-	assign lptlb_drop = t64_drop && (t64_drop_buf == T64_LP);
-	assign fptlb_drop = t64_drop && (t64_drop_buf == T64_FP);
-	genvar _gv_w_6;
-	generate
-		for (_gv_w_6 = 0; _gv_w_6 < SPAGE_TLB_WAYS; _gv_w_6 = _gv_w_6 + 1) begin : l_t64_drop
-			localparam w = _gv_w_6;
-			assign sptlb_drop[w] = (t64_drop && (t64_drop_buf == T64_SP)) && (t64_drop_way == sv2v_cast_95F25_signed(w));
-		end
-	endgenerate
-	assign setlb_drop_row = t64_drop_row[$clog2(SECTION_TLB_ENTRIES) - 1:0];
-	assign lptlb_drop_row = t64_drop_row[$clog2(LPAGE_TLB_ENTRIES) - 1:0];
-	assign sptlb_drop_row = t64_drop_row[$clog2(SPAGE_TLB_ENTRIES) - 1:0];
-	assign fptlb_drop_row = t64_drop_row[$clog2(FPAGE_TLB_ENTRIES) - 1:0];
 endmodule
 module arm925t_top (
 	o_dbg_pc,
@@ -13911,7 +13537,6 @@ module arm925t_top (
 	o_dbg_d_rdata,
 	i_clk,
 	i_reset,
-	i_small_caches,
 	i_irq,
 	i_fiq,
 	o_wb_cyc,
@@ -13938,7 +13563,6 @@ module arm925t_top (
 	parameter [31:0] DATA_SPAGE_TLB_WAYS = 32'd2;
 	parameter [31:0] DATA_FPAGE_TLB_ENTRIES = 32'd64;
 	parameter [31:0] DATA_CACHE_SIZE = 32'd8192;
-	parameter [31:0] DATA_CACHE_SMALL = DATA_CACHE_SIZE;
 	parameter [31:0] DATA_CACHE_LINE = 32'd16;
 	parameter [31:0] DATA_CACHE_WAYS = 32'd2;
 	parameter [31:0] CODE_SECTION_TLB_ENTRIES = 32'd64;
@@ -13947,7 +13571,6 @@ module arm925t_top (
 	parameter [31:0] CODE_SPAGE_TLB_WAYS = 32'd2;
 	parameter [31:0] CODE_FPAGE_TLB_ENTRIES = 32'd64;
 	parameter [31:0] CODE_CACHE_SIZE = 32'd16384;
-	parameter [31:0] CODE_CACHE_SMALL = CODE_CACHE_SIZE;
 	parameter [31:0] CODE_CACHE_LINE = 32'd16;
 	parameter [31:0] CODE_CACHE_WAYS = 32'd2;
 	parameter [31:0] CP15_ID = 32'h54029252;
@@ -13977,7 +13600,6 @@ module arm925t_top (
 	output wire [31:0] o_dbg_d_rdata;
 	input wire i_clk;
 	input wire i_reset;
-	input wire i_small_caches;
 	input wire i_irq;
 	input wire i_fiq;
 	output wire o_wb_cyc;
@@ -14422,14 +14044,11 @@ module arm925t_top (
 	wire icache_err2;
 	wire arm9_data_stall;
 	wire data_fill_busy;
-	wire data_post_full;
 	wire [31:0] ic_data_early;
 	wire ic_hit;
 	wire icache_fill_pending;
 	wire icache_fill_done;
 	wire icache_fill_fault;
-	wire instr_fill_ok;
-	wire icache_gate;
 	wire instr_walk_ok;
 	wire cpu_dwe_check;
 	wire cpu_dre_check;
@@ -14471,7 +14090,6 @@ module arm925t_top (
 		.CP15_ID(CP15_ID),
 		.CP15_CTYPE(CP15_CTYPE)
 	) u_core(
-		.i_account(i_small_caches),
 		.o_dbg_wb_valid(o_dbg_wb_valid),
 		.o_dbg_wfi(o_dbg_wfi),
 		.o_dbg_wb_dvalid(o_dbg_wb_dvalid),
@@ -14487,12 +14105,9 @@ module arm925t_top (
 		.o_dbg_wb_cpsr_nxt(o_dbg_wb_cpsr_nxt),
 		.o_dbg_stall(o_dbg_stall),
 		.o_dbg_fetch(dbg_fetch),
-		.o_instr_fill_ok(instr_fill_ok),
-		.i_icache_gate(icache_gate),
 		.o_instr_walk_ok(instr_walk_ok),
 		.o_data_stall(arm9_data_stall),
 		.i_data_fill_busy(data_fill_busy),
-		.i_data_post_full(data_post_full),
 		.i_clk(i_clk),
 		.i_reset(s_reset),
 		.o_instr_wb_adr(cpu_iaddr),
@@ -14624,7 +14239,6 @@ module arm925t_top (
 	);
 	arm925t_dcache #(
 		.CACHE_SIZE(DATA_CACHE_SIZE),
-		.SMALL_SIZE(DATA_CACHE_SMALL),
 		.SPAGE_TLB_ENTRIES(DATA_SPAGE_TLB_ENTRIES),
 		.SPAGE_TLB_WAYS(DATA_SPAGE_TLB_WAYS),
 		.LPAGE_TLB_ENTRIES(DATA_LPAGE_TLB_ENTRIES),
@@ -14639,9 +14253,7 @@ module arm925t_top (
 		.i_clk(i_clk),
 		.i_stall(arm9_data_stall),
 		.o_fill_busy(data_fill_busy),
-		.o_post_full(data_post_full),
 		.i_reset(s_reset),
-		.i_small(i_small_caches),
 		.i_address(cpu_daddr),
 		.i_address_nxt(cpu_daddr_nxt),
 		.i_address_check(cpu_daddr_check),
@@ -14723,7 +14335,6 @@ module arm925t_top (
 	);
 	arm925t_icache #(
 		.CACHE_SIZE(CODE_CACHE_SIZE),
-		.SMALL_SIZE(CODE_CACHE_SMALL),
 		.SPAGE_TLB_ENTRIES(CODE_SPAGE_TLB_ENTRIES),
 		.SPAGE_TLB_WAYS(CODE_SPAGE_TLB_WAYS),
 		.LPAGE_TLB_ENTRIES(CODE_LPAGE_TLB_ENTRIES),
@@ -14735,7 +14346,6 @@ module arm925t_top (
 		.i_clk(i_clk),
 		.i_stall(code_stall),
 		.i_reset(s_reset),
-		.i_small(i_small_caches),
 		.i_address(cpu_iaddr & 32'hfffffffc),
 		.i_address_nxt(cpu_iaddr_nxt & 32'hfffffffc),
 		.i_address_check(cpu_iaddr_check & 32'hfffffffc),
@@ -14766,9 +14376,7 @@ module arm925t_top (
 		.o_dbg_icache(dbg_icache),
 		.o_err2(icache_err2),
 		.o_fill_pending(icache_fill_pending),
-		.i_fill_ok(instr_fill_ok),
 		.i_walk_ok(instr_walk_ok),
-		.o_gate(icache_gate),
 		.o_fill_done(icache_fill_done),
 		.o_fill_fault(icache_fill_fault),
 		.o_wb_stb(),

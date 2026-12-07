@@ -127,7 +127,6 @@ input  logic                             i_dcache_writeback_busy,
 
 input logic                              i_fiq,                  // FIQ signal.
 input logic                              i_irq,                  // IRQ signal.
-input logic                              i_account,              // ACCOUNT: the ARM9's cycle counts (arm925t_execute)
 
 // ---------------------------------------------------
 // Wishbone instruction access ports.
@@ -163,7 +162,6 @@ output logic      [CPSR_MODE:0]           o_mem_cpsr,
 output logic                             o_code_stall,
 output logic                             o_data_stall,
 input logic                              i_data_fill_busy,
-input logic                              i_data_post_full,       // ACCOUNT: the write buffer takes no store
 input logic                              i_data_fill_busy_nxt,   // REQ_FF
 // The D-cache kept the waiting request's lookups through the end of the
 // fill: in the clock the fill has ended (i_data_fill_kept; its next value
@@ -233,10 +231,6 @@ output  logic [31:0]                     o_dbg_wb_cpsr_nxt,
 // got wrong) and the writeback's (an exception, a CP15 fence).
 output  logic [7:0]                      o_dbg_stall,
 output logic [1:0] o_dbg_fetch,
-// FILL_GATE: the I-cache may start a line fill; a lookup it leaves
-// unanswered now is a miss
-output logic o_instr_fill_ok,
-input logic i_icache_gate,
 output logic o_instr_walk_ok     // WALK_GATE
 
 );
@@ -262,43 +256,7 @@ output logic o_instr_walk_ok     // WALK_GATE
     logic d_waw,a_waw,a_may_flag;
     logic d_link_call,a_link_call;   // LINK_CALL (arm925t_decode)
     logic d_late_shift;              // LATE_SHIFT (arm925t_decode)
-    logic [1:0] d_use_load;
-    // ACCOUNT (arm925t_execute): the clocks the phone's CPU would wait for
-    // memory as this one does: W's request unanswered (a miss, a walk, an
-    // uncached access, a store the full write buffer cannot take), a line
-    // being filled, the fetch waiting for its cache. Not every clock W is
-    // held: the reloads behind a hold and a wait for anything else are the
-    // pipeline's own time, but for the reload that brings a store to W while
-    // the write buffer is full: that store waits for the buffer on the
-    // phone too, from the store before it on. A register: the count is a
-    // clock late, not short.
-    (* dont_retime *) logic mem_wait;
-    logic reload_store;
-    // FILL_GATE. This pipeline fetches up to a dozen instructions ahead of
-    // execute, the ARM9 two. A fetch that missed started its line fill at
-    // once, also when an instruction ahead of it then jumped away: a jump
-    // the predictor had not seen cost a fill of the line behind it (16
-    // clocks at the phone's pace, and a line of the cache) before its
-    // target could be fetched. The phone fills that line only when the
-    // jump is one of the last two words of its line (QDProbe's two sleds:
-    // 40.6 clocks a stub against 20.6; this CPU 42.5 for both on the
-    // board, 2026-12-04). With the ARM9's cycle counts a fill starts when
-    // the missing word is what the ARM9 would be fetching: no more than
-    // two instructions between the fetch and the end of A. Until then the
-    // I-cache leaves the lookup unanswered, and a redirect takes it away.
-    // The wait is the pipeline's own time (the instructions ahead are
-    // executing), not memory's. After 255 clocks the fill starts anyway.
-    logic [3:0] f_ahead;
-    logic [7:0] gate_wait;
-    wire few_ahead=({1'b0,f_ahead}+{4'd0,a_a_valid})<=5'd2;
-    assign o_instr_fill_ok=!i_account||few_ahead||gate_wait==8'hFF;
-    wire fill_gated=i_icache_gate&&!o_instr_fill_ok;
-    always_ff @(posedge i_clk)
-        if(i_reset||o_instr_fill_ok||!o_dbg_fetch[1])gate_wait<=0;
-        else gate_wait<=gate_wait+1'b1;
-    always_ff @(posedge i_clk)
-        mem_wait<=!i_reset&&((request&&!request_done)||i_data_fill_busy||(o_dbg_fetch[1]&&!fill_gated)||
-            (i_data_post_full&&reload_store));
+    logic [3:0] f_ahead;             // instructions between the fetch and execute (WALK_GATE)
     logic [3:0][1:0][1:0] d_forward_match;
     logic [3:0][4:0] d_forward_grant;
     logic [1:0][1:0] forward_write;
@@ -858,7 +816,6 @@ output logic o_instr_walk_ok     // WALK_GATE
     // REG_DONE: a non-fast acknowledge waits in late_done for one clock;
     // the request is withdrawn from the cache in that clock.
     assign request=request_live&&!late_done;
-    assign reload_store=(memory_state==RELOAD0||memory_state==RELOAD1)&&m.valid&&m.memory&&m.store;
     wire ack_now=request&&i_data_ack_fast;
     assign request_done=ack_now||late_done;
     assign resp_err=(late_done?late_err:ack_now&&i_data_err_fast);
@@ -1095,7 +1052,7 @@ output logic o_instr_walk_ok     // WALK_GATE
     //   readers may take the word, the departing line's current data.
     wire w_load_hit=w_hit_candidate&&i_data_short_hit&&i_data_short_trust;
     arm925t_front_decode #(.RESET_VECTOR(RESET_VECTOR)) u_front_decode (
-        .i_w_load_hit(w_load_hit),.o_self_dep(d_self_dep),.o_waw(d_waw),.i_flags(a_flags),.i_a_may_flag(a_may_flag),.o_use_load(d_use_load),.o_link_call(d_link_call),.o_late_shift(d_late_shift),.o_pending(d_pending),.o_writes(d_writes),.o_early(d_early),.i_forward_tag(mw_tag),.i_advance_tag(advance_tag),.i_forward_advance(forward_advance),
+        .i_w_load_hit(w_load_hit),.o_self_dep(d_self_dep),.o_waw(d_waw),.i_flags(a_flags),.i_a_may_flag(a_may_flag),.o_link_call(d_link_call),.o_late_shift(d_late_shift),.o_pending(d_pending),.o_writes(d_writes),.o_early(d_early),.i_forward_tag(mw_tag),.i_advance_tag(advance_tag),.i_forward_advance(forward_advance),
         .i_forward_load(forward_load),.o_forward_grant(d_forward_grant),.i_forward_write(forward_write),.o_forward_match(d_forward_match),.i_clk(i_clk),
         .i_return_next_valid(return_next_valid),.i_return_next_tag(w.dest[0]),.o_return_match(d_return_match),
         .i_reset(i_reset),
@@ -1185,7 +1142,7 @@ output logic o_instr_walk_ok     // WALK_GATE
     arm925t_execute u_execute (
         .i_pending(d_pending),.i_admit(backend_ready),.i_load_wait(d_load_wait),
         .i_load_owner({w.load_writer,m.load_writer}),.i_next_load_owner(forward_load),
-        .i_load_hit(w_hit_candidate&&i_data_short_hit),.i_load_trust(i_data_short_trust),.i_self_dep(d_self_dep),.i_waw(d_waw),.o_a_waw(a_waw),.i_link_call(d_link_call),.o_a_link_call(a_link_call),.i_late_shift(d_late_shift),.o_a_may_flag(a_may_flag),.i_account(i_account),.i_mem_wait(mem_wait),.i_use_load(d_use_load),
+        .i_load_hit(w_hit_candidate&&i_data_short_hit),.i_load_trust(i_data_short_trust),.i_self_dep(d_self_dep),.i_waw(d_waw),.o_a_waw(a_waw),.i_link_call(d_link_call),.o_a_link_call(a_link_call),.i_late_shift(d_late_shift),.o_a_may_flag(a_may_flag),
         .i_return_select(i_dc_reg_idx),.i_return_data(operand_return_data),
         .i_return_next_valid(return_next_valid),.i_return_next_tag(w.dest[0]),
         .i_return_ready(return_ready),.i_return_s_match(d_return_match),.i_forward_grant(d_forward_grant),.i_forward_match(d_forward_match),.i_next_tag(mw_tag),.i_advance_tag(advance_tag),.i_next_advance(forward_advance),

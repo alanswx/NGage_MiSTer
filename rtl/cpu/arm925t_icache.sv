@@ -27,7 +27,6 @@
 module arm925t_icache #( // INSTRUCTION CACHE
 
 parameter [31:0] CACHE_SIZE             = 32'd16384,
-parameter [31:0] SMALL_SIZE             = CACHE_SIZE, // ARM925T: the cache it is while i_small (arm925t_cache_tag_ram).
 parameter [31:0] SPAGE_TLB_ENTRIES      = 32'd256,
 parameter [31:0] SPAGE_TLB_WAYS         = 32'd2,   // ARM925T: ways of the small-page TLB (arm925t_tlb).
 parameter [31:0] LPAGE_TLB_ENTRIES      = 32'd32,
@@ -43,7 +42,6 @@ parameter [31:0] CPSR_MODE              = 32'd4
 // Clock and reset.
 input   logic            i_clk,
 input   logic            i_reset,
-input   logic            i_small,        // ARM925T: behave as SMALL_SIZE; changes only under reset
 
 // RAM stall.
 input   logic            i_stall,
@@ -74,9 +72,7 @@ output  logic [7:0]      o_fsr,
 output  logic [31:0]     o_far,
 output  logic            o_err2,
 output  logic            o_fill_pending, o_fill_done, o_fill_fault,
-input   logic            i_fill_ok,     // ARM925T, FILL_GATE (arm925t_core)
 input   logic            i_walk_ok,     // ARM925T, WALK_GATE (arm925t_core): the tables may be walked for this fetch
-output  logic            o_gate,        // ... a lookup left unanswered now is a miss the gate may hold
 // [0] demand completion, [1] demand wait, [2] wait selected onto this
 // wrapper's bus, [3] I-TLB walk beat (ACK or ERR).
 output  logic [3:0]      o_dbg_icache,
@@ -169,7 +165,7 @@ assign wb_cti[2] = CTI_EOB;
 assign unused = |{wb_err[1]};
 
 // Basic cache FSM - serves as manager 0.
-arm925t_icache_fsm #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE_LINE(CACHE_LINE), .WAYS(WAYS)) u_cache_fsm (
+arm925t_icache_fsm #(.CACHE_SIZE(CACHE_SIZE), .CACHE_LINE(CACHE_LINE), .WAYS(WAYS)) u_cache_fsm (
         .i_clk                  (i_clk),
         .i_reset                (i_reset),
         .i_address              (i_address),
@@ -216,7 +212,6 @@ arm925t_icache_fsm #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE_LI
         .i_busy                 (tlb_busy),
         .o_err2                 (o_err2),
         .o_fill_pending         (o_fill_pending),
-        .i_fill_ok              (i_fill_ok),
         .o_fill_done            (o_fill_done),
         .o_fill_fault           (o_fill_fault),
         .o_dbg_icache           (o_dbg_icache[1:0]),
@@ -250,14 +245,13 @@ arm925t_icache_fsm #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE_LI
 // Cache Tag RAM - As a manager - this performs cache clean - manager 1.
 // ARM925T: the cache and the TLB are read together, then registers compare/selection.
 // Valid flags by sixteen sets, as in the D-cache (arm925t_cache_tag_ram's VALID_GROUP).
-arm925t_cache_tag_ram #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE_LINE(CACHE_LINE), .WAYS(WAYS), .TRACK_DIRTY(1'b0),
+arm925t_cache_tag_ram #(.CACHE_SIZE(CACHE_SIZE), .CACHE_LINE(CACHE_LINE), .WAYS(WAYS), .TRACK_DIRTY(1'b0),
                    .VALID_GROUP(32'd16), .VICTIM_RANDOM(1'b1)) u_cache_tag_ram     (
         .i_clk                  (i_clk),
         .i_accepted_hit         (1'b0),
         .i_accepted_address     (32'd0),
         .i_accepted_way         ('0),
         .i_reset                (i_reset),
-        .i_small                (i_small),
         .i_address_nxt          (i_address_nxt),
         .i_address              (cache_address),
         .i_lookup_address       (i_address_check),
@@ -327,11 +321,6 @@ arm925t_cache_tag_ram #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE
 // on the permission-check edge, without changing the shared compare logic.
 // Misses and uncached responses continue through the FSM's normal response.
 assign o_data_early = raw_cache_word_sel ? raw_cache_words[(WAYS > 1) ? 1 : 0] : raw_cache_words[0];
-// ARM925T, FILL_GATE: idle with a cacheable lookup and no maintenance
-// asked. Without an answer in such a clock the lookup is a miss (a hit, a
-// fault and a busy TLB are answered), so the core knows the wait for the
-// gate from an uncached fetch's first clock.
-assign o_gate = idle && i_cache_en && tlb_cacheable && !i_cache_inv_req && !i_cache_clean_req;
 assign o_hit = idle && i_cache_en && tlb_cacheable &&
                tr_cache_hit && !tlb_busy && !tlb_fault;
 generate if (1) begin : g_short_response
@@ -378,7 +367,6 @@ u_tlb (
         .i_baddr        (i_baddr),
         .i_mmu_en       (i_mmu_en),
         .i_inv          (i_tlb_inv),
-        .i_limit        (i_small),      // ARM925T: the phone's 64 entries with the phone's caches
         .i_walk_ok      (i_walk_ok),
         .o_phy_addr     (tlb_phy_addr),
         .o_fsr          (tlb_fsr),

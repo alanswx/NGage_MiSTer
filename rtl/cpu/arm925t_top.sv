@@ -67,7 +67,6 @@ parameter logic [31:0] DATA_SPAGE_TLB_ENTRIES   =  32'd256,   // Small page TLB 
 parameter logic [31:0] DATA_SPAGE_TLB_WAYS      =  32'd2,     // ARM925T: small page TLB ways, each of that many entries.
 parameter logic [31:0] DATA_FPAGE_TLB_ENTRIES   =  32'd64,   // Tiny page TLB entries.
 parameter logic [31:0] DATA_CACHE_SIZE          =  32'd8192, // Cache size in bytes.
-parameter logic [31:0] DATA_CACHE_SMALL         =  DATA_CACHE_SIZE, // ARM925T: the cache it is while i_small_caches.
 parameter logic [31:0] DATA_CACHE_LINE          =  32'd16,   // Cache line size in bytes.
 parameter logic [31:0] DATA_CACHE_WAYS          =  32'd2,    // ARM925T: 1 or 2.
 
@@ -80,7 +79,6 @@ parameter logic [31:0] CODE_SPAGE_TLB_ENTRIES   =  32'd256,   // Small page TLB 
 parameter logic [31:0] CODE_SPAGE_TLB_WAYS      =  32'd2,     // ARM925T: small page TLB ways.
 parameter logic [31:0] CODE_FPAGE_TLB_ENTRIES   =  32'd64,   // Fine page TLB entries.
 parameter logic [31:0] CODE_CACHE_SIZE          =  32'd16384, // Cache size in bytes.
-parameter logic [31:0] CODE_CACHE_SMALL         =  CODE_CACHE_SIZE, // ARM925T: the cache it is while i_small_caches.
 parameter logic [31:0] CODE_CACHE_LINE          =  32'd16,   // Ccahe line size in bytes.
 parameter logic [31:0] CODE_CACHE_WAYS          =  32'd2,    // ARM925T: 1 or 2.
 
@@ -125,10 +123,6 @@ parameter logic [31:0] CP15_CTYPE   = 32'h05109149  // c0 cache type (0: made fr
 
         input   logic            i_clk,
         input   logic            i_reset,
-
-        // ARM925T: the caches behave as CODE_CACHE_SMALL and DATA_CACHE_SMALL
-        // (arm925t_cache_tag_ram). It may change only under reset.
-        input   logic            i_small_caches,
 
         // ---------------------------------------
         // Interrupts.
@@ -243,11 +237,10 @@ logic [5:0] dc_lock_owner_hold, dc_lock_owner_advance;
 logic dc_lock_owner_move;
 logic [31:0]     dc_reg_data;
 logic            icache_err2, dcache_err2;
-logic arm9_data_stall, data_fill_busy, data_post_full;
+logic arm9_data_stall, data_fill_busy;
 logic [31:0] ic_data_early;
 logic ic_hit;
 logic            icache_fill_pending, icache_fill_done, icache_fill_fault;
-logic            instr_fill_ok, icache_gate;   // FILL_GATE
 logic            instr_walk_ok;                // WALK_GATE
 logic            cpu_dwe_check, cpu_dre_check;
 logic            s_reset, s_fiq, s_irq;
@@ -291,8 +284,6 @@ arm925t_core #(
         .CP15_CTYPE(CP15_CTYPE)
 ) u_core
 (
-.i_account              (i_small_caches),   // ARM925T: the phone's cycle counts go with the phone's caches
-
 // ARM925T: debug trace taps.
 .o_dbg_wb_valid         (o_dbg_wb_valid),
 .o_dbg_wfi              (o_dbg_wfi),
@@ -309,14 +300,11 @@ arm925t_core #(
 .o_dbg_wb_cpsr_nxt      (o_dbg_wb_cpsr_nxt),
 .o_dbg_stall            (o_dbg_stall),
 .o_dbg_fetch            (dbg_fetch),
-.o_instr_fill_ok        (instr_fill_ok),
-.i_icache_gate          (icache_gate),
 .o_instr_walk_ok        (instr_walk_ok),
 
 // Clock and reset.
 .o_data_stall           (arm9_data_stall),
 .i_data_fill_busy       (data_fill_busy),
-.i_data_post_full       (data_post_full),
 .i_clk                  (i_clk),
 .i_reset                (s_reset),
 
@@ -481,7 +469,6 @@ arm925t_core #(
 
 arm925t_dcache #(
         .CACHE_SIZE(DATA_CACHE_SIZE),
-        .SMALL_SIZE(DATA_CACHE_SMALL),
         .SPAGE_TLB_ENTRIES(DATA_SPAGE_TLB_ENTRIES),
         .SPAGE_TLB_WAYS(DATA_SPAGE_TLB_WAYS),
         .LPAGE_TLB_ENTRIES(DATA_LPAGE_TLB_ENTRIES),
@@ -497,9 +484,7 @@ u_data_cache (
 .i_clk                  (i_clk),
 .i_stall                (arm9_data_stall),
 .o_fill_busy            (data_fill_busy),
-.o_post_full            (data_post_full),
 .i_reset                (s_reset),
-.i_small                (i_small_caches),
 .i_address              (cpu_daddr      ),
 .i_address_nxt          (cpu_daddr_nxt  ),
 .i_address_check        (cpu_daddr_check),
@@ -588,7 +573,6 @@ u_data_cache (
 
 arm925t_icache #(
 .CACHE_SIZE(CODE_CACHE_SIZE),
-.SMALL_SIZE(CODE_CACHE_SMALL),
 .SPAGE_TLB_ENTRIES(CODE_SPAGE_TLB_ENTRIES),
 .SPAGE_TLB_WAYS(CODE_SPAGE_TLB_WAYS),
 .LPAGE_TLB_ENTRIES(CODE_LPAGE_TLB_ENTRIES),
@@ -601,7 +585,6 @@ u_code_cache (
 .i_clk              (i_clk),
 .i_stall            (code_stall),
 .i_reset            (s_reset),
-.i_small            (i_small_caches),
 
 .i_address          ((cpu_iaddr     & 32'hFFFF_FFFC)  ), // Cut off lower 2 bits.
 .i_address_nxt      ((cpu_iaddr_nxt & 32'hFFFF_FFFC)  ), // Cut off lower 2 bits.
@@ -643,9 +626,7 @@ u_code_cache (
 .o_dbg_icache      (dbg_icache),
 .o_err2            (icache_err2),
 .o_fill_pending    (icache_fill_pending),
-.i_fill_ok         (instr_fill_ok),
 .i_walk_ok         (instr_walk_ok),
-.o_gate            (icache_gate),
 .o_fill_done       (icache_fill_done),
 .o_fill_fault      (icache_fill_fault),
 

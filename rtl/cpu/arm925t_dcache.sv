@@ -27,7 +27,6 @@
 
 module arm925t_dcache #(
 parameter logic [31:0] CACHE_SIZE             = 32'd8192,
-parameter logic [31:0] SMALL_SIZE             = CACHE_SIZE, // ARM925T: the cache it is while i_small (arm925t_cache_tag_ram).
 parameter logic [31:0] SPAGE_TLB_ENTRIES      = 32'd256,
 parameter logic [31:0] SPAGE_TLB_WAYS         = 32'd2,   // ARM925T: ways of the small-page TLB (arm925t_tlb).
 parameter logic [31:0] LPAGE_TLB_ENTRIES      = 32'd32,
@@ -44,12 +43,10 @@ parameter logic [31:0] CPSR_MODE              = 32'd4
 // Clock and reset.
 input   logic            i_clk,
 input   logic            i_reset,
-input   logic            i_small,        // ARM925T: behave as SMALL_SIZE; changes only under reset
 
 // RAM stall.
 input   logic            i_stall,
 output  logic            o_fill_busy,
-output  logic            o_post_full,   // ARM925T: the write buffer takes no store (the core's cycle count)
 
 // Signals to check (Provide 1 cycle before TLB+cache access).
 input   logic   [31:0]   i_address_check,
@@ -203,7 +200,6 @@ logic                            fill_busy;
 logic [3:0]                      cf_dbg_dcache;
 logic                            clean_line_event;
 assign o_fill_busy = fill_busy;
-assign o_post_full = post_full;
 assign o_short_data = tr_cache_word;
 assign o_short_hit = tr_cache_hit && tlb_hit_ok_short;
 // ARM925T: during a fill, the line it evicts keeps its tag until UNLOCK_REG
@@ -213,10 +209,6 @@ assign o_short_hit = tr_cache_hit && tlb_hit_ok_short;
 assign o_short_trust = live_trust;
 localparam integer SET_W = $clog2(CACHE_SIZE / WAYS / CACHE_LINE);
 localparam integer LINE_W = $clog2(CACHE_LINE);
-// ARM925T: the set index bits of the cache in use (arm925t_cache_tag_ram).
-logic [SET_W-1:0] set_mask;
-assign set_mask = (SMALL_SIZE < CACHE_SIZE && i_small) ? SET_W'(SMALL_SIZE / WAYS / CACHE_LINE - 32'd1) :
-                                                         SET_W'(CACHE_SIZE / WAYS / CACHE_LINE - 32'd1);
 logic [31:0]                     lookup_address;
 
 // ARM925T: the RAMs look up what the CPU presents, in every clock. While a
@@ -238,7 +230,7 @@ assign wb_cti[2] = CTI_EOB;
 assign unused = |{wb_err[1]};
 
 // Basic cache FSM - serves as manager 0.
-arm925t_dcache_fsm #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE_LINE(CACHE_LINE), 
+arm925t_dcache_fsm #(.CACHE_SIZE(CACHE_SIZE), .CACHE_LINE(CACHE_LINE), 
                  .EXT_ABORT_FS(EXT_ABORT_FS), .WAYS(WAYS) ) u_cache_fsm (
         .i_clk                  (i_clk),
         .i_reset                (i_reset),
@@ -371,14 +363,13 @@ arm925t_store_queue u_post (
 // for index maintenance. The tag manager visits all physical set colours.
 // Valid flags by sixteen sets: the lookup address comes late from execute,
 // and a flag's read multiplexer stands between it and the RAMs' read edge.
-arm925t_cache_tag_ram #(.CACHE_SIZE(CACHE_SIZE), .SMALL_SIZE(SMALL_SIZE), .CACHE_LINE(CACHE_LINE), .WAYS(WAYS),
+arm925t_cache_tag_ram #(.CACHE_SIZE(CACHE_SIZE), .CACHE_LINE(CACHE_LINE), .WAYS(WAYS),
                    .REG_COLLISION(1'b1),
                    .ACCEPTED_HIT_UPDATE(1'b1),
                    .VALID_GROUP(32'd16),
                    .INDEX_SIZE((WAYS == 2 && CACHE_SIZE > 8192) ? 32'd8192 : CACHE_SIZE)) u_cache_tag_ram (
         .i_clk                  (i_clk),
         .i_reset                (i_reset),
-        .i_small                (i_small),
         .i_address_nxt          (lookup_address),
         .i_address              (cache_address),
         .i_lookup_address       (compare_address),            // ARM925T
@@ -454,7 +445,7 @@ assign compare_address = i_address_check;
 assign cache_write_way = live_lookup ? tr_cache_way : cf_cache_way;
 assign ram_write = !live_lookup || tr_cache_hit;
 assign forward_store = live_lookup && cf_cache_tag_wr_en && tr_cache_hit &&
-                       !( |((compare_address[LINE_W +: SET_W] ^ cache_address[LINE_W +: SET_W]) & set_mask) );
+                       compare_address[LINE_W +: SET_W] == cache_address[LINE_W +: SET_W];
 assign forward_victim = forward_store &&
                        raw_cache_tag[`ARM925T_CACHE_TAG__TAG] == cf_cache_tag[`ARM925T_CACHE_TAG__TAG];
 // The RAM's collision register covers the E lookup sampled on this write
@@ -549,7 +540,6 @@ u_tlb (
         .i_baddr        (i_baddr),
         .i_mmu_en       (i_mmu_en),
         .i_inv          (i_tlb_inv),
-        .i_limit        (i_small),      // ARM925T: the phone's 64 entries with the phone's caches
         .i_walk_ok      (1'b1),         // ARM925T: WALK_GATE is the instruction side's
         .o_phy_addr     (tlb_phy_addr),
         .o_fsr          (tlb_fsr),

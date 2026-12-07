@@ -29,7 +29,6 @@
 
 module arm925t_icache_fsm   #(
         parameter logic [31:0] CACHE_SIZE    = 32'd16384,  // Bytes.
-        parameter logic [31:0] SMALL_SIZE    = CACHE_SIZE, // ARM925T: the tags' geometry (arm925t_defines.svh).
         parameter logic [31:0] CACHE_LINE    = 32'd16,
         parameter logic [31:0] WAYS          = 32'd2      // ARM925T: ways (arm925t_cache_tag_ram).
 )
@@ -61,7 +60,6 @@ output  logic     [31:0]            o_far,
 output  logic                       o_err2,
 // ARM925T: words with pending=1 must not execute until done resolves fault.
 // A first-beat no-late-error guarantee permits pending=0 during a demand fill.
-input   logic                       i_fill_ok,        // ARM925T, FILL_GATE (arm925t_core): a miss may start its fill
 output  logic                       o_fill_pending,
 output  logic                       o_fill_done,
 output  logic                       o_fill_fault,
@@ -573,13 +571,7 @@ begin:blk1
                                                 // ARM925T: hold the lookup; the fill buffer
                                                 // will answer it without a PC replay.
 
-                                                if ( !i_fill_ok )
-                                                begin
-                                                        // ARM925T, FILL_GATE: the lookup stays
-                                                        // unanswered; the core says when the fill
-                                                        // may start, or redirects the fetch.
-                                                end
-                                                else if ( i_cache_tag_valid && cache_dirty )
+                                                if ( i_cache_tag_valid && cache_dirty )
                                                 begin
                                                         // Set up counter
                                                         adr_ctr_nxt = 0;

@@ -60,13 +60,6 @@ module arm925t_execute  (
     output logic o_a_waw,
     // COND_TRIM (arm925t_decode): the record in A can still write the flags.
     output logic o_a_may_flag,
-    // ACCOUNT: the ARM9's cycle counts. i_account: on (the phone's caches
-    // are chosen). i_use_load: the S record reads the register the
-    // instruction ahead of it loaded (1 a word, 2 a byte or halfword).
-    // i_mem_wait: the phone's CPU would be waiting for memory in this
-    // clock as this one is (a line fill, a walk, W held by the cache).
-    input logic i_account,i_mem_wait,
-    input logic [1:0] i_use_load,
     input logic i_link_call,          // LINK_CALL (arm925t_decode): behind "mov lr, pc"
     output logic o_a_link_call,
     // LATE_SHIFT (arm925t_decode): the S record is a plain shift; its Rm
@@ -171,8 +164,7 @@ module arm925t_execute  (
         logic [3:0][1:0][1:0] late;
         logic [3:0][5:0] tag;
         logic [3:0] late_used,pending;
-        logic self_dep,waw,reg_shift;
-        logic [1:0] use_load;
+        logic self_dep,waw;
         logic link_call;
         logic late_shift;
         logic [4:0] late_rot;              // LATE_SHIFT: the rotation (the amount, negated for LSL)
@@ -403,80 +395,14 @@ module arm925t_execute  (
     assign o_ready_payload=i_admit&&space&&!i_load_wait&&!(|(s_wait&i_early))&&!o_shift_wait;
     assign o_ready=o_ready_payload&&!i_flush&&!o_redirect;
     assign accept=i_valid&&o_ready;
-    assign o_valid=a_valid&&!(|a_wait)&&!product_phase&&!mac_phase&&!i_flush&&!o_redirect&&!throttle;
+    assign o_valid=a_valid&&!(|a_wait)&&!product_phase&&!mac_phase&&!i_flush&&!o_redirect;
     assign finish=o_valid&&i_ready;
     assign o_a_valid=a_valid;
     assign o_a_waw=a.waw;
     assign o_a_link_call=a.link_call;
-    // ACCOUNT: this pipeline is quicker than the ARM9 at most things (a
-    // predicted branch a clock where the ARM9 takes three, a multiply two
-    // whatever its operand) and slower at a few (a redirect). The phone's
-    // timing is the ARM9's. Every instruction that finishes A is charged
-    // what it costs there, and the next may not finish while clocks are
-    // still owed: `owed` goes up by an instruction's cost and down by one
-    // a clock, and A waits while it is above zero. Where the pipeline is
-    // the slower one the count goes below zero and what follows runs
-    // freely until it is made up (to OWED_FLOOR clocks, 39 us: a stretch
-    // of redirects is made up by the code behind it, a long wait is not
-    // followed by a long run ahead). Clocks in which
-    // the phone's CPU would be waiting for memory as this one is are not
-    // counted: the memory bus keeps the phone's pace itself (upp_bus).
-    //
-    // The costs are the ARM9TDMI's as QDProbe read them on the phone: 1;
-    // a data operation with a register-specified shift 2; any taken
-    // branch 3 (a data operation that writes the PC too); a load into the
-    // PC 5; a multiply 2 + m and a long one 3 + m, m the multiplier's
-    // significant bytes (1 to 4; sign bytes do not count but for the
-    // unsigned long ones); a block transfer a clock a word, a load one
-    // more, three more with the PC; SWI and an undefined instruction 3;
-    // an instruction whose condition fails 1. An instruction that reads
-    // the register the instruction ahead loaded pays the interlock: 1
-    // more, 2 behind a byte or halfword load; not behind a load whose
-    // condition failed (the firmware's copy routine has pairs of ldrb and
-    // strb by condition, and the phone's time for it has no interlock for
-    // the pairs that fail).
-    localparam logic signed [13:0] OWED_FLOOR=-14'sd4096;
-    (* dont_retime *) logic signed [13:0] owed;
-    (* dont_retime *) logic throttle;
-    logic [4:0] cost;
-    logic [2:0] mul_m;
-    (* dont_retime *) logic loaded;   // the instruction that finished last was a load that was carried out
-    wire mul_signed=!(a.kind==MULL&&!a.ins[22]);
-    always_comb begin
-        if(special_a[31:8]==24'd0||(mul_signed&&special_a[31:8]==24'hffffff))mul_m=3'd1;
-        else if(special_a[31:16]==16'd0||(mul_signed&&special_a[31:16]==16'hffff))mul_m=3'd2;
-        else if(special_a[31:24]==8'd0||(mul_signed&&special_a[31:24]==8'hff))mul_m=3'd3;
-        else mul_m=3'd4;
-        cost=5'd1;
-        if(!a.fault)begin
-            if(!condition_pass)begin
-                // one cycle for the instruction: the words of a block
-                // transfer issued ahead of its last cost nothing
-                if(a.kind==BLOCK&&!a.last)cost=5'd0;
-            end else case(a.kind)
-                DP:cost=5'd1+{4'd0,a.reg_shift}+((a.writes[0]&&a.dest[0]==15)?5'd2:5'd0);
-                BR,BX,SUFFIX:cost=5'd3;
-                MEM:if(a.ins[20]&&a.dest[0]==15)cost=5'd5;
-                BLOCK:cost=5'd1+((a.last&&a.ins[20])?5'd1:5'd0)+((a.last&&a.ins[20]&&a.dest[0]==15)?5'd3:5'd0)+
-                    ((a.first&&a.last&&!a.ins[20])?5'd1:5'd0);
-                MUL:cost=5'd2+{2'd0,mul_m};
-                MULL:cost=5'd3+{2'd0,mul_m};
-                SWI,UND:cost=5'd3;
-                default:;
-            endcase
-            if(a.first&&loaded)cost=cost+{3'd0,a.use_load};
-        end
-    end
-    wire signed [13:0] owed_run=(i_mem_wait||owed==OWED_FLOOR)?owed:owed-14'sd1;
-    wire signed [13:0] owed_next=finish?owed_run+$signed({9'd0,cost}):owed_run;
-    always_ff @(posedge i_clk) begin
-        if(i_reset||!i_account)begin owed<=0;throttle<=0;end
-        else begin owed<=owed_next;throttle<=owed_next>14'sd0;end
-        if(finish&&a.last)loaded<=(a.kind==MEM||a.kind==BLOCK)&&a.ins[20]&&condition_pass&&!a.fault;
-    end
     assign o_a_may_flag=a_valid&&(((a.kind==DP||a.kind==MUL||a.kind==MULL)&&a.set_flags)||a.kind==MSR||a.kind==CP);
     assign o_a_can_finish=finish;
-    assign o_a_can_finish_nohit=a_valid&&!(|a_wait_nohit)&&!product_phase&&!mac_phase&&!i_flush&&!o_redirect&&!throttle&&i_ready;
+    assign o_a_can_finish_nohit=a_valid&&!(|a_wait_nohit)&&!product_phase&&!mac_phase&&!i_flush&&!o_redirect&&i_ready;
     wire [1:0] writes_lanes={i_kind==MULL||i_kind==MEM||i_kind==BLOCK,
         i_kind==DP||i_kind==MRS||i_kind==MUL||i_kind==MULL||i_kind==BR||i_kind==PREFIX||i_kind==SUFFIX};
     assign planned_writes=i_writes&writes_lanes;
@@ -689,7 +615,7 @@ module arm925t_execute  (
                 a.thumb<=i_thumb;a.fault<=i_fault;a.first<=i_first;a.last<=i_last;
                 a.direct<=i_direct;a.predicted<=i_predicted;a.match_taken<=i_match_taken;
                 a.match_fallthrough<=i_match_fallthrough;a.pred_hit<=i_pred_hit;a.pred_state<=i_pred_state;a.ras_pointer<=i_ras_pointer;a.ras_count<=i_ras_count;
-                a.spsr_tag<=i_tag[2];a.self_dep<=i_self_dep;a.waw<=i_waw;a.reg_shift<=i_reg_shift;a.use_load<=i_use_load;a.link_call<=i_link_call;
+                a.spsr_tag<=i_tag[2];a.self_dep<=i_self_dep;a.waw<=i_waw;a.link_call<=i_link_call;
                 a.late_shift<=i_late_shift;a.late_rot<=(i_instruction[6:5]==2'd0) ? 5'(-i_instruction[11:7]) : i_instruction[11:7];
                 a.late_keep<=late_keep_of(i_instruction[6:5],i_instruction[11:7]);a.dest<=i_dest;a.writes<=planned_writes;a.left<=operand[0];a.right<=shifted;
                 a.store_data<=operand[3];a.special<=operand[2];a.cpsr_read<=tag_psr[2];
