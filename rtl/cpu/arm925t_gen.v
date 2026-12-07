@@ -1455,8 +1455,8 @@ module arm925t_cache_tag_ram (
 			line_mode_ff <= line_mode_nxt;
 			line_hit_ff <= line_hit_nxt;
 			line_done_ff <= line_done_nxt;
-			state_is_idle_ff <= state_nxt == 13'b0000000000001;
-			state_is_idle_w_ff <= state_nxt == 13'b0000000000001;
+			state_is_idle_ff <= state_nxt[0];
+			state_is_idle_w_ff <= state_nxt[0];
 			state_ff <= state_nxt;
 		end
 	assign rd_set = (state_ff == 13'b0000000000001 ? i_address_nxt[($clog2(CACHE_LINE) + $clog2((CACHE_SIZE / WAYS) / CACHE_LINE)) - 1:$clog2(CACHE_LINE)] & set_mask : rd_flat_ff[SET_W - 1:0]);

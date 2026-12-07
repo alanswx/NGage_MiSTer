@@ -999,8 +999,10 @@ begin
                 line_mode_ff            <= line_mode_nxt;
                 line_hit_ff             <= line_hit_nxt;
                 line_done_ff            <= line_done_nxt;
-                state_is_idle_ff        <= (state_nxt == IDLE);
-                state_is_idle_w_ff      <= (state_nxt == IDLE);
+                // The state is one-hot and IDLE is bit 0: the bit is the
+                // compare, without the 13-bit equality behind state_nxt.
+                state_is_idle_ff        <= state_nxt[0];
+                state_is_idle_w_ff      <= state_nxt[0];
 
                 // STATE
                 state_ff                <= state_nxt;
