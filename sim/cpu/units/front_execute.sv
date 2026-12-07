@@ -172,7 +172,7 @@ module arm925t_front_execute #(
     logic [3:0][31:0] rf_value;
     always_comb for(int n=0;n<4;n++)rf_value[n]=(rf_tag[n]<6'd40) ? model_rf[rf_tag[n]] : 32'd0;
     arm925t_front_decode #(.RESET_VECTOR(RESET_VECTOR)) u_front_decode (
-        .i_serial_continue(1'b1),.o_dbg_fetch(),
+        .i_serial_continue(1'b1),.o_dbg_fetch(),.o_ahead(),
         .i_rf_value(rf_value),.o_rf_tag(rf_tag),.i_load_tag('0),.i_w_load_hit(1'b0),.o_pending(),.i_load_valid('0),.i_load_speculate('0),.i_next_load_tag('0),.i_next_load_valid('0),.o_load_wait(),
         .o_writes(d_writes),.o_early(d_early),.i_forward_tag(forward_tag),.i_advance_tag('0),.i_forward_advance(1'b0),.i_forward_write(forward_write),
         .i_forward_load('0),.o_forward_grant(d_forward_grant),.o_forward_match(d_forward_match),.i_clk(i_clk),

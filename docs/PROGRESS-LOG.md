@@ -12677,3 +12677,18 @@ day number made over the two clocks after; the date written is the same.
 
 **Ten seeds for a pull request** (5, 6, 7, 9, 13, 20, 30, 40, 50, 80),
 in place of four and of sweeps beside them.
+
+**No walk for a fetch that is not executed** (WALK_GATE, from branch
+`accuracy`, where it was found and tested on 2026-12-05). The fetch runs
+ahead through predicted branches and returns, and the I-TLB's tables were
+walked for a fetch the program never makes: the entry stayed for whatever
+the address mapped to then. EKA1 invalidates the D-TLB alone when it
+moves a process's data, so such an entry could send a later fetch into
+another process's memory (SPMark04's FillRate closed with KERN-EXEC 3 on
+a trial build). The I-TLB walks only for the next instruction to execute
+(docs/CPU.md). With it comes the one-line change it was tested beside: an
+install makes the registered check stale on the instruction side as on
+the data side, so no second walk follows every install. The count of
+instructions between the fetch and execute, which the gate asks for, is
+new in fetch and decode. Test `arm9_itlb_spec_rtl`.
+

@@ -63,6 +63,9 @@ input   logic                    i_inv,
 // ----------------------------------------------------------------------------
 
 input   logic                    i_walk,
+// ARM925T, WALK_GATE (arm925t_core): a walk may start. A miss that may not
+// start one is still a miss for a failed walk's response below.
+input   logic                     i_walk_go,
 input   logic    [7:0]           i_fsr,
 input   logic    [31:0]          i_far,
 input   logic                    i_cacheable,
@@ -188,7 +191,7 @@ assign o_phy_addr = i_phy_addr;
 assign o_cacheable = i_cacheable;
 
 // Key conditions.
-assign walk        = state_ff[IDLE] & i_mmu_en & i_idle &  i_walk;
+assign walk        = state_ff[IDLE] & i_mmu_en & i_idle &  i_walk & i_walk_go;
 assign examine_fsr = (state_ff[IDLE] || state_ff[TRANSLATION_FAULT]) & i_mmu_en & i_idle & ~i_walk;
 
 // Busy when going to walk or walking.
@@ -290,7 +293,7 @@ begin
                 wb_sel_nxt      = 0;
 
                 state_nxt =
-                ( i_mmu_en && i_idle && i_walk ) ? // Prepare to access PTEs.
+                ( i_mmu_en && i_idle && i_walk && i_walk_go ) ? // Prepare to access PTEs.
                 'd1 << PRE_FETCH_L1_DESC_0       :
                 state_ff;
         end

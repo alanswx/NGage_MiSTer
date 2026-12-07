@@ -229,7 +229,8 @@ output  logic [31:0]                     o_dbg_wb_cpsr_nxt,
 // issue, shifter and decode stalls, the ALU's flush (a branch the predictor
 // got wrong) and the writeback's (an exception, a CP15 fence).
 output  logic [7:0]                      o_dbg_stall,
-output logic [1:0] o_dbg_fetch
+output logic [1:0] o_dbg_fetch,
+output logic o_instr_walk_ok     // WALK_GATE: the I-TLB may walk for the fetch
 
 );
 
@@ -751,6 +752,41 @@ output logic [1:0] o_dbg_fetch
     // the M/W short-response register. Retire it once here; W's registered
     // recovery owns any redirect. Miss/hold/retry/SWP still use LOAD_RETURN.
     wire fast_pc_hit=w_pc_load&&i_data_short_hit&&!w_waited;
+    // WALK_GATE. The I-TLB's tables are walked only for a fetch that is
+    // the next instruction to execute: nothing in the fetch queue, in
+    // decode, in A, M, the skid record or W (a redirect comes in the clock
+    // its instruction is still in A or W, and takes the fetch away). The
+    // TLB registers this and asks it of two clocks running, with no fetch
+    // answered since (arm925t_tlb). The ARM9 fetches two instructions
+    // behind the one it executes, in a straight line; this pipeline
+    // fetches a dozen ahead and through predicted branches and returns,
+    // and a prediction that is out of date sends a fetch to an address
+    // the program does not go to. If the I-TLB had no entry for it the
+    // tables were walked and an entry installed for whatever the address
+    // mapped to at that moment. EKA1 moves a process's data chunks in and
+    // out of one range of addresses at every change of process and
+    // invalidates the D-TLB alone, because no program fetches from
+    // another's data: such an entry stayed. SPMark04's FillRate runs code
+    // it has written into its heap, and a predicted return into that code
+    // while another process was in, with the page's entry out of the
+    // I-TLB, had it fetch the other process's memory when it came back
+    // (KERN-EXEC 3 on the board on 2026-12-05, in a build whose TLBs held
+    // 64 entries a side; with these larger TLBs the page's own entry is
+    // nearly always still there and no walk is made, but the fault is the
+    // same). A wrong-path fetch that needs a walk now waits like any fetch
+    // whose walk is not finished, and the redirect takes it away.
+    //
+    // Instructions that stand in the queue or in decode with nothing in
+    // A, M or W for 255 clocks are waiting for the fetch itself (the first
+    // half of a Thumb BL whose second half is on the next page): the walk
+    // is made then.
+    logic [3:0] f_ahead;             // instructions between the fetch and execute
+    logic [7:0] walk_wait;
+    wire back_empty=!a_a_valid&&!m.valid&&!skid.valid&&!w.valid;
+    assign o_instr_walk_ok=back_empty&&(f_ahead==4'd0||walk_wait==8'hFF);
+    always_ff @(posedge i_clk)
+        if(i_reset||!back_empty||f_ahead==4'd0)walk_wait<=0;
+        else if(walk_wait!=8'hFF)walk_wait<=walk_wait+1'b1;
     assign defer_load=request_done&&!retry&&!resp_err&&!w.store&&((w.dest[0]==15&&!fast_pc_hit)||w.kind==SWP);
     assign load_data=(memory_state==LOAD_RETURN||swap_write)?saved_load:fast_pc_hit?i_data_short_data:resp_dat;
     // A retiring PC load either owns its saved deferred word or is a
@@ -1003,7 +1039,7 @@ output logic [1:0] o_dbg_fetch
         .o_address_check(f_address_check),
         .o_address(f_address),
         .o_request(o_instr_wb_stb),
-        .o_stall(o_code_stall),.o_dbg_fetch(o_dbg_fetch)
+        .o_stall(o_code_stall),.o_dbg_fetch(o_dbg_fetch),.o_ahead(f_ahead)
     );
     arm925t_execute u_execute (
         .i_pending(d_pending),.i_admit(backend_ready),.i_load_wait(d_load_wait),

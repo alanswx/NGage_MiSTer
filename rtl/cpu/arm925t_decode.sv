@@ -111,6 +111,7 @@ module arm925t_decode  (
     output logic [3:0] o_ras_count,
     output logic o_hazard,
     // All redirect fields are registers at the D2/S edge. Older i_flush wins.
+    output logic [2:0] o_held,   // WALK_GATE (arm925t_core): instructions in decode's queue, D2 and its output
     output logic o_redirect, o_redirect_thumb,
     output logic [31:0] o_redirect_target, o_redirect_link,
     output logic [2:0] o_redirect_pointer,
@@ -760,6 +761,7 @@ module arm925t_decode  (
                 (admitted.kind==K_BL_SUFFIX||admitted.p.ins[24]?2'd1:2'd0);
         end
     end
+    assign o_held={1'b0,count}+{2'd0,d2_valid}+{2'd0,out_valid};
     assign o_valid=out_valid;assign o_pc=issued.p.pc;assign o_instruction=issued.p.ins;
     assign o_mode=issued.p.mode;assign o_raw=issued.p.raw;
     assign o_pc_base=issued.p.pc_base;assign o_next_pc=issued.p.next_pc;

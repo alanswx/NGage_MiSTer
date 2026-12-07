@@ -98,6 +98,12 @@ input   logic            i_idle,
 input   logic            i_access_done,
 input   logic            i_access,
 
+// ARM925T, WALK_GATE (arm925t_core): nothing stands between the fetch and
+// the end of the pipeline, so a walk for the request is a walk for the
+// next instruction to execute. The instruction side walks only then; a
+// miss waits meanwhile as it does while a walk runs (the TLB is busy).
+input   logic            i_walk_ok,
+
 // Wishbone memory interface - Needs to go through some OR gates.
 output logic             o_wb_stb_nxt,
 output logic             o_wb_cyc_nxt,
@@ -132,6 +138,25 @@ logic                            fptlb_ren, fptlb_ren_pre, fptlb_wen;
 logic                            walk;
 logic [31:0]                     walk_va;
 logic                            fsm_busy, check_stale;
+// ARM925T, WALK_GATE: a walk may start. On the instruction side only for
+// the request itself: the check also runs for the address behind it while
+// a request is replayed, and a walk for that one is a walk for a fetch
+// that may never be made.
+//
+// i_walk_ok comes from the far end of the pipeline, and what a walk's start
+// feeds (busy, the cache's answer, the fetch) is among the core's slowest
+// paths, so it is used from registers here: empty in the last two clocks
+// and no fetch answered in the last one. Nothing but an answered fetch
+// puts an instruction into the pipeline, so it is still empty now.
+logic                            walk_ok_q1, walk_ok_q2, answered_q;
+always_ff @ ( posedge i_clk )
+begin
+        walk_ok_q1 <= i_walk_ok;
+        walk_ok_q2 <= walk_ok_q1;
+        answered_q <= i_access_done;
+end
+wire                             walk_go = CHECK_WALK ||
+                                           (walk_ok_q1 && walk_ok_q2 && !answered_q && i_access);
 logic [7:0]                      fsr;
 logic [31:0]                     far;
 logic                            cacheable;
@@ -494,6 +519,7 @@ arm925t_tlb_fsm #(
 .i_baddr        (i_baddr),
 .i_address      (CHECK_WALK ? walk_va : i_address),
 .i_walk         (walk && !check_stale),
+.i_walk_go      (walk_go),
 .i_fsr          (fsr),
 .i_far          (far),
 .i_cacheable    (cacheable),
@@ -548,15 +574,21 @@ arm925t_tlb_fsm #(
 // ARM925T: passed straight on, like o_cacheable through arm925t_tlb_fsm.
 assign o_wt = wt;
 
-// ARM925T, CHECK_WALK: an install or consumed fault makes the registered
+// ARM925T: an install makes the registered check stale until it registers
+// again (at the next edge without i_hold): the check registered in the
+// install's clock was made with the entry from before. No walk starts on
+// a stale check, and the TLB stays busy. On both sides since 2026-12-07;
+// until then the instruction side started a second walk behind every
+// install, for the next fetch address: two walks a miss.
+// With CHECK_WALK (the data side): an install or consumed fault makes the registered
 // check stale until it registers again (at the next edge without i_hold).
 // In particular, a consumed abort must not restart its old miss check.
 always_ff @(posedge i_clk)
-        if (i_reset || !CHECK_WALK) check_stale <= 1'b0;
-        else if (setlb_wen || sptlb_wen || lptlb_wen || fptlb_wen || (o_fault && i_access_done)) check_stale <= 1'b1;
+        if (i_reset) check_stale <= 1'b0;
+        else if (setlb_wen || sptlb_wen || lptlb_wen || fptlb_wen || (CHECK_WALK && o_fault && i_access_done)) check_stale <= 1'b1;
         else if (!i_hold) check_stale <= 1'b0;
 
-assign o_busy = fsm_busy || (check_stale && walk && i_mmu_en);
+assign o_busy = fsm_busy || ((check_stale || !walk_go) && walk && i_mmu_en);
 
 endmodule : arm925t_tlb
 

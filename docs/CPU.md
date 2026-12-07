@@ -174,6 +174,37 @@ The cycle shapes are pinned by tests with exact counts (`arm9_cycles`,
 `arm9_tail`; the counts are the `*-cycles.txt` files in `sim/cpu/units`),
 and the stages have unit benches there (`make -C sim/cpu units`).
 
+**No walk for a fetch that is not executed** (WALK_GATE in
+`arm925t_core`, since 2026-12-07 on master; it is not a matter of timing).
+The fetch runs up to a dozen instructions ahead of execute and through
+predicted branches and returns, and a prediction that is out of date
+sends it to an address the program does not go to. The I-TLB's tables
+used to be walked for such a fetch like for any other, and the entry
+stayed, for whatever the address mapped to at that moment. An ARM9 cannot
+make that entry: it fetches the two instructions behind the one it
+executes and nothing else. EKA1 counts on it: it moves a process's data
+chunks in and out of one range of addresses at every change of process
+and invalidates the D-TLB alone. SPMark04's FillRate runs code it has
+written into its heap; a predicted return into that code while another
+process was in left an I-TLB entry for the other process's memory at the
+heap's address, and the test was closed with KERN-EXEC 3 when it came
+back (seen on the board on 2026-12-05 in a trial build whose TLBs held
+64 entries a side; with these larger TLBs the page's own entry is nearly
+always still there and no walk is made, but the fault is the same). The
+I-TLB now walks only for a fetch that is the next instruction to execute:
+the request itself, with nothing in the fetch queue, decode, A, M, the
+skid record or W in the two clocks before and no fetch answered since
+(the TLB takes this from registers of its own; taken straight from the
+pipeline it cost the fits a quarter of a nanosecond). Until then the miss
+waits as it does while a walk runs, and a redirect takes it away. With
+it, an install makes the registered check stale on the instruction side
+too, as on the data side: no second walk behind every install, which the
+instruction side used to make for the next fetch address. Test
+`arm9_itlb_spec_rtl`: a call taught to go to a page, the page given other
+memory with the D-TLB alone invalidated, the call misled there and taken
+back, the page given its memory again: the page's routine runs (the other
+one's ran before).
+
 Three sets of registers in the front of the pipeline used to load under a
 decision that comes late in its clock; since 2026-12-02 they load without
 it, and no clock of the CPU changed (Verification has the checks):

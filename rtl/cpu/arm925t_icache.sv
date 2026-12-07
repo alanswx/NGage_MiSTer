@@ -72,6 +72,7 @@ output  logic [7:0]      o_fsr,
 output  logic [31:0]     o_far,
 output  logic            o_err2,
 output  logic            o_fill_pending, o_fill_done, o_fill_fault,
+input   logic            i_walk_ok,     // ARM925T, WALK_GATE (arm925t_core): the tables may be walked for this fetch
 // [0] demand completion, [1] demand wait, [2] wait selected onto this
 // wrapper's bus, [3] I-TLB walk beat (ACK or ERR).
 output  logic [3:0]      o_dbg_icache,
@@ -365,6 +366,7 @@ u_tlb (
         .i_baddr        (i_baddr),
         .i_mmu_en       (i_mmu_en),
         .i_inv          (i_tlb_inv),
+        .i_walk_ok      (i_walk_ok),
         .o_phy_addr     (tlb_phy_addr),
         .o_fsr          (tlb_fsr),
         .o_far          (tlb_far),

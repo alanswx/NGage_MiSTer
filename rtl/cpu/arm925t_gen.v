@@ -1565,7 +1565,8 @@ module arm925t_core (
 	o_dbg_wb_cpsr,
 	o_dbg_wb_cpsr_nxt,
 	o_dbg_stall,
-	o_dbg_fetch
+	o_dbg_fetch,
+	o_instr_walk_ok
 );
 	reg _sv2v_0;
 	parameter [31:0] DATA_CACHE_SIZE = 8192;
@@ -1688,6 +1689,7 @@ module arm925t_core (
 	output wire [31:0] o_dbg_wb_cpsr_nxt;
 	output wire [7:0] o_dbg_stall;
 	output wire [1:0] o_dbg_fetch;
+	output wire o_instr_walk_ok;
 	wire d_ready;
 	wire d_valid;
 	wire [31:0] d_pc;
@@ -2311,6 +2313,15 @@ module arm925t_core (
 		late_err2 <= i_dcache_err2;
 		late_dat <= i_data_wb_dat;
 	end
+	wire [3:0] f_ahead;
+	reg [7:0] walk_wait;
+	wire back_empty = ((!a_a_valid && !m[541]) && !skid[541]) && !w[541];
+	assign o_instr_walk_ok = back_empty && ((f_ahead == 4'd0) || (walk_wait == 8'hff));
+	always @(posedge i_clk)
+		if ((i_reset || !back_empty) || (f_ahead == 4'd0))
+			walk_wait <= 0;
+		else if (walk_wait != 8'hff)
+			walk_wait <= walk_wait + 1'b1;
 	assign defer_load = (((request_done && !retry) && !resp_err) && !w[534]) && (((w[92+:6] == 15) && !fast_pc_hit) || (w[8-:4] == SWP));
 	assign load_data = ((memory_state == 4'd6) || swap_write ? saved_load : (fast_pc_hit ? i_data_short_data : resp_dat));
 	wire [31:0] pc_load_data = ((memory_state == 4'd6) || swap_write ? saved_load : i_data_short_data);
@@ -2635,7 +2646,8 @@ module arm925t_core (
 		.o_address(f_address),
 		.o_request(o_instr_wb_stb),
 		.o_stall(o_code_stall),
-		.o_dbg_fetch(o_dbg_fetch)
+		.o_dbg_fetch(o_dbg_fetch),
+		.o_ahead(f_ahead)
 	);
 	arm925t_execute u_execute(
 		.i_pending(d_pending),
@@ -5735,6 +5747,7 @@ module arm925t_dcache (
 		.i_baddr(i_baddr),
 		.i_mmu_en(i_mmu_en),
 		.i_inv(i_tlb_inv),
+		.i_walk_ok(1'b1),
 		.o_phy_addr(tlb_phy_addr),
 		.o_fsr(tlb_fsr),
 		.o_far(tlb_far),
@@ -5953,6 +5966,7 @@ module arm925t_decode (
 	o_ras_pointer,
 	o_ras_count,
 	o_hazard,
+	o_held,
 	o_redirect,
 	o_redirect_thumb,
 	o_redirect_target,
@@ -6053,6 +6067,7 @@ module arm925t_decode (
 	output wire [2:0] o_ras_pointer;
 	output wire [3:0] o_ras_count;
 	output wire o_hazard;
+	output wire [2:0] o_held;
 	output wire o_redirect;
 	output wire o_redirect_thumb;
 	output wire [31:0] o_redirect_target;
@@ -6955,6 +6970,7 @@ module arm925t_decode (
 			redirect_ff[5-:4] <= (d2_late ? d2[135-:4] : admitted[135-:4]);
 			redirect_ff[1-:2] <= (d2_late ? ((d2[131-:4] == K_BL_SUFFIX) || d2[333] ? 2'd1 : 2'd0) : ((admitted[131-:4] == K_BL_SUFFIX) || admitted[333] ? 2'd1 : 2'd0));
 		end
+	assign o_held = ({1'b0, count} + {2'd0, d2_valid}) + {2'd0, out_valid};
 	assign o_valid = out_valid;
 	assign o_pc = issued[372-:32];
 	assign o_instruction = issued[340-:32];
@@ -8071,6 +8087,7 @@ module arm925t_fetch (
 	o_request,
 	o_stall,
 	o_dbg_fetch,
+	o_queued,
 	i_ready,
 	o_valid,
 	o_pc,
@@ -8118,6 +8135,7 @@ module arm925t_fetch (
 	output wire o_request;
 	output wire o_stall;
 	output wire [1:0] o_dbg_fetch;
+	output wire [3:0] o_queued;
 	input wire i_ready;
 	output wire o_valid;
 	output wire [31:0] o_pc;
@@ -8169,6 +8187,7 @@ module arm925t_fetch (
 	assign o_request = (f2[35] && !killed) && !i_redirect;
 	assign o_stall = ((count == 8) && !killed) || (f2[35] && !i_ack);
 	assign o_dbg_fetch = {f2[35] && !i_ack, (count == 8) && !killed};
+	assign o_queued = count;
 	assign advance = !o_stall;
 	assign retry = (((f2[35] && i_ack) && i_retry) && !killed) && !i_redirect;
 	assign push = (((((f2[35] && i_ack) && !i_retry) && advance) && !killed) && !i_redirect) && (f2[33-:2] == epoch);
@@ -8498,7 +8517,8 @@ module arm925t_front_decode (
 	o_address,
 	o_request,
 	o_stall,
-	o_dbg_fetch
+	o_dbg_fetch,
+	o_ahead
 );
 	parameter [31:0] RESET_VECTOR = 0;
 	input wire i_clk;
@@ -8615,6 +8635,10 @@ module arm925t_front_decode (
 	output wire o_request;
 	output wire o_stall;
 	output wire [1:0] o_dbg_fetch;
+	output wire [3:0] o_ahead;
+	wire [3:0] f_queued;
+	wire [2:0] o_held;
+	assign o_ahead = f_queued + {1'b0, o_held};
 	wire f_valid;
 	wire f_thumb;
 	wire f_fault;
@@ -8659,6 +8683,7 @@ module arm925t_front_decode (
 		.o_request(o_request),
 		.o_stall(o_stall),
 		.o_dbg_fetch(o_dbg_fetch),
+		.o_queued(f_queued),
 		.i_ready(o_ready),
 		.o_valid(f_valid),
 		.o_pc(f_pc),
@@ -8765,6 +8790,7 @@ module arm925t_front_decode (
 		.o_ras_pointer(o_ras_pointer),
 		.o_ras_count(o_ras_count),
 		.o_hazard(o_hazard),
+		.o_held(o_held),
 		.o_redirect(o_redirect),
 		.o_redirect_thumb(o_redirect_thumb),
 		.o_redirect_target(o_redirect_target),
@@ -9610,6 +9636,7 @@ module arm925t_icache (
 	o_fill_pending,
 	o_fill_done,
 	o_fill_fault,
+	i_walk_ok,
 	o_dbg_icache,
 	i_mmu_en,
 	i_cache_en,
@@ -9676,6 +9703,7 @@ module arm925t_icache (
 	output wire o_fill_pending;
 	output wire o_fill_done;
 	output wire o_fill_fault;
+	input wire i_walk_ok;
 	output wire [3:0] o_dbg_icache;
 	input wire i_mmu_en;
 	input wire i_cache_en;
@@ -10126,6 +10154,7 @@ module arm925t_icache (
 		.i_baddr(i_baddr),
 		.i_mmu_en(i_mmu_en),
 		.i_inv(i_tlb_inv),
+		.i_walk_ok(i_walk_ok),
 		.o_phy_addr(tlb_phy_addr),
 		.o_fsr(tlb_fsr),
 		.o_far(tlb_far),
@@ -12131,6 +12160,7 @@ module arm925t_tlb_fsm (
 	i_access,
 	i_inv,
 	i_walk,
+	i_walk_go,
 	i_fsr,
 	i_far,
 	i_cacheable,
@@ -12179,6 +12209,7 @@ module arm925t_tlb_fsm (
 	input wire i_access;
 	input wire i_inv;
 	input wire i_walk;
+	input wire i_walk_go;
 	input wire [7:0] i_fsr;
 	input wire [31:0] i_far;
 	input wire i_cacheable;
@@ -12442,7 +12473,7 @@ module arm925t_tlb_fsm (
 	end
 	assign o_phy_addr = i_phy_addr;
 	assign o_cacheable = i_cacheable;
-	assign walk = ((state_ff[IDLE] & i_mmu_en) & i_idle) & i_walk;
+	assign walk = (((state_ff[IDLE] & i_mmu_en) & i_idle) & i_walk) & i_walk_go;
 	assign examine_fsr = (((state_ff[IDLE] || state_ff[TRANSLATION_FAULT]) & i_mmu_en) & i_idle) & ~i_walk;
 	assign o_busy = walk | (~state_ff[IDLE] && (!state_ff[TRANSLATION_FAULT] || i_walk));
 	assign fault_match = (walk_fault_fsr[3:0] == FSR_SECTION_TRANSLATION_FAULT ? i_far[31:20] == address[31:20] : i_far[31:10] == address[31:10]);
@@ -12484,7 +12515,7 @@ module arm925t_tlb_fsm (
 				wb_stb_nxt = 0;
 				wb_cyc_nxt = 0;
 				wb_sel_nxt = 0;
-				state_nxt = ((i_mmu_en && i_idle) && i_walk ? 2 : state_ff);
+				state_nxt = (((i_mmu_en && i_idle) && i_walk) && i_walk_go ? 2 : state_ff);
 			end
 			state_ff[PRE_FETCH_L1_DESC_0]: begin
 				wb_stb_nxt = 1'd1;
@@ -12611,6 +12642,7 @@ module arm925t_tlb (
 	i_idle,
 	i_access_done,
 	i_access,
+	i_walk_ok,
 	o_wb_stb_nxt,
 	o_wb_cyc_nxt,
 	o_wb_adr_nxt,
@@ -12657,6 +12689,7 @@ module arm925t_tlb (
 	input wire i_idle;
 	input wire i_access_done;
 	input wire i_access;
+	input wire i_walk_ok;
 	output wire o_wb_stb_nxt;
 	output wire o_wb_cyc_nxt;
 	output wire [31:0] o_wb_adr_nxt;
@@ -12872,6 +12905,15 @@ module arm925t_tlb (
 	wire [31:0] walk_va;
 	wire fsm_busy;
 	reg check_stale;
+	reg walk_ok_q1;
+	reg walk_ok_q2;
+	reg answered_q;
+	always @(posedge i_clk) begin
+		walk_ok_q1 <= i_walk_ok;
+		walk_ok_q2 <= walk_ok_q1;
+		answered_q <= i_access_done;
+	end
+	wire walk_go = CHECK_WALK || (((walk_ok_q1 && walk_ok_q2) && !answered_q) && i_access);
 	wire [7:0] fsr;
 	wire [31:0] far;
 	wire cacheable;
@@ -13140,6 +13182,7 @@ module arm925t_tlb (
 		.i_baddr(i_baddr),
 		.i_address((CHECK_WALK ? walk_va : i_address)),
 		.i_walk(walk && !check_stale),
+		.i_walk_go(walk_go),
 		.i_fsr(fsr),
 		.i_far(far),
 		.i_cacheable(cacheable),
@@ -13179,13 +13222,13 @@ module arm925t_tlb (
 	);
 	assign o_wt = wt;
 	always @(posedge i_clk)
-		if (i_reset || !CHECK_WALK)
+		if (i_reset)
 			check_stale <= 1'b0;
-		else if ((((setlb_wen || sptlb_wen) || lptlb_wen) || fptlb_wen) || (o_fault && i_access_done))
+		else if ((((setlb_wen || sptlb_wen) || lptlb_wen) || fptlb_wen) || ((CHECK_WALK && o_fault) && i_access_done))
 			check_stale <= 1'b1;
 		else if (!i_hold)
 			check_stale <= 1'b0;
-	assign o_busy = fsm_busy || ((check_stale && walk) && i_mmu_en);
+	assign o_busy = fsm_busy || (((check_stale || !walk_go) && walk) && i_mmu_en);
 endmodule
 module arm925t_top (
 	o_dbg_pc,
@@ -13725,6 +13768,7 @@ module arm925t_top (
 	wire icache_fill_pending;
 	wire icache_fill_done;
 	wire icache_fill_fault;
+	wire instr_walk_ok;
 	wire cpu_dwe_check;
 	wire cpu_dre_check;
 	wire s_reset;
@@ -13779,6 +13823,7 @@ module arm925t_top (
 		.o_dbg_wb_cpsr_nxt(o_dbg_wb_cpsr_nxt),
 		.o_dbg_stall(o_dbg_stall),
 		.o_dbg_fetch(dbg_fetch),
+		.o_instr_walk_ok(instr_walk_ok),
 		.o_data_stall(arm9_data_stall),
 		.i_data_fill_busy(data_fill_busy),
 		.i_clk(i_clk),
@@ -14047,6 +14092,7 @@ module arm925t_top (
 		.o_dbg_icache(dbg_icache),
 		.o_err2(icache_err2),
 		.o_fill_pending(icache_fill_pending),
+		.i_walk_ok(instr_walk_ok),
 		.o_fill_done(icache_fill_done),
 		.o_fill_fault(icache_fill_fault),
 		.o_wb_stb(),
