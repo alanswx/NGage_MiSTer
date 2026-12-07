@@ -8314,12 +8314,13 @@ module arm925t_decode (
 	assign fast_select = ((count == 0) && !i_fault) && (i_thumb ? i_word[15:11] == 5'b11100 : i_word[31:25] == 7'b1110101);
 	assign shortcut = (accept && fast_select) && (!d2_valid || (step && d2[50]));
 	assign push = accept && !shortcut;
-	wire step_ready = !out_valid_rep[2] || i_ready;
 	wire haz_lock_early;
 	wire haz_prod;
 	(* keep *) wire d2_has_input = (count != 0) || (i_valid && fast_select);
-	(* keep *) wire d2_step_cond = (d2_blk[48] && (!redirect_ff[74] || redirect_in_d2)) && (!out_valid_rep[2] || i_ready_payload);
-	wire d2_load = d2_has_input && (!d2_valid || ((d2_step_cond && !haz_lock_early) && !haz_prod));
+	wire redir_ok = !redirect_ff[74] || redirect_in_d2;
+	(* keep, maxfan = 16 *) wire d2_go = (!haz_lock_early && !haz_prod) && (!out_valid_rep[2] || i_ready_payload);
+	(* keep, maxfan = 16 *) wire d2_load_e1 = d2_has_input && (!d2_valid || (d2_blk[48] && redir_ok));
+	wire d2_load = (d2_go ? d2_load_e1 : d2_has_input && !d2_valid);
 	(* keep, maxfan = 16 *) wire d2_load_rep = d2_load;
 	(* keep, maxfan = 12 *) wire payload_en = !out_valid_rep[3] || i_ready_payload;
 	(* keep, maxfan = 12 *) wire payload_en_val = !out_valid_rep[3] || i_ready_payload;
@@ -8330,13 +8331,13 @@ module arm925t_decode (
 	wire d2_late = ((d2_valid && d2[53]) && !d2[49]) && (!d2[152] || !taken_match);
 	wire admit_has_new = !kill_younger && ((count != 0) || (accept && fast_select));
 	wire admit_unpred_dir = admitted[53] && !admitted[152];
-	wire step_h1 = ((!i_flush && d2_valid) && (!redirect_ff[74] || redirect_in_d2)) && step_ready;
+	wire step_h1 = (!i_flush && d2_valid) && redir_ok;
 	(* keep *) wire rin_d2_h0 = ((!i_reset && admit_has_new) && !d2_valid) && admit_unpred_dir;
 	(* keep *) wire rin_d2_h1 = (((!i_reset && admit_has_new) && (!d2_valid || (step_h1 && d2_blk[48]))) && admit_unpred_dir) && !(step_h1 && d2_late);
 	(* keep *) wire d2_red_h0 = (rin_d2_h0 ? 1'b1 : (d2_has_input && !d2_valid ? admitted[49] : d2_redirected));
-	(* keep *) wire d2_red_h1 = (rin_d2_h1 ? 1'b1 : (d2_has_input && (!d2_valid || d2_step_cond) ? admitted[49] : d2_redirected));
-	(* keep *) wire redirect_in_d2_d = (!haz_lock_early && !haz_prod ? rin_d2_h1 : rin_d2_h0);
-	(* keep *) wire d2_redirected_d = (!haz_lock_early && !haz_prod ? d2_red_h1 : d2_red_h0);
+	(* keep *) wire d2_red_h1 = (rin_d2_h1 ? 1'b1 : (d2_load_e1 ? admitted[49] : d2_redirected));
+	(* keep *) wire redirect_in_d2_d = (d2_go ? rin_d2_h1 : rin_d2_h0);
+	(* keep *) wire d2_redirected_d = (d2_go ? d2_red_h1 : d2_red_h0);
 	wire admit_redir = admit_has_new && admit_unpred_dir;
 	(* keep *) wire redir_no_d2 = (!i_flush && !d2_valid) && admit_redir;
 	(* keep *) wire redir_step_gate = ((!i_flush && d2_valid) && (!redirect_ff[74] || redirect_in_d2)) && (d2_late || (d2_blk[48] && admit_redir));
@@ -8385,7 +8386,7 @@ module arm925t_decode (
 	assign haz_lock_early = haz_lock_early_w;
 	assign haz_prod = haz_prod_w;
 	assign o_hazard = d2_valid && (haz_lock_early || haz_prod);
-	wire redirect_valid_nxt = redir_no_d2 || (((redir_step_gate && step_ready) && !haz_lock_early) && !haz_prod);
+	wire redirect_valid_nxt = redir_no_d2 || (redir_step_gate && d2_go);
 	(* keep *) wire can_step_base = ((d2_valid && !haz_lock_early) && !haz_prod) && (!redirect_ff[74] || redirect_in_d2);
 	(* keep *) wire out_valid_if_ready = (!i_reset && !i_flush) && can_step_base;
 	(* keep *) wire out_valid_if_hold = (!i_reset && !i_flush) && (can_step_base || out_valid);
@@ -8398,7 +8399,7 @@ module arm925t_decode (
 		for (r = 0; r < 4; r = r + 1)
 			out_valid_rep_d[r] = (i_ready ? out_valid_if_ready : out_valid_if_hold);
 	end
-	assign step = (can_step_base && step_ready) && !i_flush;
+	assign step = ((d2_valid && redir_ok) && d2_go) && !i_flush;
 	wire can_blk_step = (!i_flush && can_step_base) && !d2[50];
 	wire [5:0] blk_bank_c = bank4(next_register, d2_q[5:3]);
 	wire blk_w1_c = (d2_blk[47-:5] == 2) && d2_q[2];
@@ -8425,8 +8426,8 @@ module arm925t_decode (
 		d2_blk_step = {1'b0, d2_blk[47-:5] == 5'd2, sv2v_cast_5(d2_blk[47-:5] - 5'd1), blk_w1_c, next_remaining, next_register, sv2v_cast_8_signed($signed(d2_blk[21-:8]) + 8'sd4), blk_bank_c, blk_bank_c, 1'b0, blk_u2_c};
 	end
 	(* keep, maxfan = 16 *) wire d2_load_h0 = d2_has_input && !d2_valid;
-	(* keep, maxfan = 16 *) wire d2_load_h1 = d2_has_input && (!d2_valid || d2_step_cond);
-	(* keep, maxfan = 16 *) wire blk_step_h1 = (((!i_flush && d2_valid) && !d2_blk[48]) && (!redirect_ff[74] || redirect_in_d2)) && (!out_valid_rep[2] || i_ready);
+	wire d2_load_h1 = d2_load_e1;
+	(* keep, maxfan = 16 *) wire blk_step_h1 = ((!i_flush && d2_valid) && !d2_blk[48]) && redir_ok;
 	(* keep *) wire [45:0] d2_haz_h0;
 	(* keep *) wire [45:0] d2_haz_h1;
 	(* keep *) wire [49:0] d2_blk_h0;
@@ -8435,8 +8436,8 @@ module arm925t_decode (
 	assign d2_haz_h1 = (d2_load_h1 ? haz_of(admitted) : (blk_step_h1 ? d2_haz_blk_step : d2_haz));
 	assign d2_blk_h0 = (d2_load_h0 ? blk_of(admitted) : d2_blk);
 	assign d2_blk_h1 = (d2_load_h1 ? blk_of(admitted) : (blk_step_h1 ? d2_blk_step : d2_blk));
-	(* keep *) wire [45:0] d2_haz_d = (!haz_lock_early && !haz_prod ? d2_haz_h1 : d2_haz_h0);
-	(* keep *) wire [49:0] d2_blk_d = (!haz_lock_early && !haz_prod ? d2_blk_h1 : d2_blk_h0);
+	(* keep *) wire [45:0] d2_haz_d = (d2_go ? d2_haz_h1 : d2_haz_h0);
+	(* keep *) wire [49:0] d2_blk_d = (d2_go ? d2_blk_h1 : d2_blk_h0);
 	(* keep *) reg [17:0] d2_rf_tag02_h0;
 	(* keep *) reg [17:0] d2_rf_tag02_h1;
 	(* keep *) reg [17:0] d2_rf_tag02_d;
@@ -8448,17 +8449,18 @@ module arm925t_decode (
 			begin
 				d2_rf_tag02_h0[s * 6+:6] = (d2_load_h0 ? admitted[108 + (s * 6)+:6] : d2_rf_tag[s * 6+:6]);
 				d2_rf_tag02_h1[s * 6+:6] = (d2_load_h1 ? admitted[108 + (s * 6)+:6] : d2_rf_tag[s * 6+:6]);
-				d2_rf_tag02_d[s * 6+:6] = (!haz_lock_early && !haz_prod ? d2_rf_tag02_h1[s * 6+:6] : d2_rf_tag02_h0[s * 6+:6]);
+				d2_rf_tag02_d[s * 6+:6] = (d2_go ? d2_rf_tag02_h1[s * 6+:6] : d2_rf_tag02_h0[s * 6+:6]);
 			end
 	end
 	(* keep *) wire [5:0] rf_tag3_step = ((d2_blk[48] ? d2_has_input : 1'b0) ? admitted[126+:6] : (d2_blk[48] ? d2_blk[13-:6] : blk_bank_c));
 	(* keep *) wire [5:0] rf_tag3_hold = (d2_has_input && !d2_valid ? admitted[126+:6] : d2_blk[13-:6]);
-	(* keep *) wire rf_tag3_act = ((((!i_flush && d2_valid) && (!redirect_ff[74] || redirect_in_d2)) && !haz_lock_early) && !haz_prod) && (d2_blk[48] ? d2_has_input && (!out_valid_rep[2] || i_ready_payload) : !out_valid_rep[2] || i_ready);
-	(* keep *) wire [5:0] d2_rf_tag3_d = (rf_tag3_act ? rf_tag3_step : rf_tag3_hold);
-	(* keep *) wire d2_owner_d = !i_reset && (!haz_lock_early && !haz_prod ? (d2_load_h1 ? !d2_owner : d2_owner) : (d2_load_h0 ? !d2_owner : d2_owner));
+	(* keep *) wire rf_tag3_act = ((!i_flush && d2_valid) && redir_ok) && (d2_blk[48] ? d2_has_input : 1'b1);
+	(* keep *) wire [5:0] rf_tag3_e1 = (rf_tag3_act ? rf_tag3_step : rf_tag3_hold);
+	(* keep *) wire [5:0] d2_rf_tag3_d = (d2_go ? rf_tag3_e1 : rf_tag3_hold);
+	(* keep *) wire d2_owner_d = !i_reset && (d2_go ? (d2_load_h1 ? !d2_owner : d2_owner) : (d2_load_h0 ? !d2_owner : d2_owner));
 	(* keep *) wire pop_h0 = (!kill_younger && (count != 0)) && !d2_valid;
-	(* keep *) wire pop_h1 = (!kill_younger && (count != 0)) && (!d2_valid || ((d2_blk[48] && (!redirect_ff[74] || redirect_in_d2)) && step_ready));
-	(* keep *) wire pop_now = (!haz_lock_early && !haz_prod ? pop_h1 : pop_h0);
+	(* keep *) wire pop_h1 = (!kill_younger && (count != 0)) && (!d2_valid || (d2_blk[48] && redir_ok));
+	(* keep *) wire pop_now = (d2_go ? pop_h1 : pop_h0);
 	assign pop = pop_now;
 	(* keep *) wire hs_rst = i_reset || kill_younger;
 	(* keep *) reg [15:0] head_sel_d;

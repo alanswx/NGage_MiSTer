@@ -762,11 +762,19 @@ module arm925t_decode  (
     // Split hazard into two balanced cones (haz_lock_early vs haz_prod) and pre-factor
     // d2_step_gate / redir_step_gate in parallel so d2_load_rep and redirect_ff.valid
     // each see a single 6-LUT after haz_* instead of a 5-LUT chain.
-    wire step_ready = !out_valid_rep[2] || i_ready;
     logic haz_lock_early, haz_prod;
     (* keep *) wire d2_has_input = (count != 0) || (i_valid && fast_select);
-    (* keep *) wire d2_step_cond = d2_blk.last && (!redirect_ff.valid || redirect_in_d2) && (!out_valid_rep[2] || i_ready_payload);
-    wire d2_load = d2_has_input && (!d2_valid || (d2_step_cond && !haz_lock_early && !haz_prod));
+    // READY_LAST: the S-entry's capacity joins the two hazard terms in one
+    // late select (d2_go). Every D2-side next state is "d2_go ? the value
+    // if D2 may step : the value if it holds", both from registers, so the
+    // capacity (A's finish, behind W's cache hit) is one level from D2's
+    // registers instead of inside each load condition. With S full and not
+    // ready nothing steps, which is the hazard case's value exactly; under
+    // !i_flush i_ready and i_ready_payload are the same signal.
+    wire redir_ok = !redirect_ff.valid || redirect_in_d2;
+    (* keep, maxfan = 16 *) wire d2_go = !haz_lock_early && !haz_prod && (!out_valid_rep[2] || i_ready_payload);
+    (* keep, maxfan = 16 *) wire d2_load_e1 = d2_has_input && (!d2_valid || (d2_blk.last && redir_ok));
+    wire d2_load = d2_go ? d2_load_e1 : (d2_has_input && !d2_valid);
     (* keep, maxfan = 16 *) wire d2_load_rep = d2_load;
     (* keep, maxfan = 12 *) wire payload_en=!out_valid_rep[3]||i_ready_payload;
     (* keep, maxfan = 12 *) wire payload_en_val=!out_valid_rep[3]||i_ready_payload;
@@ -777,14 +785,14 @@ module arm925t_decode  (
     wire d2_late=d2_valid&&d2.direct&&!d2.redirected&&(!d2.p.predicted||!taken_match);
     wire admit_has_new = !kill_younger && ((count != 0) || (accept && fast_select));
     wire admit_unpred_dir = admitted.direct && !admitted.p.predicted;
-    wire step_h1 = !i_flush && d2_valid && (!redirect_ff.valid || redirect_in_d2) && step_ready;
+    wire step_h1 = !i_flush && d2_valid && redir_ok;   // READY_LAST: as if S has room
     (* keep *) wire rin_d2_h0 = !i_reset && admit_has_new && !d2_valid && admit_unpred_dir;
     (* keep *) wire rin_d2_h1 = !i_reset && admit_has_new && (!d2_valid || (step_h1 && d2_blk.last)) &&
                                 admit_unpred_dir && !(step_h1 && d2_late);
     (* keep *) wire d2_red_h0 = rin_d2_h0 ? 1'b1 : ((d2_has_input && !d2_valid) ? admitted.redirected : d2_redirected);
-    (* keep *) wire d2_red_h1 = rin_d2_h1 ? 1'b1 : ((d2_has_input && (!d2_valid || d2_step_cond)) ? admitted.redirected : d2_redirected);
-    (* keep *) wire redirect_in_d2_d = (!haz_lock_early && !haz_prod) ? rin_d2_h1 : rin_d2_h0;
-    (* keep *) wire d2_redirected_d  = (!haz_lock_early && !haz_prod) ? d2_red_h1 : d2_red_h0;
+    (* keep *) wire d2_red_h1 = rin_d2_h1 ? 1'b1 : (d2_load_e1 ? admitted.redirected : d2_redirected);
+    (* keep *) wire redirect_in_d2_d = d2_go ? rin_d2_h1 : rin_d2_h0;
+    (* keep *) wire d2_redirected_d  = d2_go ? d2_red_h1 : d2_red_h0;
     wire admit_redir = admit_has_new && admit_unpred_dir;
     (* keep *) wire redir_no_d2     = !i_flush && !d2_valid && admit_redir;
     (* keep *) wire redir_step_gate = !i_flush && d2_valid && (!redirect_ff.valid || redirect_in_d2) && (d2_late || (d2_blk.last && admit_redir));
@@ -825,7 +833,7 @@ module arm925t_decode  (
     assign haz_lock_early = haz_lock_early_w;
     assign haz_prod       = haz_prod_w;
     assign o_hazard = d2_valid && (haz_lock_early || haz_prod);
-    wire redirect_valid_nxt = redir_no_d2 || (redir_step_gate && step_ready && !haz_lock_early && !haz_prod);
+    wire redirect_valid_nxt = redir_no_d2 || (redir_step_gate && d2_go);
     (* keep *) wire can_step_base = d2_valid && !haz_lock_early && !haz_prod && (!redirect_ff.valid || redirect_in_d2);
     (* keep *) wire out_valid_if_ready = !i_reset && !i_flush && can_step_base;
     (* keep *) wire out_valid_if_hold  = !i_reset && !i_flush && (can_step_base || out_valid);
@@ -833,7 +841,7 @@ module arm925t_decode  (
     (* keep *) logic [3:0] out_valid_rep_d;
     always_comb for (int r = 0; r < 4; r++)
         out_valid_rep_d[r] = i_ready ? out_valid_if_ready : out_valid_if_hold;
-    assign step=can_step_base&&step_ready&&!i_flush;
+    assign step=d2_valid&&redir_ok&&d2_go&&!i_flush;
     // Precompute d2_haz next-state candidates so i_ready drives only a single
     // 2:1 mux on the 15 block-stepped d2_haz bits (with zero ena pin usage).
     wire can_blk_step = !i_flush && can_step_base && !d2.last;
@@ -866,34 +874,33 @@ module arm925t_decode  (
     // Commute earlier i_ready/i_ready_payload INSIDE d2_haz/d2_blk candidates so
     // late haz_lock_early / haz_prod drive ONE single 4-input half-ALM LUT on |d.
     (* keep, maxfan = 16 *) wire d2_load_h0  = d2_has_input && !d2_valid;
-    (* keep, maxfan = 16 *) wire d2_load_h1  = d2_has_input && (!d2_valid || d2_step_cond);
-    (* keep, maxfan = 16 *) wire blk_step_h1 = !i_flush && d2_valid && !d2_blk.last && (!redirect_ff.valid || redirect_in_d2) && (!out_valid_rep[2] || i_ready);
+    wire d2_load_h1 = d2_load_e1;
+    (* keep, maxfan = 16 *) wire blk_step_h1 = !i_flush && d2_valid && !d2_blk.last && redir_ok;
     (* keep *) d2_haz_t d2_haz_h0, d2_haz_h1;
     (* keep *) d2_blk_t d2_blk_h0, d2_blk_h1;
     assign d2_haz_h0 = d2_load_h0 ? haz_of(admitted) : d2_haz;
     assign d2_haz_h1 = d2_load_h1 ? haz_of(admitted) : (blk_step_h1 ? d2_haz_blk_step : d2_haz);
     assign d2_blk_h0 = d2_load_h0 ? blk_of(admitted) : d2_blk;
     assign d2_blk_h1 = d2_load_h1 ? blk_of(admitted) : (blk_step_h1 ? d2_blk_step : d2_blk);
-    (* keep *) wire d2_haz_t d2_haz_d     = (!haz_lock_early && !haz_prod) ? d2_haz_h1      : d2_haz_h0;
-    (* keep *) wire d2_blk_t d2_blk_d     = (!haz_lock_early && !haz_prod) ? d2_blk_h1      : d2_blk_h0;
+    (* keep *) wire d2_haz_t d2_haz_d     = d2_go ? d2_haz_h1      : d2_haz_h0;
+    (* keep *) wire d2_blk_t d2_blk_d     = d2_go ? d2_blk_h1      : d2_blk_h0;
     (* keep *) logic [2:0][5:0] d2_rf_tag02_h0, d2_rf_tag02_h1, d2_rf_tag02_d;
     always_comb for (int s = 0; s < 3; s++) begin
         d2_rf_tag02_h0[s] = d2_load_h0 ? admitted.tag[s] : d2_rf_tag[s];
         d2_rf_tag02_h1[s] = d2_load_h1 ? admitted.tag[s] : d2_rf_tag[s];
-        d2_rf_tag02_d[s]  = (!haz_lock_early && !haz_prod) ? d2_rf_tag02_h1[s] : d2_rf_tag02_h0[s];
+        d2_rf_tag02_d[s]  = d2_go ? d2_rf_tag02_h1[s] : d2_rf_tag02_h0[s];
     end
     (* keep *) wire [5:0] rf_tag3_step = (d2_blk.last ? d2_has_input : 1'b0) ? admitted.tag[3] :
                                          (d2_blk.last ? d2_blk.tag3          : blk_bank_c);
     (* keep *) wire [5:0] rf_tag3_hold = (d2_has_input && !d2_valid) ? admitted.tag[3] : d2_blk.tag3;
-    (* keep *) wire rf_tag3_act = !i_flush && d2_valid && (!redirect_ff.valid || redirect_in_d2) &&
-                                  !haz_lock_early && !haz_prod &&
-                                  (d2_blk.last ? (d2_has_input && (!out_valid_rep[2] || i_ready_payload)) : (!out_valid_rep[2] || i_ready));
-    (* keep *) wire [5:0]    d2_rf_tag3_d = rf_tag3_act ? rf_tag3_step : rf_tag3_hold;
-    (* keep *) wire          d2_owner_d   = !i_reset && ((!haz_lock_early && !haz_prod) ? (d2_load_h1 ? !d2_owner : d2_owner)
+    (* keep *) wire rf_tag3_act = !i_flush && d2_valid && redir_ok && (d2_blk.last ? d2_has_input : 1'b1);
+    (* keep *) wire [5:0]    rf_tag3_e1   = rf_tag3_act ? rf_tag3_step : rf_tag3_hold;
+    (* keep *) wire [5:0]    d2_rf_tag3_d = d2_go ? rf_tag3_e1 : rf_tag3_hold;
+    (* keep *) wire          d2_owner_d   = !i_reset && (d2_go ? (d2_load_h1 ? !d2_owner : d2_owner)
                                                                                         : (d2_load_h0 ? !d2_owner : d2_owner));
     (* keep *) wire pop_h0  = !kill_younger && (count != 0) && !d2_valid;
-    (* keep *) wire pop_h1  = !kill_younger && (count != 0) && (!d2_valid || (d2_blk.last && (!redirect_ff.valid || redirect_in_d2) && step_ready));
-    (* keep *) wire pop_now = (!haz_lock_early && !haz_prod) ? pop_h1 : pop_h0;
+    (* keep *) wire pop_h1  = !kill_younger && (count != 0) && (!d2_valid || (d2_blk.last && redir_ok));
+    (* keep *) wire pop_now = d2_go ? pop_h1 : pop_h0;
     assign pop = pop_now;
     (* keep *) wire hs_rst = i_reset || kill_younger;
     (* keep *) logic [7:0][1:0] head_sel_d;
