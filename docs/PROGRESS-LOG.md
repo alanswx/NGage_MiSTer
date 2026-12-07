@@ -12628,3 +12628,67 @@ off and the files in `/tmp` gone.
 `make pmm-check`, `make scramble-check`. `make test`, the units at each
 commit and the CPU suite ran on these sources earlier the same day (the
 entry before).
+
+## 2026-12-06/07: the uncommitted cofactoring tree measured; where the core is short
+
+A tree of about 9,900 changed lines was found uncommitted on the release
+(HANDOFF.md: logic cuts and cofactors through the CPU, the memory bus and
+the peripherals, a wider two-clock set for the peripheral bus). It is
+saved as it was found on the branch `gemini-wave2y-snapshot`. Its checks
+on the build server: lint, cpu-gen-check, scramble-check, pmm-check, the
+units, the CPU suite at four latencies from the netlist and from the
+sources (476 of 476 each; the two runs shared a results folder, so their
+signatures were not compared), `make test`, mdi-miter, flashcopy, dfill,
+hps-read-test: all pass. Its seed-5 build starts the phone to the idle
+screen on a board (10.0.2.14, firmware 4.10); no game and no benchmark
+was run. The wider two-clock set was read through against the RTL by a
+second reader and found to hold (every register in it takes the payload
+only under wr/rd/done); it was not checked on the mapped netlist.
+
+Fits of 2026-12-07 (UTC date in the core), worst setup at slow 100C /
+failing endpoints / ALMs / M10Ks:
+
+    tree                               seed 5              seed 80
+    release sources (8cfb23d)          -2.01  3,886        -
+      flash read cache 32 KB           -1.74  2,736        -      36.5 k  382
+    the found tree                     -1.76  2,525        -2.72  40.4 k  514
+      flash read cache 32 KB           -1.52  1,487        -1.61  40.1 k  415
+
+The found tree halves the failing endpoints and does not move the worst
+path; it is 96 % of the device against 87 %, and the router's peak
+usage in the core's region (X56-66, Y11-22) is 78 % against 58 %. A
+128 KB flash read cache is 128 M10Ks and costs about 0.25 ns either way
+(`LINES_LOG2` 12 -> 10 in `ddram_flash`, branches `exp/base-L10` and
+`exp/w2y-L10`); what 32 KB costs in speed is not measured. The CPU
+alone (sim/cpu/quartus, seed 1): the found tree -1.63 / -1.71, the
+release sources -2.39.
+
+**Which boundaries.** Four fits of the found tree with boundaries given
+two clocks in the constraints, as a measurement only (branches
+`exp/meas1` to `exp/meas4`, each adding to the one before): the CPU's
+bus into the memory system and everything into the flash cache's RAM;
+the core and the D-cache, both ways; the core and the I-cache, both
+ways; everything from `o_redirect`.
+
+    measurement       worst    TNS    failing
+    none              -1.76    -889   2,525
+    1                 -1.81    -669   1,782
+    2                 -1.06    -102     440
+    3                 -1.44    -225     706
+    4                 -1.57    -419   1,104
+
+(One seed each: the worst path is good to about 0.4 ns, the counts say
+more.) The release sources with measurement 3: -1.88 and -1.92 on two
+seeds. So with every cache and bus boundary taken out, the core's own
+stages are still 1.0 to 1.6 ns short, and what fails then is short:
+5 to 8 levels with 6.5 to 7.5 ns of wire. The core lies as a strip from
+X18 to X80, and the paths are the ones that cross it in a clock: A's
+finish (which waits for W's cache hit) through `o_ready_payload` into
+D2's enables (X51 -> X30 -> X18, 1.9 and 2.2 ns in two wires), the same
+finish into S's load enables (`a_load_s_*`, X51 -> X73, 2.3 ns), and M's
+rotated word into S's operands. More cuts of logic levels do not reach
+these; a register on the cache boundaries alone does not either. What
+they need is the stall decided a clock early: a registered ready
+between D2 and S and between S and A (elastic stages), with decode's
+forward matches and grants, which are computed against the position of
+each instruction, made to follow. Not started.
